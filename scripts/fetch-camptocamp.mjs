@@ -12,11 +12,21 @@
 //
 // Every route keeps its own licence and attribution link. Lines are stored as published (only
 // rounded to about 1 m), since some content is under a no-derivatives licence.
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
-const [west, south, east, north] = (args.length >= 4 ? args.slice(0, 4) : ['5.9', '45.75', '10.6', '47.85']).map(Number);
+// Default bbox covers the full Alps (5.0 44.0 16.0 48.0).
+// Supported activities: skitouring, mountain_climbing, rock_climbing, ice_climbing, snowshoeing, or "all".
+const [west, south, east, north] = (args.length >= 4 ? args.slice(0, 4) : ['5.0', '44.0', '16.0', '48.0']).map(Number);
 const activity = args[args.length >= 4 ? 4 : 0] ?? 'skitouring';
+if (activity === 'all') {
+  for (const act of ['skitouring', 'snowshoeing', 'mountain_climbing', 'rock_climbing', 'ice_climbing']) {
+    process.stderr.write(`\n=== Fetching Camptocamp ${act} ===\n`);
+    execFileSync(process.execPath, [new URL(import.meta.url).pathname, String(west), String(south), String(east), String(north), act], { stdio: 'inherit' });
+  }
+  process.exit(0);
+}
 const API = 'https://api.camptocamp.org';
 const PAUSE_MS = 400; // be gentle with a volunteer-run service
 const CELL = 0.5; // degrees; the viewer (src/layers/camptocampCells.ts) uses the same grid

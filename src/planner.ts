@@ -10,7 +10,12 @@ import { Network } from './network';
 import type { DangerSampler, SnowSampler } from './layers/slf';
 import { placeName } from './places';
 import type { Recorded } from './tracks';
-import { MODES, controlPoints, type Mode } from './routeMath';
+import { MODES, controlPoints, cumulativeTimes, type Mode } from './routeMath';
+import { ANGLES, GRADES, SPEEDS, angleColour, buildGpx, gradeColour } from './plannerExport';
+import { ASPECT_DIRS, ASPECT_HEX } from './layers/topoOverlays';
+import { fetchRouteMeteo, meteoColorHex, METEO_MODELS, type MeteoModel, type RouteMeteoSample } from './layers/meteoOverlay';
+import { analyzeRouteSamples, aspectFromGradient, checkWildlifeZones, computeDailySunHours, computeRouteSunlit, solarIncidence, SUN_HOURS_STEPS, sunHoursColour, type Aspect } from './routeAnalysis';
+import { FlyoverController } from './flyover';
 import { h, toast } from './ui/dom';
 
 const APP_TITLE = document.title;
@@ -47,40 +52,9 @@ const OSM_SNAP_MIN_METRES = 40;
 const PREVIEW = 'plan-preview';
 const GRADE = 'plan-grade';
 const SELECT = 'plan-select';
-/** Slope classes (rise over run) and their colours: blue downhill, green flat, red uphill. */
-const GRADES: [upTo: number, colour: string][] = [
-  [-0.28, '#123a85'],
-  [-0.18, '#2563c9'],
-  [-0.1, '#5e9bea'],
-  [-0.04, '#a9c8f5'],
-  [0.04, '#3fbf5a'],
-  [0.1, '#f7a58f'],
-  [0.18, '#ee6a4d'],
-  [0.28, '#d32f2f'],
-  [Infinity, '#8e0f1f'],
-];
-const gradeColour = (slope: number) => GRADES.find(([upTo]) => slope < upTo)![1];
-
-/** Terrain steepness classes as on avalanche terrain maps (degrees), and their colours. */
-const ANGLES: [upTo: number, colour: string, label: string][] = [
-  [30, '#cdd5dc', '<30°'],
-  [35, '#ffe14d', '30–35°'],
-  [40, '#ff9800', '35–40°'],
-  [45, '#f44336', '40–45°'],
-  [Infinity, '#9c27b0', '>45°'],
-];
-const angleColour = (degrees: number) => ANGLES.find(([upTo]) => degrees < upTo)![1];
 const ANGLE_REACH = 15; // metres either side of a point over which its slope is measured
 
-type ColourBy = 'auto' | 'gradient' | 'snow' | 'angle' | 'danger' | 'speed';
-/** Speed classes relative to the track's typical moving speed, slow to fast. */
-const SPEEDS: [upTo: number, colour: string, label: string][] = [
-  [0.5, '#2563c9', 'much slower'],
-  [0.8, '#5e9bea', 'slower'],
-  [1.25, '#3fbf5a', 'typical'],
-  [1.7, '#f59b2b', 'faster'],
-  [Infinity, '#d32f2f', 'much faster'],
-];
+type ColourBy = 'auto' | 'gradient' | 'snow' | 'angle' | 'aspect' | 'danger' | 'sun' | 'sun-day' | 'temp' | 'wind' | 'precip' | 'speed';
 const PAUSE_SPEED = 0.3; // m/s: slower than this over a stretch counts as standing
 const MAX_RECORDED_SAMPLES = 3000;
 
@@ -140,6 +114,14 @@ export interface PlannerOptions {
   onClose: () => void;
   /** Write changes back to the track being edited. False if that track is gone. */
   onUpdate: (id: string, name: string, coords: Point[]) => boolean;
+  /** Editing or drawing started (e.g. dismiss any open map feature popup). */
+  onEditStart?: () => void;
+  /** Current sun time for sun/shadow exposure colouring. */
+  sunTime?: () => Date;
+  /** Switch the sun bar on when the user picks sun/shadow colouring. */
+  requestSun?: () => void;
+  /** Selected NWP weather model (ECMWF, ICON, AROME, GFS, Auto). */
+  meteoModel?: () => MeteoModel;
 }
 
 export class Planner {
@@ -162,14 +144,36 @@ export class Planner {
   private readout = h('span', { class: 'plan-readout' });
   private readoutRow = h('div', { class: 'plan-readout-row' }, this.readout);
   private hover = new maplibregl.Marker({ element: h('div', { class: 'plan-hover' }) });
+  /** Saved camera pose while temporarily peeking at an off-screen point hovered on the elevation chart. */
+  private hoverSavedView: { center: maplibregl.LngLat; zoom: number; bearing: number; pitch: number } | null = null;
+  private hoverPanAt = 0;
   /** `angle`: terrain steepness in degrees at each sample (empty if unknown). */
-  private profile: { coords: Point[]; distance: number[]; height: number[]; terrain: number[]; angle: number[]; recEle: number[] | null; time: (number | null)[] | null } | null = null;
+  private profile: { coords: Point[]; distance: number[]; height: number[]; terrain: number[]; angle: number[]; dzdx: number[]; dzdy: number[]; aspect: Aspect[]; recEle: number[] | null; time: (number | null)[] | null } | null = null;
+  private wildlifeZones: string[] = [];
+  private wildlifeAbort: AbortController | null = null;
+  private sunlitMask: boolean[] | null = null;
+  private sunlitKey = '';
+  private sunlitToken = 0;
+  private dailySunHours: number[] | null = null;
+  private dailySunKey = '';
+  private dailySunToken = 0;
+  private routeMeteo: RouteMeteoSample[] | null = null;
+  private routeMeteoKey = '';
+  private routeMeteoToken = 0;
+  private routeMeteoAbort: AbortController | null = null;
+  private useStartTime = false;
+  private startTimeInput!: HTMLInputElement;
+  private sampleEtaMs: number[] | null = null;
+  private hazards = h('div', { class: 'plan-hazards', hidden: true });
+  private flyover!: FlyoverController;
+  private flyBtn!: HTMLButtonElement;
+  private flySpeedBtn!: HTMLButtonElement;
   private profileToken = 0;
   private profileTimer: number | undefined;
   private lastClick = { time: 0, x: 0, y: 0 };
   private graph: { lines: Point[][]; network: Network } | null = null;
   /** `settled`: the path lookup for this leg has answered, so `coords` is what a click should add. */
-  private preview: { from: Point; to: Point; coords: Point[]; settled: boolean } | null = null;
+  private preview: { from: Point; to: Point; coords: Point[]; settled: boolean; snapped: boolean } | null = null;
   private previewTimer: number | undefined;
   private previewToken = 0;
   private dragging = false;
@@ -229,12 +233,54 @@ export class Planner {
         // Choosing a colouring switches on the layer it reads from; it shows as soon as that has loaded.
         if (this.colourBy === 'snow' && !this.options.snow()?.shown) this.options.requestSnow();
         if (this.colourBy === 'danger' && !this.options.danger()) this.options.requestDanger();
+        if (this.colourBy === 'sun' || this.colourBy === 'sun-day') this.options.requestSun?.();
         this.render();
       },
     });
-    for (const [value, label] of [['auto', 'Colour: automatic'], ['gradient', 'Colour: gradient'], ['snow', 'Colour: snow map'], ['angle', 'Colour: slope angle'], ['danger', 'Colour: avalanche danger'], ['speed', 'Colour: recorded speed']]) {
+    for (const [value, label] of [['auto', 'Colour: automatic'], ['gradient', 'Colour: gradient'], ['snow', 'Colour: snow map'], ['angle', 'Colour: slope angle'], ['aspect', 'Colour: slope aspect'], ['danger', 'Colour: avalanche danger'], ['sun', 'Colour: sun / shadow (now)'], ['sun-day', 'Colour: daily sun hours'], ['temp', 'Colour: temperature'], ['wind', 'Colour: wind'], ['precip', 'Colour: precipitation'], ['speed', 'Colour: recorded speed']]) {
       this.colourSelect.append(h('option', { value }, label));
     }
+    const startTimeBox = h('input', {
+      type: 'checkbox',
+      onchange: () => {
+        this.useStartTime = startTimeBox.checked;
+        this.startTimeInput.disabled = !this.useStartTime;
+        this.render();
+      },
+    });
+    this.startTimeInput = h('input', {
+      type: 'time',
+      class: 'plan-time',
+      value: '07:00',
+      disabled: true,
+      title: 'Tour start time: time-dependent views (sun, temperature, wind, precipitation) are evaluated at your predicted arrival time along the route',
+      onchange: () => this.render(),
+    });
+    this.flyover = new FlyoverController(map);
+    this.flySpeedBtn = h('button', { type: 'button', class: 'always', hidden: true, title: 'Flyover speed', onclick: () => this.flyover.cycleSpeed() }, '1×');
+    this.flyBtn = button(
+      '▶ Flyover',
+      '3D camera fly-along synced to the elevation profile',
+      () => {
+        if (this.flyover.isPlaying) {
+          this.flyover.stop();
+          return;
+        }
+        const p = this.profile;
+        if (!p || p.coords.length < 2) return toast('Add at least two points first.');
+        this.flyover.start(
+          p.coords,
+          (coord) => this.hover.setLngLat(coord).addTo(this.map),
+          (playing, speed) => {
+            this.flyBtn.textContent = playing ? '⏹ Stop' : '▶ Flyover';
+            this.flySpeedBtn.hidden = !playing;
+            this.flySpeedBtn.textContent = `${speed}×`;
+            if (!playing) this.hover.remove();
+          },
+        );
+      },
+      'always',
+    );
     this.root.append(
       h(
         'div',
@@ -242,9 +288,11 @@ export class Planner {
         this.nameInput,
         h('label', { class: 'plan-snap edit', title: 'Legs follow the SAC routes shown on the map, or hiking paths, when you click on one; clicks beside a path run straight' }, snapBox, 'Follow paths'),
         h('label', { class: 'plan-snap' }, modeSelect, speedInput, 'km/h'),
+        h('label', { class: 'plan-snap', title: 'Evaluate sun, temperature, wind and precipitation at your predicted arrival time along the tour (from start time + pace)' }, startTimeBox, 'Start', this.startTimeInput),
         this.colourSelect,
         h('label', { class: 'plan-snap recorded-only', title: 'Profile and statistics from the heights the device recorded instead of the terrain model' }, this.recordedHeights, 'Recorded heights'),
         button('✓ Done', 'Finish adding points (Enter or double-click)', () => this.finish(), 'drawing-only'),
+        button('+ Extend', 'Add points from the finish (or click the start dot to extend from the start)', () => this.setDrawing('end'), 'edit not-drawing'),
         button('↶', 'Undo (Ctrl+Z)', () => this.undo()),
         button('↷', 'Redo (Ctrl+Y)', () => this.redo()),
         button('Reverse', 'Swap start and finish', () => this.reverse(), 'always'),
@@ -253,10 +301,13 @@ export class Planner {
         button('Copy', 'Save a separate copy to the track list; you keep editing this track', () => this.copy(), 'edit linked'),
         button('✎ Edit', 'Change this track: move, add and remove points', () => this.edit(), 'view'),
         button('Save to my tracks', 'Add this track to your own track list (kept after reload)', () => this.save(), 'view unlinked'),
+        this.flyBtn,
+        this.flySpeedBtn,
         button('🔗 Share', 'Copy a link that shows this route to others', () => this.share(), 'always'),
         button('Export GPX', 'Download the route as a GPX file', () => this.exportGpx(), 'always'),
         button('✕', 'Close the planner', () => this.close(), 'always'),
       ),
+      this.hazards,
       this.readoutRow,
       h('div', { class: 'plan-body' }, this.stats, this.chart),
       this.hint,
@@ -265,6 +316,8 @@ export class Planner {
     map.on('click', (event) => this.onClick(event));
     map.on('mousemove', (event) => this.onMove(event));
     map.on('mouseout', () => this.clearPreview());
+    map.on('dragstart', () => (this.hoverSavedView = null));
+    map.on('wheel', () => (this.hoverSavedView = null));
     map.on('dblclick', (event) => {
       if (!this.opened || !this.drawing) return;
       event.preventDefault();
@@ -304,6 +357,7 @@ export class Planner {
     this.chart.addEventListener('pointerleave', () => {
       this.hover.remove();
       this.readout.textContent = '';
+      this.restoreHoverView();
     });
   }
 
@@ -322,6 +376,7 @@ export class Planner {
       this.link(null);
       this.recorded = null;
     }
+    this.options.onEditStart?.();
     this.setReadonly(false);
     this.show();
     if (!this.points.length) this.setDrawing('end');
@@ -331,6 +386,7 @@ export class Planner {
   startAt(at: Point): void {
     // With the planner closed this means a new route; the previous one stays reachable with undo.
     const fresh = !this.opened || this.readonly;
+    this.options.onEditStart?.();
     this.setReadonly(false);
     this.show();
     this.checkpoint();
@@ -427,6 +483,7 @@ export class Planner {
   }
 
   load(name: string, coords: Point[], trackId: string | null = null): void {
+    this.options.onEditStart?.();
     this.link(trackId);
     this.recorded = null;
     this.setReadonly(false);
@@ -441,7 +498,7 @@ export class Planner {
     const keep = controlPoints(coords);
     this.points = keep.map((i) => this.waypoint(coords[i]));
     this.legs = keep.slice(1).map((end, k) => ({ coords: coords.slice(keep[k], end + 1) }));
-    this.setDrawing(null);
+    this.setDrawing('end');
     this.changed();
     const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
     this.map.fitBounds(bounds, { padding: { top: 80, bottom: 280, left: 340, right: 80 }, maxZoom: 15 });
@@ -456,7 +513,10 @@ export class Planner {
     this.root.classList.remove('open');
     document.body.classList.remove('planner-open');
     this.map.doubleClickZoom.enable();
+    this.flyover.stop();
+    this.wildlifeAbort?.abort();
     this.hover.remove();
+    this.restoreHoverView();
     for (const marker of this.selectEnds) marker.remove();
     for (const point of this.points) point.marker.remove();
     for (const id of [LINE, `${LINE}-casing`, GRADE, SELECT, PREVIEW]) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', 'none');
@@ -491,17 +551,31 @@ export class Planner {
 
   private setDrawing(mode: 'end' | 'start' | null): void {
     this.drawing = this.opened ? mode : null;
-    interaction.drawing = this.drawing !== null;
+    if (this.drawing !== null) interaction.setMode('draw-route');
+    else if (interaction.mode === 'draw-route') interaction.setMode('explore');
     if (!this.drawing) this.clearPreview();
     this.map.getCanvas().style.cursor = this.drawing ? 'crosshair' : '';
     this.root.classList.toggle('drawing', this.drawing !== null);
-    this.hint.textContent = this.drawing
-      ? 'Adding points: the dotted line shows what the next click adds. Click on a path to follow it, beside it to go straight. Double-click or Enter to finish.'
-      : this.readonly
-        ? 'Viewing a saved track. Drag across the profile to measure a part of it. "Edit" lets you change it.'
-        : this.points.length
-        ? (this.trackId ? 'Editing this track: changes are saved to it. ' : '') + 'Click the start or finish to continue from there, click the line to add a point, drag points to move them, right-click a point to delete it.'
-        : '';
+    this.updateEndpointClasses();
+    this.hint.textContent =
+      this.drawing === 'start'
+        ? 'Extending from start: click on a path to follow it, beside it to go straight, or click the finish dot to extend from the finish. Double-click or Enter to finish.'
+        : this.drawing === 'end' && this.points.length > 1
+          ? 'Extending from finish: click on a path to follow it, beside it to go straight, or click the start dot to extend from the start. Double-click or Enter to finish.'
+          : this.drawing
+            ? 'Adding points: the dotted line shows what the next click adds. Click on a path to follow it, beside it to go straight. Double-click or Enter to finish.'
+            : this.readonly
+              ? 'Viewing a saved track. Drag across the profile to measure a part of it. "Edit" lets you change it.'
+              : this.points.length
+                ? (this.trackId ? 'Editing this track: changes are saved to it. ' : '') + 'Click "+ Extend" or the start/finish dot to add points, click the line to insert a point, drag points to move them, right-click a point to delete it.'
+                : '';
+  }
+
+  private updateEndpointClasses(): void {
+    const active = this.drawing === 'end' ? this.points.length - 1 : this.drawing === 'start' ? 0 : -1;
+    this.points.forEach((point, i) => {
+      point.marker.getElement().classList.toggle('active-end', i === active);
+    });
   }
 
   private finish(): void {
@@ -519,7 +593,7 @@ export class Planner {
     if (this.drawing) {
       if (repeat) return; // second click of a double click
       // The hover preview already shows the leg for this spot: use it as it is.
-      const ready = this.preview?.settled && metres(this.preview.to, at) < this.reach() / 4 ? this.preview.coords : undefined;
+      const ready = this.preview?.settled && metres(this.preview.to, at) < this.reach() / 4 ? { coords: this.preview.coords, snapped: this.preview.snapped } : undefined;
       this.clearPreview();
       this.checkpoint();
       this.add(at, this.drawing, ready);
@@ -546,8 +620,13 @@ export class Planner {
       if (this.readonly) return;
       const index = this.points.indexOf(point);
       if (this.drawing) {
-        // Clicking the point just placed takes it back; any other point ends the drawing.
+        // Clicking the opposite end switches drawing to that end; clicking the active end takes it back; any middle point ends drawing.
         const active = this.drawing === 'end' ? this.points.length - 1 : 0;
+        const opposite = this.drawing === 'end' ? 0 : this.points.length - 1;
+        if (this.points.length > 1 && index === opposite) {
+          this.setDrawing(this.drawing === 'end' ? 'start' : 'end');
+          return;
+        }
         if (index !== active) return this.finish();
         // The second click of a double click lands on the new point's marker: that means "finish".
         if (performance.now() - placed < 700) return this.finish();
@@ -609,37 +688,66 @@ export class Planner {
       point.at = [lng, lat];
       const index = this.points.indexOf(point);
       const end = endLeg();
-      const ready = end && this.preview?.settled && metres(this.preview.to, point.at) < 1 ? this.preview.coords : null;
+      const ready = end && this.preview?.settled && metres(this.preview.to, point.at) < 1 ? { coords: this.preview.coords, snapped: this.preview.snapped } : null;
       this.clearPreview();
       if (end && ready) {
-        // Previews run from the neighbour to the dragged point.
-        const inner = ready.slice(1, -1);
-        this.legs[end.leg].coords = index === 0 ? [point.at, ...inner.reverse(), end.neighbour] : [end.neighbour, ...inner, point.at];
+        if (ready.snapped) {
+          // Previews run from the neighbour to the snapped spot on the path.
+          const snapped = ready.coords[ready.coords.length - 1];
+          point.at = snapped;
+          point.marker.setLngLat(snapped);
+          this.legs[end.leg].coords = index === 0 ? ready.coords.slice().reverse() : ready.coords.slice();
+        } else {
+          this.legs[end.leg].coords = index === 0 ? [point.at, end.neighbour] : [end.neighbour, point.at];
+        }
       } else {
-        if (index > 0) void this.connect(index - 1);
-        if (index < this.points.length - 1) void this.connect(index);
+        if (this.snap && index > 0 && index < this.points.length - 1) {
+          const snapped = this.snapToNetwork(point.at);
+          if (snapped) {
+            point.at = snapped;
+            point.marker.setLngLat(snapped);
+          }
+        }
+        if (index === 0) {
+          if (index < this.points.length - 1) void this.connect(0, 'start');
+        } else if (index === this.points.length - 1) {
+          if (index > 0) void this.connect(index - 1, 'end');
+        } else {
+          void this.connect(index - 1, 'end');
+          void this.connect(index, 'none');
+        }
       }
       this.changed();
     });
     return point;
   }
 
-  private add(at: Point, where: 'end' | 'start', ready?: Point[]): void {
-    const point = this.waypoint(at);
+  private add(at: Point, where: 'end' | 'start', ready?: { coords: Point[]; snapped: boolean }): void {
+    if (!this.points.length && this.snap) at = this.snapToNetwork(at) ?? at;
+    const placedAt = ready?.snapped ? ready.coords[ready.coords.length - 1] : at;
+    const point = this.waypoint(placedAt);
     if (where === 'end') {
+      if (this.points.length === 1 && ready?.snapped && metres(this.points[0].at, ready.coords[0]) > 0.5) {
+        this.points[0].at = ready.coords[0];
+        this.points[0].marker.setLngLat(ready.coords[0]);
+      }
       this.points.push(point);
       if (this.points.length > 1) {
         const from = this.points[this.points.length - 2].at;
-        this.legs.push({ coords: ready ? [from, ...ready.slice(1, -1), at] : [from, at] });
-        if (!ready) void this.connect(this.legs.length - 1);
+        this.legs.push({ coords: ready ? ready.coords.slice() : [from, placedAt] });
+        if (!ready) void this.connect(this.legs.length - 1, this.points.length === 2 ? 'both' : 'end');
       }
     } else {
+      if (this.points.length === 1 && ready?.snapped && metres(this.points[0].at, ready.coords[0]) > 0.5) {
+        this.points[0].at = ready.coords[0];
+        this.points[0].marker.setLngLat(ready.coords[0]);
+      }
       this.points.unshift(point);
       if (this.points.length > 1) {
         const to = this.points[1].at;
         // Previews are drawn from the existing point outward: turn it round for a new start.
-        this.legs.unshift({ coords: ready ? [at, ...ready.slice(1, -1).reverse(), to] : [at, to] });
-        if (!ready) void this.connect(0);
+        this.legs.unshift({ coords: ready ? ready.coords.slice().reverse() : [placedAt, to] });
+        if (!ready) void this.connect(0, this.points.length === 2 ? 'both' : 'start');
       }
     }
     if (this.points.length === 1) void this.suggestName();
@@ -647,7 +755,7 @@ export class Planner {
   }
 
   /** Replace leg `index` by a path between its two points (straight at once, routed when the answer arrives). */
-  private async connect(index: number): Promise<void> {
+  private async connect(index: number, snapEnds: 'none' | 'start' | 'end' | 'both' = 'none'): Promise<void> {
     const leg = this.legs[index];
     const a = this.points[index].at;
     const b = this.points[index + 1].at;
@@ -658,8 +766,26 @@ export class Planner {
     const path = local ?? (await routed(a, b, this.osmReach()));
     // The route may have been edited, switched to readonly, or snapping turned off while waiting.
     if (!path || !this.snap || this.readonly || this.legs[index] !== leg || this.points[index]?.at !== a || this.points[index + 1]?.at !== b) return;
-    leg.coords = join(a, path, b);
+    let newA = a;
+    let newB = b;
+    let movedA = false;
+    let movedB = false;
+    if ((snapEnds === 'start' || snapEnds === 'both') && metres(a, path[0]) > 0.5) {
+      newA = path[0];
+      this.points[index].at = newA;
+      this.points[index].marker.setLngLat(newA);
+      movedA = true;
+    }
+    if ((snapEnds === 'end' || snapEnds === 'both') && metres(b, path[path.length - 1]) > 0.5) {
+      newB = path[path.length - 1];
+      this.points[index + 1].at = newB;
+      this.points[index + 1].marker.setLngLat(newB);
+      movedB = true;
+    }
+    leg.coords = join(newA, path, newB);
     this.changed();
+    if (movedA && index > 0) void this.connect(index - 1, 'none');
+    if (movedB && index + 1 < this.legs.length) void this.connect(index + 1, 'none');
   }
 
   /** How close (metres) a click must be to a path to follow it: a few pixels at the current zoom. */
@@ -672,12 +798,22 @@ export class Planner {
     return this.reach(OSM_SNAP_PIXELS, OSM_SNAP_MIN_METRES);
   }
 
-  /** Along the SAC routes drawn on the map, when both points are on one. Instant: no request needed. */
-  private alongNetwork(a: Point, b: Point): Point[] | null {
+  private getNetwork(): Network {
     const lines = this.options.network();
     if (this.graph?.lines !== lines) this.graph = { lines, network: new Network(lines) };
-    if (this.graph.network.isEmpty) return null;
-    const path = this.graph.network.route(a, b, this.reach());
+    return this.graph.network;
+  }
+
+  private snapToNetwork(p: Point): Point | null {
+    const network = this.getNetwork();
+    return network.isEmpty ? null : network.snap(p, this.reach());
+  }
+
+  /** Along the SAC routes drawn on the map, when both points are on one. Instant: no request needed. */
+  private alongNetwork(a: Point, b: Point): Point[] | null {
+    const network = this.getNetwork();
+    if (network.isEmpty) return null;
+    const path = network.route(a, b, this.reach());
     return path && lengthOf(path) <= 6 * metres(a, b) + 500 ? path : null;
   }
 
@@ -692,21 +828,22 @@ export class Planner {
   /** Dotted line for the leg from `from` to `to`: along a path if both are on one, else straight. */
   private previewLeg(from: Point, to: Point): void {
     const token = ++this.previewToken;
+    const snappedPreview = (path: Point[]): Point[] => (this.points.length === 1 ? path : join(from, path, path[path.length - 1]));
     const local = this.snap ? this.alongNetwork(from, to) : null;
     // Straight for now; settled only if no path lookup is still to come.
-    this.showPreview(from, to, local ? join(from, local, to) : [from, to], !this.snap || local !== null);
+    this.showPreview(from, to, local ? snappedPreview(local) : [from, to], !this.snap || local !== null, local !== null);
     clearTimeout(this.previewTimer);
     if (!this.snap || local) return;
     // OpenStreetMap paths need a request: ask once the cursor rests.
     this.previewTimer = window.setTimeout(async () => {
       const path = await routed(from, to, this.osmReach());
       if (token !== this.previewToken || !(this.drawing || this.dragging)) return;
-      this.showPreview(from, to, path ? join(from, path, to) : [from, to], true);
+      this.showPreview(from, to, path ? snappedPreview(path) : [from, to], true, path !== null);
     }, 300);
   }
 
-  private showPreview(from: Point, to: Point, coords: Point[], settled: boolean): void {
-    this.preview = { from, to, coords, settled };
+  private showPreview(from: Point, to: Point, coords: Point[], settled: boolean, snapped: boolean): void {
+    this.preview = { from, to, coords, settled, snapped };
     (this.map.getSource(PREVIEW) as GeoJSONSource | undefined)?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } });
   }
 
@@ -832,6 +969,7 @@ export class Planner {
       element.classList.toggle('finish', i === this.points.length - 1 && i > 0);
       element.title = i === 0 ? 'Start' : i === this.points.length - 1 ? 'Finish' : 'Drag to move, right-click to delete';
     });
+    this.updateEndpointClasses();
     this.drawLine();
     if (!this.drawing) this.setDrawing(null); // refresh the hint
     clearTimeout(this.profileTimer);
@@ -903,17 +1041,32 @@ export class Planner {
       }
       const near = await elevations(around);
       if (token !== this.profileToken) return;
+      const dzdx: number[] = [];
+      const dzdy: number[] = [];
+      const aspect: Aspect[] = [];
       const angle = coords.map((_, i) => {
-        const dzdx = (near[i * 4] - near[i * 4 + 1]) / (2 * ANGLE_REACH);
-        const dzdy = (near[i * 4 + 2] - near[i * 4 + 3]) / (2 * ANGLE_REACH);
-        return Math.atan(Math.hypot(dzdx, dzdy)) / RAD;
+        const gx = (near[i * 4] - near[i * 4 + 1]) / (2 * ANGLE_REACH);
+        const gy = (near[i * 4 + 2] - near[i * 4 + 3]) / (2 * ANGLE_REACH);
+        dzdx.push(gx);
+        dzdy.push(gy);
+        aspect.push(aspectFromGradient(gx, gy).sector);
+        return Math.atan(Math.hypot(gx, gy)) / RAD;
       });
-      this.profile = { coords, distance, height, terrain: height, angle, recEle, time };
+      this.profile = { coords, distance, height, terrain: height, angle, dzdx, dzdy, aspect, recEle, time };
       this.selection = null;
       this.zoom = null;
+      this.wildlifeZones = [];
+      this.wildlifeAbort?.abort();
+      const wAbort = (this.wildlifeAbort = new AbortController());
+      void checkWildlifeZones(coords, wAbort.signal).then((zones) => {
+        if (token !== this.profileToken || wAbort.signal.aborted) return;
+        this.wildlifeZones = zones;
+        this.renderHazards();
+      });
     } catch (error) {
       if (token !== this.profileToken) return;
-      this.profile = { coords, distance, height: [], terrain: [], angle: [], recEle, time };
+      this.profile = { coords, distance, height: [], terrain: [], angle: [], dzdx: [], dzdy: [], aspect: [], recEle, time };
+      this.wildlifeZones = [];
       toast(`Elevation profile unavailable: ${(error as Error).message}`);
     }
     this.render();
@@ -1307,7 +1460,10 @@ export class Planner {
     const danger = this.options.danger();
     for (const option of this.colourSelect.options) option.disabled = option.value === 'speed' && !p.time; // only a recording has speeds
     let mode: ColourBy | 'route' = this.colourBy === 'auto' ? (snow?.shown ? 'snow' : 'route') : this.colourBy;
-    if ((mode === 'snow' && !snow) || (mode === 'danger' && !danger) || (mode === 'angle' && !p.angle.length) || (mode === 'speed' && !p.time)) mode = 'route';
+    if ((mode === 'snow' && !snow) || (mode === 'danger' && !danger) || ((mode === 'angle' || mode === 'aspect' || mode === 'sun' || mode === 'sun-day') && !p.angle.length) || (mode === 'speed' && !p.time)) mode = 'route';
+    const baseDate = this.options.sunTime?.() ?? new Date();
+    const etaMs = this.computeSampleTimes(p, baseDate);
+    this.sampleEtaMs = this.useStartTime ? etaMs : null;
 
     // Steepness per stretch of roughly 90 m: for the coloured profile, the map line and the readout.
     const stretch = this.stretch();
@@ -1344,6 +1500,12 @@ export class Planner {
       };
     } else if (mode === 'angle') {
       colourAt = (i) => angleColour(p.angle[i]);
+    } else if (mode === 'aspect') {
+      colourAt = (i) => {
+        if ((p.angle[i] ?? 0) < 10) return NEUTRAL;
+        const idx = ASPECT_DIRS.indexOf(p.aspect[i]);
+        return idx >= 0 ? ASPECT_HEX[idx] : NEUTRAL;
+      };
     } else if (mode === 'speed') {
       // Relative to this track's own typical moving speed, so it works for walking and cycling alike.
       const moving = this.speed.filter((v): v is number => v !== null && v >= PAUSE_SPEED).sort((a, b) => a - b);
@@ -1352,6 +1514,66 @@ export class Planner {
         const v = this.speed[i];
         return v === null || v === undefined || v < PAUSE_SPEED ? NEUTRAL : SPEEDS.find(([upTo]) => v / typical < upTo)![1];
       };
+    } else if (mode === 'sun') {
+      const key = this.useStartTime
+        ? `${this.profileToken}:eta:${baseDate.getFullYear()}-${baseDate.getMonth()}-${baseDate.getDate()}:${this.startTimeInput.value}:${this.mode}:${this.speeds[this.mode]}`
+        : `${this.profileToken}:${Math.floor(baseDate.getTime() / 60000)}`;
+      if (this.sunlitKey !== key) {
+        this.sunlitKey = key;
+        this.sunlitMask = null;
+        const tok = ++this.sunlitToken;
+        void computeRouteSunlit(p.coords, p.terrain, p.dzdx, p.dzdy, this.useStartTime ? etaMs : baseDate).then((mask) => {
+          if (tok !== this.sunlitToken || this.sunlitKey !== key) return;
+          this.sunlitMask = mask;
+          this.render();
+        });
+      }
+      const mask = this.sunlitMask;
+      colourAt = (i) => {
+        const t = this.useStartTime ? new Date(etaMs[i]) : baseDate;
+        const lit = mask ? mask[i] : solarIncidence(p.coords[i][0], p.coords[i][1], p.dzdx[i] ?? 0, p.dzdy[i] ?? 0, t) > 0.04;
+        return lit ? '#f59e0b' : '#3b4a7a';
+      };
+    } else if (mode === 'temp' || mode === 'wind' || mode === 'precip') {
+      const model = this.options.meteoModel?.() ?? 'best_match';
+      const mKey = `${this.profileToken}:${model}:${this.useStartTime ? `eta:${this.startTimeInput.value}:${this.mode}:${this.speeds[this.mode]}` : Math.floor(baseDate.getTime() / 3600000)}:${baseDate.getFullYear()}-${baseDate.getMonth()}-${baseDate.getDate()}`;
+      if (this.routeMeteoKey !== mKey) {
+        this.routeMeteoKey = mKey;
+        this.routeMeteo = null;
+        this.routeMeteoAbort?.abort();
+        const abort = (this.routeMeteoAbort = new AbortController());
+        const tok = ++this.routeMeteoToken;
+        void fetchRouteMeteo(p.coords, p.terrain, etaMs, model, abort.signal)
+          .then((samples) => {
+            if (tok !== this.routeMeteoToken || this.routeMeteoKey !== mKey) return;
+            this.routeMeteo = samples;
+            this.render();
+          })
+          .catch(() => {});
+      }
+      const samples = this.routeMeteo;
+      colourAt = (i) => {
+        const s = samples?.[i];
+        if (!s) return NEUTRAL;
+        if (mode === 'temp') return meteoColorHex('temperature_2m', s.temp);
+        if (mode === 'wind') return meteoColorHex('wind_speed_10m', s.wind);
+        return meteoColorHex('precipitation', s.precip);
+      };
+    } else if (mode === 'sun-day') {
+      const when = this.options.sunTime?.() ?? new Date();
+      const dayKey = `${this.profileToken}:${when.getFullYear()}-${when.getMonth() + 1}-${when.getDate()}`;
+      if (this.dailySunKey !== dayKey) {
+        this.dailySunKey = dayKey;
+        this.dailySunHours = null;
+        const tok = ++this.dailySunToken;
+        void computeDailySunHours(p.coords, p.terrain, p.dzdx, p.dzdy, when).then((hours) => {
+          if (tok !== this.dailySunToken || this.dailySunKey !== dayKey) return;
+          this.dailySunHours = hours;
+          this.render();
+        });
+      }
+      const hours = this.dailySunHours;
+      colourAt = (i) => (hours ? sunHoursColour(hours[i] ?? 0) : NEUTRAL);
     } else if (mode === 'danger') {
       colourAt = (i) => this.danger[i]?.colour ?? NEUTRAL;
       // Paler outside the altitudes the bulletin's avalanche problems are described for.
@@ -1404,6 +1626,29 @@ export class Planner {
     );
     if (mode === 'snow' && snow) this.chart.append(h('span', { class: 'plan-snow-label', title: 'From the snow map shown on the map; grey: no snow or no data' }, `${snow.name} (${snow.unit})`));
     if (mode === 'danger') this.chart.append(h('span', { class: 'plan-snow-label', title: 'Danger level of the bulletin region; paler outside the altitudes its avalanche problems are described for. Orientation only.' }, 'Avalanche danger (bulletin)'));
+    if (mode === 'sun') {
+      const label = this.useStartTime
+        ? `Sun / shadow (start ${this.startTimeInput.value}, pace ETA)`
+        : `Sun / shadow at ${baseDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      this.chart.append(h('span', { class: 'plan-snow-label', title: 'Direct sun (gold) vs terrain/ridge shadow (indigo)' }, label));
+    }
+    if (mode === 'temp' || mode === 'wind' || mode === 'precip') {
+      const model = METEO_MODELS[this.options.meteoModel?.() ?? 'best_match'].name;
+      const modeName = mode === 'temp' ? 'Temperature (°C)' : mode === 'wind' ? 'Wind (km/h)' : 'Precipitation (mm/h)';
+      const timeNote = this.useStartTime ? `start ${this.startTimeInput.value}, pace ETA` : baseDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      this.chart.append(h('span', { class: 'plan-snow-label' }, `${modeName} · ${model} · ${timeNote}`));
+    }
+    if (mode === 'sun-day') {
+      const legend = h('span', { class: 'plan-grades', title: 'Total direct sunlight hours integrated across the selected date (including ridge shadows)' });
+      for (const [, colour, label] of SUN_HOURS_STEPS) {
+        const swatch = h('i', {}, label);
+        swatch.style.background = colour;
+        swatch.style.color = colour === '#1e3a8a' || colour === '#3b82f6' ? '#fff' : '#111';
+        legend.append(swatch);
+      }
+      this.chart.append(legend);
+    }
+    this.renderHazards();
     if (mode === 'speed') {
       const legend = h('span', { class: 'plan-grades', title: 'Recorded speed compared with the typical moving speed of this track; grey: standing' });
       for (const [, colour, label] of SPEEDS) {
@@ -1422,6 +1667,16 @@ export class Planner {
         swatch.style.color = colour === '#9c27b0' || colour === '#f44336' ? '#fff' : '#111';
         legend.append(swatch);
       }
+      this.chart.append(legend);
+    }
+    if (mode === 'aspect') {
+      const legend = h('span', { class: 'plan-grades', title: 'Compass aspect of the ground along the route (flat <10° shown in grey)' });
+      ASPECT_DIRS.forEach((dir, idx) => {
+        const swatch = h('i', {}, dir);
+        swatch.style.background = ASPECT_HEX[idx];
+        swatch.style.color = idx === 3 ? '#111' : '#fff';
+        legend.append(swatch);
+      });
       this.chart.append(legend);
     }
     if (mode === 'gradient') {
@@ -1447,6 +1702,45 @@ export class Planner {
   private speed: (number | null)[] = [];
   private danger: ReturnType<DangerSampler['at']>[] = [];
 
+  private computeSampleTimes(p: NonNullable<Planner['profile']>, baseDate: Date): number[] {
+    if (!this.useStartTime) return p.coords.map(() => baseDate.getTime());
+    const [hh, mm] = (this.startTimeInput.value || '07:00').split(':').map(Number);
+    const start = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate(), Number.isFinite(hh) ? hh : 7, Number.isFinite(mm) ? mm : 0);
+    const startMs = start.getTime();
+    const cumSec = cumulativeTimes(p.distance, p.height, this.mode, this.speeds[this.mode]);
+    return cumSec.map((sec) => startMs + sec * 1000);
+  }
+
+  private renderHazards(): void {
+    const p = this.profile;
+    if (!p || !p.angle.length) {
+      this.hazards.hidden = true;
+      return;
+    }
+    const when = this.options.sunTime?.() ?? new Date();
+    const sunlit = this.sunlitMask && this.sunlitMask.length === p.coords.length
+      ? this.sunlitMask
+      : p.coords.map((c, i) => solarIncidence(c[0], c[1], p.dzdx[i] ?? 0, p.dzdy[i] ?? 0, when) > 0.04);
+    const summary = analyzeRouteSamples(p.distance, p.angle, p.aspect, sunlit);
+    const badges: HTMLElement[] = [];
+    const steepTotal = summary.steep30m + summary.steep35m + summary.steep40m;
+    if (steepTotal >= 50) {
+      const parts = [
+        summary.steep40m >= 30 ? `${summary.steep40m} m >40°` : '',
+        summary.steep35m >= 30 ? `${summary.steep35m} m 35–40°` : '',
+        summary.steep30m >= 30 ? `${summary.steep30m} m 30–35°` : '',
+      ].filter(Boolean);
+      const asp = summary.cruxAspects.length ? ` (${summary.cruxAspects.join('/')})` : '';
+      badges.push(h('span', { class: `plan-badge ${summary.steep35m + summary.steep40m >= 50 ? 'warn' : 'info'}`, title: 'Ground steepness from elevation model (orientation only)' }, `⚠ Steep: ${parts.join(', ')}${asp}`));
+    }
+    if (this.wildlifeZones.length) {
+      badges.push(h('span', { class: 'plan-badge warn', title: `Crosses: ${this.wildlifeZones.join(', ')}` }, `🦌 Wildlife quiet zone (${this.wildlifeZones.length})`));
+    }
+    badges.push(h('span', { class: 'plan-badge muted-badge', title: 'Share of route in direct sun at the selected sun time' }, `☀ ${summary.sunlitPct}% sunlit`));
+    this.hazards.replaceChildren(...badges);
+    this.hazards.hidden = !badges.length;
+  }
+
   private onChartHover(event: MouseEvent): void {
     const p = this.profile;
     const svg = this.chart.querySelector('svg');
@@ -1463,7 +1757,13 @@ export class Planner {
     const sampler = this.options.snow();
     const snowValue = this.snow[i];
     let snowText = !sampler ? '' : snowValue === null || snowValue === undefined ? ' · snow: no data' : ` · snow ${Math.round(snowValue)} ${sampler.unit}`;
-    if (p.angle.length) snowText += ` · ground ${Math.round(p.angle[i])}°`;
+    if (p.angle.length) snowText += ` · ground ${Math.round(p.angle[i])}°${p.aspect[i] && p.angle[i] >= 10 ? ` ${p.aspect[i]}` : ''}`;
+    if (this.sampleEtaMs?.[i] != null) snowText += ` · ETA ${new Date(this.sampleEtaMs[i]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    if (this.colourBy === 'sun-day' && this.dailySunHours?.[i] != null) snowText += ` · ☀ ${this.dailySunHours[i].toFixed(1)} h/day`;
+    const rm = this.routeMeteo?.[i];
+    if (rm && (this.colourBy === 'temp' || this.colourBy === 'wind' || this.colourBy === 'precip')) {
+      snowText += ` · ${Math.round(rm.temp)} °C · wind ${Math.round(rm.wind)} km/h${rm.precip >= 0.1 ? ` · ${rm.precip.toFixed(1)} mm/h` : ''}`;
+    }
     const hit = this.danger[i];
     if (hit) snowText += ` · danger ${hit.level} (${hit.name})`;
     const when = p.time?.[i];
@@ -1477,6 +1777,66 @@ export class Planner {
     const half = readout.offsetWidth / 2;
     readout.style.left = `${Math.min(row.width - half, Math.max(half, box.left - row.left + fraction * box.width))}px`;
     this.hover.setLngLat(p.coords[i]).addTo(this.map);
+    this.followHoverPoint(p.coords[i], p.coords);
+  }
+
+  /** Usable map viewport rectangle in canvas pixels, excluding the left panel and bottom planner bar. */
+  private mapVisibleRect(margin = 32): { left: number; right: number; top: number; bottom: number; width: number; height: number } {
+    const canvas = this.map.getCanvas();
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const panel = document.getElementById('panel');
+    const panelRight = panel && !panel.classList.contains('collapsed') ? panel.getBoundingClientRect().right : 0;
+    const left = Math.min(width * 0.45, Math.max(margin, panelRight + margin));
+    const right = Math.max(left + 40, width - margin);
+    const top = margin + 16;
+    const bottom = Math.max(top + 40, height - this.root.offsetHeight - margin);
+    return { left, right, top, bottom, width, height };
+  }
+
+  private isInVisibleRect(coord: Point, margin = 32): boolean {
+    const rect = this.mapVisibleRect(margin);
+    const pt = this.map.project(coord);
+    return Number.isFinite(pt.x) && Number.isFinite(pt.y) && pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom;
+  }
+
+  private isWholeTrackVisible(coords: Point[]): boolean {
+    if (!coords.length) return true;
+    const step = Math.max(1, Math.floor(coords.length / 30));
+    for (let i = 0; i < coords.length; i += step) {
+      if (!this.isInVisibleRect(coords[i], 24)) return false;
+    }
+    return this.isInVisibleRect(coords[coords.length - 1], 24);
+  }
+
+  /** Gently pan to follow a hovered profile point when it lies outside the visible map area. */
+  private followHoverPoint(coord: Point, track: Point[]): void {
+    if (!this.hoverSavedView) {
+      if (this.isWholeTrackVisible(track) || this.isInVisibleRect(coord, 36)) return;
+      this.hoverSavedView = {
+        center: this.map.getCenter(),
+        zoom: this.map.getZoom(),
+        bearing: this.map.getBearing(),
+        pitch: this.map.getPitch(),
+      };
+    } else if (this.isInVisibleRect(coord, 64)) {
+      return;
+    }
+    const now = performance.now();
+    if (now - this.hoverPanAt < 140) return;
+    this.hoverPanAt = now;
+    const rect = this.mapVisibleRect(32);
+    const offsetX = (rect.left + rect.right) / 2 - rect.width / 2;
+    const offsetY = (rect.top + rect.bottom) / 2 - rect.height / 2;
+    this.map.easeTo({ center: coord, offset: [offsetX, offsetY], duration: 320 });
+  }
+
+  private restoreHoverView(): void {
+    const saved = this.hoverSavedView;
+    if (!saved) return;
+    this.hoverSavedView = null;
+    this.hoverPanAt = 0;
+    this.map.easeTo({ ...saved, duration: 420 });
   }
 
   // ── name, save, export ──
@@ -1522,22 +1882,11 @@ export class Planner {
   private exportGpx(): void {
     const p = this.profile;
     if (!p || p.coords.length < 2) return toast('Add at least two points first.');
-    const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!);
     const line = this.coords();
     const recorded = this.readonly && this.recorded && (this.recorded.ele ?? this.recorded.time)?.length === line.length ? this.recorded : null;
-    const points = recorded
-      ? // An unedited recording goes out as it came in: every point with its recorded height and time.
-        line
-          .map((c, i) => {
-            const z = recorded.ele?.[i];
-            const t = recorded.time?.[i];
-            return `      <trkpt lat="${c[1].toFixed(6)}" lon="${c[0].toFixed(6)}">${z != null ? `<ele>${z.toFixed(1)}</ele>` : ''}${t != null ? `<time>${new Date(t).toISOString()}</time>` : ''}</trkpt>`;
-          })
-          .join('\n')
-      : p.coords.map((c, i) => `      <trkpt lat="${c[1].toFixed(6)}" lon="${c[0].toFixed(6)}">${p.terrain.length ? `<ele>${p.terrain[i].toFixed(1)}</ele>` : ''}</trkpt>`).join('\n');
-    const gpx =
-      `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="3D Terrain Viewer" xmlns="http://www.topografix.com/GPX/1/1">\n` +
-      `  <metadata><name>${escape(this.name())}</name></metadata>\n  <trk>\n    <name>${escape(this.name())}</name>\n    <trkseg>\n${points}\n    </trkseg>\n  </trk>\n</gpx>\n`;
+    const gpx = recorded
+      ? buildGpx(this.name(), line, { recordedEle: recorded.ele, recordedTime: recorded.time })
+      : buildGpx(this.name(), p.coords, { terrain: p.terrain });
     const link = h('a', { href: URL.createObjectURL(new Blob([gpx], { type: 'application/gpx+xml' })), download: `${this.name().replace(/[\\/:*?"<>|]+/g, '_')}.gpx` });
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);

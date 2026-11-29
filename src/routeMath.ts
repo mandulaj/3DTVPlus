@@ -43,6 +43,25 @@ export const MODES = {
 export type Mode = keyof typeof MODES;
 
 /**
+ * Cumulative elapsed travel time in seconds at each profile sample, using the chosen activity's
+ * slope-dependent speed model.
+ */
+export function cumulativeTimes(distance: number[], height: number[], mode: Mode, flatKmh: number): number[] {
+  if (!distance.length) return [];
+  const out = new Array<number>(distance.length);
+  out[0] = 0;
+  const flatMs = Math.max(0.5, flatKmh) / 3.6;
+  const factor = MODES[mode].factor;
+  for (let i = 1; i < distance.length; i++) {
+    const d = Math.max(0, distance[i] - distance[i - 1]);
+    const slope = d > 0.5 && height.length === distance.length ? (height[i] - height[i - 1]) / d : 0;
+    const speed = Math.max(0.15, flatMs * factor(slope));
+    out[i] = out[i - 1] + d / speed;
+  }
+  return out;
+}
+
+/**
  * Indices of control points for an imported track: where it bends (Douglas–Peucker), plus enough
  * in between that no stretch is very long, without drowning the map in markers.
  */

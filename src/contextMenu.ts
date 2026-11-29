@@ -85,12 +85,12 @@ export function enableContextMenu(map: maplibregl.Map, popup: maplibregl.Popup, 
           `<tr><td class="muted">WGS84</td><td>${lat.toFixed(5)}, ${lng.toFixed(5)}</td></tr>${swiss}` +
           `<tr data-field="peak-row" hidden><td class="muted">Near</td><td data-field="peak"></td></tr></table>` +
           `<div class="popup-links">` +
-          `<button type="button" data-context="route">${planner.isOpen && planner.hasRoute ? 'Add to route' : 'Start route here'}</button>` +
-          `<button type="button" data-context="view">View from here</button>` +
-          `<button type="button" data-context="weather">Weather here</button>` +
-          `<a class="button" href="${googleMapsDirectionsUrl(lat, lng)}" target="_blank" rel="noopener">Directions (Google Maps)</a>` +
-          `<button type="button" data-context="earth">View in Google Earth</button>` +
-          `<button type="button" data-context="copy">Copy coordinates</button></div></div>`,
+          `<button type="button" data-context="route">${planner.isOpen && planner.hasRoute ? '➕ Add to route' : '📍 Start route here'}</button>` +
+          `<button type="button" data-context="view">👁️ View from here</button>` +
+          `<button type="button" data-context="weather">🌤️ Weather here</button>` +
+          `<a class="button" href="${googleMapsDirectionsUrl(lat, lng)}" target="_blank" rel="noopener">🧭 Directions (Google Maps)</a>` +
+          `<button type="button" data-context="earth">🌍 View in Google Earth</button>` +
+          `<button type="button" data-context="copy">📋 Copy coordinates</button></div></div>`,
       )
       .addTo(map);
     const field = (name: string) => popup.getElement()?.querySelector<HTMLElement>(`[data-field="${name}"]`) ?? null;
@@ -175,7 +175,7 @@ export function enableContextMenu(map: maplibregl.Map, popup: maplibregl.Popup, 
         const text = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
         try {
           await navigator.clipboard.writeText(text);
-          button.textContent = 'Copied';
+          button.textContent = '✓ Copied';
         } catch {
           button.textContent = text; // clipboard not available: show it for manual copying
         }

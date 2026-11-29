@@ -13,7 +13,7 @@ const proxy = {
 
 export default defineConfig({
   base: './',
-  plugins: [viteSingleFile()],
+  plugins: process.env.SINGLEFILE === '1' ? [viteSingleFile()] : [],
   server: { proxy },
   preview: { proxy },
   // Classic (not module) workers: a module worker cannot start when the page is opened as a file.

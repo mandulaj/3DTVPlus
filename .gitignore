@@ -2,3 +2,5 @@ node_modules
 dist
 *.local
 .cache
+__pycache__/
+strava-heatmap.geojson

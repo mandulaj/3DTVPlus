@@ -57,4 +57,14 @@ describe('route search along lines', () => {
     expect(new Network([valley, island]).route(valley[10], island[50], 30)).toBeNull();
     expect(new Network([]).isEmpty).toBe(true);
   });
+
+  it('snaps a point within reach onto the nearest segment and returns null outside reach', () => {
+    const network = new Network([valley]);
+    const beside: Point = [valley[50][0] + 0.0002, valley[50][1]]; // ~15 m east of the line
+    const snapped = network.snap(beside, 30);
+    expect(snapped).not.toBeNull();
+    expect(metres(snapped!, valley[50])).toBeLessThan(1);
+    expect(network.snap([7.01, 46.0], 30)).toBeNull();
+    expect(new Network([]).snap(beside, 30)).toBeNull();
+  });
 });

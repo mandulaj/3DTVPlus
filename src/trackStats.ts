@@ -109,10 +109,9 @@ export async function trackStats(
 }
 
 /**
- * Height gain of a route for comparing routes: that of its longest continuous path, from its
- * lower to its higher end. (Summing all pieces would count a separate descent line as climbing.)
+ * Height gain and peak elevation of a route's longest continuous path, from its lower to higher end.
  */
-export async function mainClimb(lines: Point[][], heightsOf: (points: Point[]) => Promise<number[]> = elevations): Promise<number | null> {
+export async function mainElevation(lines: Point[][], heightsOf: (points: Point[]) => Promise<number[]> = elevations): Promise<{ up: number; highest: number } | null> {
   let best: Point[] | null = null;
   let longest = 0;
   for (const path of joinLines(lines)) {
@@ -126,7 +125,17 @@ export async function mainClimb(lines: Point[][], heightsOf: (points: Point[]) =
   if (!best) return null;
   const heights = await heightsOf(resample(best, 50));
   if (heights[0] > heights[heights.length - 1]) heights.reverse();
-  return climb(heights).up;
+  let highest = -Infinity;
+  for (const z of heights) if (z > highest) highest = z;
+  return { up: climb(heights).up, highest };
+}
+
+/**
+ * Height gain of a route for comparing routes: that of its longest continuous path, from its
+ * lower to its higher end. (Summing all pieces would count a separate descent line as climbing.)
+ */
+export async function mainClimb(lines: Point[][], heightsOf: (points: Point[]) => Promise<number[]> = elevations): Promise<number | null> {
+  return (await mainElevation(lines, heightsOf))?.up ?? null;
 }
 
 /** "4.2 km · ↑ 850 m · ↓ 120 m · 1650–2480 m" */

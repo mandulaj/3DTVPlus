@@ -19,6 +19,10 @@ export interface RouteSpec {
   /** As shown in the menu. */
   name: string;
   colour: string;
+  /** Which sidebar topic section this route collection belongs to. */
+  topic?: 'ski' | 'hiking';
+  /** If true, hide in the menu unless its index file lists at least one cell. */
+  optional?: boolean;
   /** Folder of the cell files and address of the index. */
   cellPath: string;
   indexPath: string;

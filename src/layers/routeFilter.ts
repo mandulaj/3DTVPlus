@@ -69,3 +69,64 @@ export function decodeFilter(text: string): RouteFilter {
   const [gradeMin, gradeMax, upMin, upMax] = text.split('~').map((part) => (part === '' || part === undefined || !Number.isFinite(Number(part)) ? null : Number(part)));
   return { gradeMin: gradeMin ?? null, gradeMax: gradeMax ?? null, upMin: upMin ?? null, upMax: upMax ?? null };
 }
+
+export type SacColourMode = 'default' | 'difficulty' | 'elevation' | 'ascent';
+
+export const DIFFICULTY_PALETTE = ['#2563eb', '#16a34a', '#eab308', '#f97316', '#dc2626', '#7f1d1d'] as const;
+
+/** Colour a route grade on a 6-step ramp (blue → green → yellow → orange → red → deep red), or null if unrated. */
+export function difficultyColour(scale: Scale, text: string | null | undefined): string | null {
+  const rank = gradeRank(scale, text);
+  if (rank === null) return null;
+  if (scale === 'alpine') {
+    if (rank < 0.5) return DIFFICULTY_PALETTE[0]; // L
+    if (rank < 1.2) return DIFFICULTY_PALETTE[1]; // WS-, WS
+    if (rank < 1.85) return DIFFICULTY_PALETTE[2]; // WS+, ZS-
+    if (rank < 2.5) return DIFFICULTY_PALETTE[3]; // ZS, ZS+
+    if (rank < 3.5) return DIFFICULTY_PALETTE[4]; // S-, S, S+
+    return DIFFICULTY_PALETTE[5]; // SS, AS, EX
+  }
+  const idx = Math.max(0, Math.min(DIFFICULTY_PALETTE.length - 1, Math.round(rank)));
+  return DIFFICULTY_PALETTE[idx];
+}
+
+export const ELEVATION_STEPS: [upTo: number, color: string, label: string][] = [
+  [1500, '#3b82f6', '<1500 m'],
+  [2000, '#10b981', '1500–2000 m'],
+  [2500, '#eab308', '2000–2500 m'],
+  [3000, '#f97316', '2500–3000 m'],
+  [3500, '#ef4444', '3000–3500 m'],
+  [Infinity, '#7c3aed', '>3500 m'],
+];
+
+export const ASCENT_STEPS: [upTo: number, color: string, label: string][] = [
+  [500, '#2563eb', '<500 m'],
+  [900, '#16a34a', '500–900 m'],
+  [1300, '#eab308', '900–1300 m'],
+  [1700, '#f97316', '1300–1700 m'],
+  [Infinity, '#dc2626', '>1700 m'],
+];
+
+export function elevationColour(metres: number | null | undefined): string | null {
+  if (metres == null || !Number.isFinite(metres)) return null;
+  return ELEVATION_STEPS.find(([upTo]) => metres < upTo)![1];
+}
+
+export function ascentColour(metres: number | null | undefined): string | null {
+  if (metres == null || !Number.isFinite(metres)) return null;
+  return ASCENT_STEPS.find(([upTo]) => metres < upTo)![1];
+}
+
+export function difficultyLegendEntries(scale: Scale): { color: string; label: string }[] {
+  if (scale === 'alpine') {
+    return [
+      { color: DIFFICULTY_PALETTE[0], label: 'L' },
+      { color: DIFFICULTY_PALETTE[1], label: 'WS' },
+      { color: DIFFICULTY_PALETTE[2], label: 'WS+ / ZS−' },
+      { color: DIFFICULTY_PALETTE[3], label: 'ZS' },
+      { color: DIFFICULTY_PALETTE[4], label: 'S' },
+      { color: DIFFICULTY_PALETTE[5], label: 'SS+' },
+    ];
+  }
+  return SCALES[scale].slice(0, DIFFICULTY_PALETTE.length).map((label, i) => ({ color: DIFFICULTY_PALETTE[i], label }));
+}

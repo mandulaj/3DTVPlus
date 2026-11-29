@@ -207,9 +207,9 @@ export class SunControls {
     else {
       this.playButton.textContent = '⏸';
       this.playTimer = window.setInterval(() => {
-        this.time.value = String((Number(this.time.value) + 10) % 1440);
+        this.time.value = String((Number(this.time.value) + 2) % 1440);
         this.commit();
-      }, 700);
+      }, 40);
     }
   }
 

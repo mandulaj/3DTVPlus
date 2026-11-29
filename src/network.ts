@@ -118,6 +118,11 @@ export class Network {
     return !this.segmentA.length;
   }
 
+  /** Closest spot on the network within `reach` metres of `p`, or null if none. */
+  snap(p: Point, reach: number): Point | null {
+    return this.hooks(p, reach)[0]?.on ?? null;
+  }
+
   /** The closest spots on the network within `reach` metres, nearest first. */
   private hooks(p: Point, reach: number): Hook[] {
     const scale = Math.cos(p[1] * RAD);

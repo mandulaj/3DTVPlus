@@ -4,6 +4,7 @@ import type { GeoJSONSource, RasterTileSource } from 'maplibre-gl';
 import * as SunCalc from 'suncalc';
 import { SLOT } from '../map';
 import { onShadowRestart, registerShadowProtocol, releaseShadowWorkers, shadowStats } from './shadowProtocol';
+import { GpuShadows } from './gpuShadows';
 import { SunDisc } from './sunDisc';
 import { nightPolygon } from './terminator';
 
@@ -45,12 +46,16 @@ export class SunController {
   private shownToken = -1;
   private dropped = false;
   private disc: SunDisc;
+  private gpu: GpuShadows;
   private applied = { azimuth: NaN, altitude: NaN };
 
   constructor(private map: maplibregl.Map) {
     this.disc = new SunDisc(map);
+    this.gpu = new GpuShadows(map);
     map.on('moveend', () => {
-      if (this.enabled) this.applyCheap(false);
+      if (!this.enabled) return;
+      this.applyCheap(false);
+      this.syncShadowEngine();
     });
     map.on('sourcedata', (e) => {
       if (e.sourceId === SHADOW_SOURCE && this.busy && map.isSourceLoaded(SHADOW_SOURCE)) {
@@ -68,20 +73,39 @@ export class SunController {
     return { azimuth: pos.azimuth, altitude: pos.altitude, sunrise: times.sunrise, sunset: times.sunset };
   }
 
+  private useGpu(): boolean {
+    return this.gpu.supported && this.map.getZoom() >= 8;
+  }
+
+  private syncShadowEngine(): void {
+    const gpuOn = this.enabled && this.useGpu();
+    this.gpu.setVisible(gpuOn);
+    if (this.map.getLayer(SHADOW_SOURCE)) {
+      this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', this.enabled && !gpuOn ? 'visible' : 'none');
+    }
+    if (gpuOn) {
+      this.gpu.setOpacity(this.shadowOpacity);
+      void this.gpu.updateViewport(this.time);
+    } else if (this.enabled) {
+      if (this.dropped) this.reloadShadows();
+      this.requestShadows();
+    }
+  }
+
   setEnabled(on: boolean): void {
     this.enabled = on;
     if (on) this.ensureLayers();
-    for (const id of [SHADOW_SOURCE, NIGHT_SOURCE]) {
-      if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    if (this.map.getLayer(NIGHT_SOURCE)) {
+      this.map.setLayoutProperty(NIGHT_SOURCE, 'visibility', on ? 'visible' : 'none');
     }
     if (on) {
       this.applyCheap();
-      // Tiles dropped when sunlight was switched off mid-load are asked for again.
-      if (this.dropped) this.reloadShadows();
-      this.requestShadows();
+      this.syncShadowEngine();
     } else {
       this.dropped = true;
       this.applied = { azimuth: NaN, altitude: NaN };
+      this.gpu.setVisible(false);
+      if (this.map.getLayer(SHADOW_SOURCE)) this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', 'none');
       this.resetRelief();
       this.disc.hide();
       releaseShadowWorkers();
@@ -92,11 +116,17 @@ export class SunController {
     this.time = time;
     if (!this.enabled) return;
     this.applyCheap();
-    this.requestShadows();
+    if (this.useGpu()) {
+      if (this.gpu.hasRegion) this.gpu.render(time);
+      else void this.gpu.updateViewport(time);
+    } else {
+      this.requestShadows();
+    }
   }
 
   setShadowOpacity(opacity: number): void {
     this.shadowOpacity = opacity;
+    this.gpu.setOpacity(opacity);
     if (this.map.getLayer(SHADOW_SOURCE)) this.map.setPaintProperty(SHADOW_SOURCE, 'raster-opacity', this.opacityExpression());
   }
 

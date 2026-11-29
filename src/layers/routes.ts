@@ -47,7 +47,7 @@ export function enableRouteInfo(map: maplibregl.Map, layers: LayerManager, popup
     const vectorLayers = map
       .getStyle()
       .layers.map((l) => l.id)
-      .filter((id) => ['slf-stations', 'slf-avalanches', 'guru-routes', 'sac-routes-casing', 'sac-climbing'].includes(id) || /^routes-.*-(casing|point)$/.test(id));
+      .filter((id) => ['slf-stations', 'slf-avalanches', 'guru-routes', 'sac-routes-casing', 'sac-climbing', 'plan-line-casing'].includes(id) || /^routes-.*-(casing|point)$/.test(id));
     if (vectorLayers.length && map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: vectorLayers }).length) return;
     const token = ++request;
     controller?.abort();

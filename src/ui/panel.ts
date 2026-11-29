@@ -7,10 +7,13 @@ import { PRESETS, type Preset } from '../layers/presets';
 import { SNOW_PRODUCTS, STATION_TYPES, type Legend, type SlfLayers, type SnowProduct, type StationType } from '../layers/slf';
 import { WATER_LAYERS } from '../map';
 import { unofficial } from '../unofficial';
-import type { RouteFilter } from '../layers/routeFilter';
+import type { RouteFilter, SacColourMode } from '../layers/routeFilter';
 import type { RouteSpec } from '../layers/storedRoutes';
 import { routeFilterUi, type RouteFilterUi } from './routeFilterUi';
 import { REPORT_SPANS, reportLegend } from '../layers/gipfelbuch';
+import type { CustomLayers } from '../layers/customLayers';
+import { METEO_MODELS, METEO_VARS, type MeteoModel, type MeteoVar } from '../layers/meteoOverlay';
+import { renderLegendBox } from './legends';
 import { h, info, slider } from './dom';
 
 export interface SlfState {
@@ -57,11 +60,13 @@ function section(title: string, open: boolean, ...children: (Node | null)[]): HT
 
 /** Menu sections by topic, and the map overlays (catalog ids) listed in each. */
 const TOPIC_OVERLAYS: Record<string, string[]> = {
-  ski: ['ch-skitouren', 'ch-snowshoe', 'ch-winter-huts', 'ch-winter-lifts', 'ch-wildlife', 'osm-pistes', 'wmt-slopes'],
-  snow: ['ch-slope30', 'ch-slope-classes', 'slf-cat', 'slf-ath', 'slf-slope', 'fr-slopes', 'ch-protect-forest', 'gibs-snow'],
-  hiking: ['ch-hiking', 'ch-wanderland', 'wmt-hiking', 'ch-huntingban'],
+  ski: ['ch-winter-hiking', 'ch-winter-huts', 'ch-winter-lifts', 'ch-wildlife', 'osm-pistes', 'wmt-slopes'],
+  snow: ['topo-slope', 'topo-aspect', 'ch-slope30', 'ch-slope-classes', 'slf-cat', 'slf-ath', 'slf-slope', 'fr-slopes', 'ch-protect-forest', 'gibs-snow'],
+  hiking: ['ch-hiking', 'ch-hiking-closures', 'ch-wanderland', 'wmt-hiking', 'ch-huntingban'],
   cycling: ['ch-veloland', 'ch-mtbland', 'wmt-cycling', 'wmt-mtb'],
-  weather: ['rainviewer'],
+  global: ['no-trails', 'us-trails'],
+  paragliding: ['ch-glider', 'ch-obstacles', 'ch-icao', 'kk7-skyways', 'kk7-thermals'],
+  weather: [],
 };
 const SAC_NOTE = 'Lines from the SAC route portal, asked live from SAC (Switzerland and nearby, from zoom 10). The most complete and current set, with a link to each route\'s SAC page. Unofficial use: SAC has granted no licence for showing its data here, which is why it must be switched on under Settings.';
 /** What each kind of SAC route is, and how it relates to the other sources of the same routes. */
@@ -110,6 +115,7 @@ export class Panel {
   private baseSelect!: HTMLSelectElement;
   private slfBox = h('div');
   private sacBoxes = new Map<SacDiscipline, HTMLInputElement>();
+  private sacExpands = new Map<SacDiscipline, { toggle: HTMLButtonElement; body: HTMLElement; select: HTMLSelectElement; setEnabled: (on: boolean) => void }>();
   private sacParts: { body: HTMLElement; hint: HTMLElement; ids: SacDiscipline[] }[] = [];
   private reliefScale = 1;
   /** Set by the app: switches the peak labels. */
@@ -117,6 +123,48 @@ export class Panel {
   /** Set by the app: switches the weather forecast on the map. */
   onWeather: (on: boolean) => void = () => {};
   onWebcams: (on: boolean) => void = () => {};
+  onAirspace: (on: boolean) => void = () => {};
+  onParaglidingSites: (on: boolean) => void = () => {};
+  onTransit: (on: boolean) => void = () => {};
+  onEaws: (on: boolean) => void = () => {};
+  onNzDoc: (on: boolean) => void = () => {};
+  onC2cOutings: (on: boolean) => void = () => {};
+  onMeteoVar: (v: MeteoVar | null) => void = () => {};
+  onMeteoModel: (m: MeteoModel) => void = () => {};
+  onMeteoHour: (h: number) => void = () => {};
+  onMeteoOpacity: (o: number) => void = () => {};
+  onRadarToggle: (on: boolean) => void = () => {};
+  onRadarFrame: (index: number) => void = () => {};
+  onRadarPlay: (onState: (playing: boolean) => void) => void = () => {};
+  onRadarOpacity: (o: number) => void = () => {};
+  onOfflineDownload: (onProgress: (text: string) => void) => Promise<void> = async () => {};
+  onOfflineClear: () => Promise<void> = async () => {};
+  readonly airspaceBox = h('input', { type: 'checkbox', onchange: () => this.onAirspace(this.airspaceBox.checked) });
+  readonly airspaceHint = h('div', { class: 'muted' });
+  readonly pgSitesBox = h('input', { type: 'checkbox', onchange: () => this.onParaglidingSites(this.pgSitesBox.checked) });
+  readonly pgSitesHint = h('div', { class: 'muted' });
+  readonly transitBox = h('input', { type: 'checkbox', onchange: () => this.onTransit(this.transitBox.checked) });
+  readonly transitHint = h('div', { class: 'muted' });
+  readonly eawsBox = h('input', { type: 'checkbox', onchange: () => this.onEaws(this.eawsBox.checked) });
+  readonly nzDocBox = h('input', { type: 'checkbox', onchange: () => this.onNzDoc(this.nzDocBox.checked) });
+  readonly nzDocHint = h('div', { class: 'muted' });
+  readonly c2cOutingsBox = h('input', { type: 'checkbox', onchange: () => this.onC2cOutings(this.c2cOutingsBox.checked) });
+  readonly c2cOutingsHint = h('div', { class: 'muted' });
+  readonly meteoHint = h('div', { class: 'muted' });
+  readonly radarBox = h('input', { type: 'checkbox' });
+  private radarSlider!: HTMLInputElement;
+  private radarLabel = h('span', { class: 'muted' }, '…');
+  private radarPlayBtn!: HTMLButtonElement;
+  private radarExtra!: HTMLElement;
+
+  syncRadar(frames: { time: number; forecast: boolean }[], index: number): void {
+    if (!this.radarSlider || !frames.length) return;
+    this.radarSlider.max = String(frames.length - 1);
+    this.radarSlider.value = String(index);
+    const f = frames[index];
+    const hhmm = new Date(f.time * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    this.radarLabel.textContent = f.forecast ? `${hhmm} (nowcast)` : hhmm;
+  }
   /** An API key was entered or removed under Settings. */
   onKey: (provider: KeyProvider) => void = () => {};
   webcamBox = h('input', { type: 'checkbox', onchange: () => this.onWebcams(this.webcamBox.checked) });
@@ -167,6 +215,7 @@ export class Panel {
     const onLegend = (key: string, legend: Legend | null) => this.setLegend(key, legend);
     slf.onLegend = onLegend;
     guru.onLegend = onLegend;
+    sac.onLegend = onLegend;
     this.build();
   }
 
@@ -181,6 +230,9 @@ export class Panel {
       this.buildWeather(),
       this.buildSnow(),
       this.buildRoutes(),
+      this.buildPois(),
+      this.buildParagliding(),
+      this.buildCustomLayers(),
       this.buildMore(),
       this.buildSettings(),
     );
@@ -200,51 +252,328 @@ export class Panel {
   // ── Weather ──
 
   private buildWeather(): HTMLElement {
+    const varSelect = h(
+      'select',
+      {
+        class: 'wide counted',
+        title: 'Windy-style gridded weather overlay draped on 3D terrain (Open-Meteo)',
+        onchange: () => {
+          const v = (varSelect.value || null) as MeteoVar | null;
+          meteoExtra.hidden = !v;
+          this.onMeteoVar(v);
+        },
+      },
+      h('option', { value: '' }, 'Meteo map: off'),
+      ...(Object.entries(METEO_VARS) as [MeteoVar, { name: string }][]).map(([id, spec]) => h('option', { value: id }, `Meteo map: ${spec.name}`)),
+    );
+    const modelSelect = h(
+      'select',
+      {
+        class: 'wide',
+        title: 'Weather forecast model used for both the Meteo map overlay and route weather colouring',
+        onchange: () => this.onMeteoModel(modelSelect.value as MeteoModel),
+      },
+      ...(Object.entries(METEO_MODELS) as [MeteoModel, { name: string }][]).map(([id, spec]) => h('option', { value: id }, `Model: ${spec.name}`)),
+    );
+    const hourLabel = h('span', { class: 'muted' }, 'Now');
+    const hourSlider = slider(
+      0,
+      0,
+      72,
+      1,
+      (v) => {
+        hourLabel.textContent = v === 0 ? 'Now' : `+${v} h`;
+        this.onMeteoHour(v);
+      },
+      'Forecast hour offset (0 to +72 h)',
+    );
+    const opacitySlider = slider(0.58, 0.15, 0.95, 0.05, (v) => this.onMeteoOpacity(v), 'Meteo overlay opacity');
+    const meteoExtra = h(
+      'div',
+      { class: 'row-extra', hidden: true },
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Hour'), hourSlider, hourLabel),
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Opacity'), opacitySlider),
+    );
+    this.radarSlider = slider(0, 0, 12, 1, (v) => this.onRadarFrame(v), 'Radar time (past 2 h + nowcast)');
+    this.radarPlayBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'icon-btn',
+        title: 'Play / pause radar loop',
+        onclick: () => this.onRadarPlay((playing) => (this.radarPlayBtn.textContent = playing ? '⏸' : '▶')),
+      },
+      '▶',
+    );
+    const radarOpacity = slider(0.7, 0.15, 1, 0.05, (v) => this.onRadarOpacity(v), 'Radar opacity');
+    this.radarExtra = h(
+      'div',
+      { class: 'row-extra', hidden: true },
+      h('div', { class: 'row' }, this.radarPlayBtn, this.radarSlider, this.radarLabel),
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Opacity'), radarOpacity),
+    );
+    this.radarBox.onchange = () => {
+      this.radarExtra.hidden = !this.radarBox.checked;
+      if (!this.radarBox.checked) this.radarPlayBtn.textContent = '▶';
+      this.onRadarToggle(this.radarBox.checked);
+    };
     return this.topic(
       'weather',
       '🌤️ Weather & webcams',
       false,
       h('label', { class: 'row' }, this.weatherBox, h('span', {}, 'Towns and summits in view'), info('Lowest and highest temperature, weather and strongest wind (km/h, arrow shows where it blows to) for the day chosen at the top of the map. Model forecast from Open-Meteo; in and around Switzerland from the MeteoSwiss ICON model. Summit values are for summit height.')),
+      h('label', { class: 'row' }, this.radarBox, h('span', {}, 'Precipitation radar (RainViewer, global)'), info('Global Doppler radar composite (past ~2 hours + short-term nowcast where available) with timeline scrubber and play loop.')),
+      this.radarExtra,
+      h('div', { class: 'group-title' }, 'Meteo map overlay (Windy-style)'),
+      varSelect,
+      modelSelect,
+      meteoExtra,
+      this.meteoHint,
       h('label', { class: 'row' }, this.webcamBox, h('span', {}, 'Webcams'), info('Camera icons where a webcam is known; click one for a link to it. Without setup they come from OpenStreetMap (a stored copy for Switzerland and around; link only). With your own free Windy Webcams API key (Settings) they come from Windy, with a preview picture.')),
       this.webcamHint,
-      ...this.overlayRowsFor('weather'),
     );
   }
 
-  // ── Topic sections ──
+  // ── Topic sections & tri-state parent mute/restore toggles ──
+
+  private sectionToggles = new Map<string, HTMLInputElement>();
+  private mutedMemory = new Map<
+    string,
+    { boxes: HTMLInputElement[]; customIds: string[]; segments: { group: HTMLElement; key: string }[]; selects: { el: HTMLSelectElement; value: string }[] }
+  >();
 
   private topic(id: string, title: string, open: boolean, ...children: (Node | null)[]): HTMLDetailsElement {
     const made = section(title, open, ...children);
     this.sections.set(id, made);
+    const toggle = h('input', {
+      type: 'checkbox',
+      class: 'section-toggle',
+      title: 'No active layers in this section',
+      onclick: (event: Event) => event.stopPropagation(),
+      onchange: () => this.toggleSection(id),
+    });
+    this.sectionToggles.set(id, toggle);
+    made.querySelector(':scope > summary')?.prepend(toggle);
     return made;
+  }
+
+  private sectionControls(made: HTMLElement): {
+    allBoxes: HTMLInputElement[];
+    checkedBoxes: HTMLInputElement[];
+    activeSegments: { group: HTMLElement; key: string }[];
+    activeSelects: { el: HTMLSelectElement; value: string }[];
+  } {
+    const seenShared = new Set<string>();
+    const allBoxes = [...made.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter((box) => {
+      if (box.classList.contains('section-toggle') || box.closest('.check-manual')) return false;
+      const shared = box.dataset.shared;
+      if (shared) {
+        if (seenShared.has(shared)) return false;
+        seenShared.add(shared);
+      }
+      return true;
+    });
+    const checkedBoxes = allBoxes.filter((box) => box.checked);
+    const activeSegments = [...made.querySelectorAll<HTMLElement>('.segmented button.on:not([data-key=""])')].map((btn) => ({
+      group: btn.closest('.segmented') as HTMLElement,
+      key: btn.dataset.key ?? '',
+    }));
+    const activeSelects = [...made.querySelectorAll<HTMLSelectElement>('select.counted')]
+      .filter((el) => el.value !== '')
+      .map((el) => ({ el, value: el.value }));
+    return { allBoxes, checkedBoxes, activeSegments, activeSelects };
+  }
+
+  private toggleSection(id: string): void {
+    const made = this.sections.get(id);
+    if (!made) return;
+    const { checkedBoxes, activeSegments, activeSelects } = this.sectionControls(made);
+    const activeCount = checkedBoxes.length + activeSegments.length + activeSelects.length;
+    if (activeCount > 0) {
+      const customIds = checkedBoxes.map((b) => b.dataset.customId).filter((cid): cid is string => Boolean(cid));
+      const normalBoxes = checkedBoxes.filter((b) => !b.dataset.customId);
+      this.mutedMemory.set(id, { boxes: normalBoxes, customIds, segments: activeSegments, selects: activeSelects });
+      for (const cid of customIds) this.customLayersRef?.setEnabled(cid, false);
+      for (const box of normalBoxes) {
+        box.checked = false;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      for (const seg of activeSegments) {
+        seg.group.querySelector<HTMLButtonElement>('button[data-key=""]')?.click();
+      }
+      for (const sel of activeSelects) {
+        sel.el.value = '';
+        sel.el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    } else {
+      const mem = this.mutedMemory.get(id);
+      if (mem) {
+        this.mutedMemory.delete(id);
+        for (const cid of mem.customIds) this.customLayersRef?.setEnabled(cid, true);
+        for (const box of mem.boxes) {
+          if (!box.isConnected) continue;
+          box.checked = true;
+          box.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        for (const seg of mem.segments) {
+          seg.group.querySelector<HTMLButtonElement>(`button[data-key="${seg.key}"]`)?.click();
+        }
+        for (const sel of mem.selects) {
+          if (!sel.el.isConnected) continue;
+          sel.el.value = sel.value;
+          sel.el.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+    }
+    this.countActive();
   }
 
   private overlayRowsFor(topic: string): HTMLElement[] {
     return TOPIC_OVERLAYS[topic].map((id) => byId.get(id)).filter((def): def is LayerDef => !!def).map((def) => this.overlayRow(def));
   }
 
-  /** How many switches are on in each section, shown beside its title. */
+  /** How many switches are on in each section, shown beside its title, plus tri-state parent toggle sync. */
   countActive(): void {
-    for (const made of this.sections.values()) {
-      const seenShared = new Set<string>();
-      const checkboxes = [...made.querySelectorAll('input[type="checkbox"]:checked')].filter((box) => {
-        if (box.closest('.check-manual')) return false;
-        const shared = (box as HTMLElement).dataset.shared;
-        if (shared) {
-          if (seenShared.has(shared)) return false;
-          seenShared.add(shared);
-        }
-        return true;
-      });
-      const on = checkboxes.length + made.querySelectorAll('.segmented button.on:not([data-key=""])').length + [...made.querySelectorAll('select.counted')].filter((select) => (select as HTMLSelectElement).value !== '').length;
+    for (const [id, made] of this.sections) {
+      const { allBoxes, checkedBoxes, activeSegments, activeSelects } = this.sectionControls(made);
+      const on = checkedBoxes.length + activeSegments.length + activeSelects.length;
+      if (on > 0) this.mutedMemory.delete(id);
+      const mem = this.mutedMemory.get(id);
+      const memCount = mem ? mem.boxes.length + mem.customIds.length + mem.segments.length + mem.selects.length : 0;
+
       const summary = made.querySelector(':scope > summary')!;
-      if (on) summary.setAttribute('data-on', String(on));
-      else summary.removeAttribute('data-on');
+      if (on) {
+        summary.setAttribute('data-on', String(on));
+        summary.removeAttribute('data-paused');
+      } else if (memCount > 0) {
+        summary.removeAttribute('data-on');
+        summary.setAttribute('data-paused', String(memCount));
+      } else {
+        summary.removeAttribute('data-on');
+        summary.removeAttribute('data-paused');
+      }
+
+      const toggle = this.sectionToggles.get(id);
+      if (toggle) {
+        const allOn = on > 0 && allBoxes.length > 0 && checkedBoxes.length === allBoxes.length;
+        toggle.checked = allOn;
+        toggle.indeterminate = on > 0 && !allOn;
+        toggle.disabled = on === 0 && memCount === 0;
+        toggle.classList.toggle('has-memory', on === 0 && memCount > 0);
+        toggle.title =
+          on > 0
+            ? `Hide ${on} active layer${on === 1 ? '' : 's'} in this section`
+            : memCount > 0
+              ? `Restore ${memCount} paused layer${memCount === 1 ? '' : 's'}`
+              : 'No active layers in this section';
+      }
     }
   }
 
   private buildRoutes(): HTMLElement {
-    return this.topic('routes', '📍 Routes', false, this.buildSki(), this.buildHiking(), this.buildCycling());
+    return this.topic('routes', '📍 Routes', false, this.buildSki(), this.buildHiking(), this.buildCycling(), this.buildGlobal());
+  }
+
+  private buildPois(): HTMLElement {
+    return this.topic(
+      'pois',
+      '🏠 Huts, reports & transit',
+      false,
+      ...this.hutRow(),
+      ...this.reportRow(),
+      h('label', { class: 'row' }, this.c2cOutingsBox, h('span', {}, '📝 Camptocamp live outings (FR/CH/IT/ES)'), info('Recent community condition reports from api.camptocamp.org in the current viewport.')),
+      this.c2cOutingsHint,
+      h('label', { class: 'row' }, this.transitBox, h('span', {}, '🚆 Mountain transit stops (SBB/PostAuto)'), info('Public transport stops near the map centre (from zoom 11) with live departures, SBB timetable links, and one-click route start.')),
+      this.transitHint,
+    );
+  }
+
+  private buildGlobal(): HTMLElement {
+    return this.topic(
+      'global',
+      '🌍 Global routes (live)',
+      false,
+      ...this.overlayRowsFor('global'),
+      h('label', { class: 'row' }, this.nzDocBox, h('span', {}, 'New Zealand DOC Tracks (live)'), info('Live hiking tracks from NZ Department of Conservation ArcGIS REST API (CC BY 4.0).')),
+      this.nzDocHint,
+    );
+  }
+
+  // ── Custom user layers (GeoJSON, KML, georeferenced rasters stored in IndexedDB) ──
+
+  private customLayersList = h('div', { class: 'custom-layers-list' });
+  private customLayersRef: CustomLayers | null = null;
+
+  setCustomLayers(custom: CustomLayers): void {
+    this.customLayersRef = custom;
+    custom.onChange = () => this.renderCustomLayers();
+    this.renderCustomLayers();
+  }
+
+  private buildCustomLayers(): HTMLElement {
+    const choose = () => {
+      const input = h('input', { type: 'file', accept: '.geojson,.json,.kml', multiple: true });
+      input.addEventListener('change', () => {
+        for (const file of [...(input.files ?? [])]) void this.customLayersRef?.importFile(file);
+      });
+      input.click();
+    };
+    return this.topic(
+      'custom',
+      '📂 Custom layers',
+      false,
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { type: 'button', class: 'plan-button', onclick: choose }, '+ Import layer'),
+        info('Import GeoJSON, KML, or georeferenced raster JSON files (or drag and drop them anywhere on the map). Layers stay saved locally in your browser (IndexedDB).'),
+      ),
+      this.customLayersList,
+    );
+  }
+
+  private renderCustomLayers(): void {
+    const custom = this.customLayersRef;
+    this.customLayersList.replaceChildren();
+    if (!custom || !custom.layers.length) {
+      this.customLayersList.append(h('div', { class: 'muted' }, 'Drop a .geojson or .kml file on the map to add a custom layer.'));
+      this.countActive();
+      return;
+    }
+    for (const rec of custom.layers) {
+      const box = h('input', { type: 'checkbox', 'data-custom-id': rec.id, checked: rec.enabled, onchange: () => custom.setEnabled(rec.id, box.checked) });
+      const picker =
+        rec.kind === 'vector' && rec.enabled && !rec.heatmap
+          ? h('input', {
+              type: 'color',
+              class: 'custom-color',
+              value: rec.colour,
+              title: 'Layer colour',
+              oninput: (e: Event) => custom.setColour(rec.id, (e.target as HTMLInputElement).value),
+            })
+          : null;
+      const fitBtn = h('button', { type: 'button', class: 'icon-btn', title: 'Zoom to layer', onclick: () => custom.fit(rec.id) }, '⌖');
+      const delBtn = h('button', { type: 'button', class: 'icon-btn', title: 'Remove layer', onclick: () => custom.remove(rec.id) }, '×');
+      const extra = h('div', { class: 'row-extra', hidden: !rec.enabled });
+      extra.append(slider(rec.opacity, 0.1, 1, 0.05, (v) => custom.setOpacity(rec.id, v), 'Opacity'));
+      if (rec.kind === 'vector') extra.append(slider(rec.width, 1, 8, 0.5, (v) => custom.setWidth(rec.id, v), 'Line width'));
+      this.customLayersList.append(
+        h(
+          'div',
+          { class: 'custom-layer-item' },
+          h(
+            'div',
+            { class: 'row custom-layer-row' },
+            h('label', { class: 'row custom-layer-label' }, box, h('span', { title: rec.name }, rec.name)),
+            picker,
+            fitBtn,
+            delBtn,
+          ),
+          extra,
+        ),
+      );
+    }
+    this.countActive();
   }
 
   private buildSki(): HTMLElement {
@@ -254,29 +583,55 @@ export class Panel {
       false,
       h('div', { class: 'group-title' }, 'Routes'),
       this.sacPart('ski'),
-      ...this.routes.flatMap((spec) => this.routeRow(spec)),
-      h('div', { class: 'group-title' }, 'Map layers'),
+      ...this.routes.filter((spec) => (spec.topic ?? 'ski') === 'ski' && !spec.optional).flatMap((spec) => this.routeRow(spec)),
+      h('div', { class: 'group-title' }, 'Winter layers'),
       ...this.overlayRowsFor('ski'),
-      ...this.hutRow(),
-      ...this.reportRow(),
     );
   }
 
   private buildSnow(): HTMLElement {
-    const made = this.topic('snow', '❄️ Snow & avalanches', true, this.slfBox, h('div', { class: 'group-title' }, 'Avalanche terrain'), ...this.overlayRowsFor('snow'));
-    made.querySelector('summary')?.append(info('SLF data covers Switzerland. Click a region, station or avalanche on the map for details.'));
+    const made = this.topic(
+      'snow',
+      '❄️ Snow & avalanches',
+      true,
+      this.slfBox,
+      h('label', { class: 'row' }, this.eawsBox, h('span', {}, 'Avalanche bulletin AT/IT (EAWS / Euregio)'), info('Live CAAMLv6 avalanche bulletin for Tyrol, South Tyrol and Trentino from avalanche.report (CC BY 4.0). Also feeds route planner danger colouring.')),
+      h('div', { class: 'group-title' }, 'Avalanche terrain'),
+      ...this.overlayRowsFor('snow'),
+    );
+    made.querySelector('summary')?.append(info('SLF data covers Switzerland; EAWS covers Tyrol / South Tyrol / Trentino. Click a region, station or avalanche on the map for details.'));
     return made;
   }
 
   private buildHiking(): HTMLElement {
-    return this.topic('hiking', '🥾 Hiking & mountaineering', false, ...this.overlayRowsFor('hiking'), this.sacPart('hiking'), ...this.hutRow(), ...this.reportRow());
+    return this.topic(
+      'hiking',
+      '🥾 Hiking & mountaineering',
+      false,
+      ...this.overlayRowsFor('hiking'),
+      this.sacPart('hiking'),
+      ...this.routes.filter((spec) => spec.topic === 'hiking' && !spec.optional).flatMap((spec) => this.routeRow(spec)),
+    );
   }
 
   private buildCycling(): HTMLElement {
-    return this.topic('cycling', '🚲 Cycling', false, ...this.overlayRowsFor('cycling'));
+    return this.topic('cycling', '🚲 Cycling & MTB', false, ...this.overlayRowsFor('cycling'));
   }
 
-  /** Every map overlay not listed under a topic. */
+  private buildParagliding(): HTMLElement {
+    return this.topic(
+      'paragliding',
+      '🪂 Paragliding & airspace',
+      false,
+      h('label', { class: 'row' }, this.airspaceBox, h('span', {}, '3D Airspace (OpenAIP)'), info('3D extruded airspace volumes & vertical stack on click. Requires a free OpenAIP API key under Settings.')),
+      this.airspaceHint,
+      h('label', { class: 'row' }, this.pgSitesBox, h('span', {}, 'Take-off & landing sites (OSM)'), info('Paragliding launches and landings from OpenStreetMap (sport=free_flying) with wind directions.')),
+      this.pgSitesHint,
+      ...this.overlayRowsFor('paragliding'),
+    );
+  }
+
+  /** Every map overlay not listed under a topic (historic & reference maps). */
   private buildMore(): HTMLElement {
     const listed = new Set(Object.values(TOPIC_OVERLAYS).flat());
     const container = h('div', {});
@@ -284,7 +639,7 @@ export class Panel {
       container.append(h('div', { class: 'group-title' }, group));
       for (const def of defs) container.append(this.overlayRow(def));
     }
-    return this.topic('more', '🧭 More maps', false, container);
+    return this.topic('more', '🧭 Historic & reference maps', false, container);
   }
 
   // ── Stored routes (Camptocamp, Skitourenguru's network, …) ──
@@ -411,6 +766,7 @@ export class Panel {
   /** The discipline checkboxes, or the invitation to switch unofficial data on. */
   private renderSac(): void {
     this.sacBoxes.clear();
+    this.sacExpands.clear();
     for (const part of this.sacParts) {
       const names = part.ids.map((id) => SAC_DISCIPLINES[id].name.toLowerCase()).join(', ');
       if (!unofficial.enabled) {
@@ -428,6 +784,7 @@ export class Panel {
           checked: this.sac.enabled.has(id),
           onchange: () => {
             this.sac.setDiscipline(id, box.checked);
+            this.sacExpands.get(id)?.setEnabled(box.checked);
             this.onStateChange();
           },
         });
@@ -439,7 +796,55 @@ export class Panel {
           this.onStateChange();
         });
         this.filterUis.set(id, filter);
-        return [h('div', { class: 'filter-row' }, label, filter.toggle), filter.body];
+        const currentMode = this.sac.colourModes.get(id) ?? 'default';
+        const colourSelect = h(
+          'select',
+          {
+            title: 'How these SAC routes are coloured on the map',
+            onchange: () => {
+              const mode = colourSelect.value as SacColourMode;
+              this.sac.setColourMode(id, mode);
+              expandToggle.classList.toggle('on', mode !== 'default');
+              this.onStateChange();
+            },
+          },
+          h('option', { value: 'default' }, 'Default'),
+          h('option', { value: 'difficulty' }, 'Difficulty'),
+          h('option', { value: 'elevation' }, 'Max elevation'),
+          h('option', { value: 'ascent' }, 'Ascent'),
+        );
+        colourSelect.value = currentMode;
+        let expanded = currentMode !== 'default';
+        const optionsBody = h('div', { class: 'sac-options', hidden: !this.sac.enabled.has(id) || !expanded }, h('span', { class: 'muted' }, 'Colour'), colourSelect);
+        const expandToggle = h(
+          'button',
+          {
+            type: 'button',
+            class: `sac-expand${currentMode !== 'default' ? ' on' : ''}`,
+            title: 'Route colouring options',
+            hidden: !this.sac.enabled.has(id),
+            onclick: () => {
+              expanded = !expanded;
+              expandToggle.textContent = expanded ? '▾' : '▸';
+              optionsBody.hidden = !expanded;
+            },
+          },
+          expanded ? '▾' : '▸',
+        );
+        const setEnabled = (on: boolean) => {
+          expandToggle.hidden = !on;
+          if (!on) {
+            expanded = false;
+            expandToggle.textContent = '▸';
+            optionsBody.hidden = true;
+          } else if (colourSelect.value !== 'default') {
+            expanded = true;
+            expandToggle.textContent = '▾';
+            optionsBody.hidden = false;
+          }
+        };
+        this.sacExpands.set(id, { toggle: expandToggle, body: optionsBody, select: colourSelect, setEnabled });
+        return [h('div', { class: 'filter-row' }, label, expandToggle, filter.toggle), optionsBody, filter.body];
       });
       part.body.replaceChildren(...rows, part.hint);
     }
@@ -466,7 +871,17 @@ export class Panel {
   }
 
   syncSac(): void {
-    for (const [id, box] of this.sacBoxes) box.checked = this.sac.enabled.has(id);
+    for (const [id, box] of this.sacBoxes) {
+      const on = this.sac.enabled.has(id);
+      box.checked = on;
+      const exp = this.sacExpands.get(id);
+      if (exp) {
+        const mode = this.sac.colourModes.get(id) ?? 'default';
+        exp.select.value = mode;
+        exp.toggle.classList.toggle('on', mode !== 'default');
+        exp.setEnabled(on);
+      }
+    }
     this.countActive();
   }
 
@@ -521,6 +936,7 @@ export class Panel {
       this.sac.setFilter(d, null);
       this.showRouteFilter(d, null);
     }
+    for (const d of [...this.sac.colourModes.keys()]) this.sac.setColourMode(d, 'default');
     for (const spec of this.routes) {
       const on = preset.routes?.includes(spec.id) ?? false;
       this.showRoute(spec.id, on);
@@ -867,6 +1283,30 @@ export class Panel {
       });
       return [h('label', { class: 'row' }, h('span', {}, `${KEY_PROVIDERS[provider].name} API key`), info(`${KEY_PROVIDERS[provider].help}. Keys are stored in this browser only; they are not part of shared links.`)), field];
     });
+    const offlineStatus = h('div', { class: 'muted' });
+    const downloadBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'plan-button',
+        title: 'Cache visible DEM and base map tiles in this browser for offline alpine use',
+        onclick: () => {
+          downloadBtn.disabled = true;
+          void this.onOfflineDownload((text) => (offlineStatus.textContent = text)).finally(() => (downloadBtn.disabled = false));
+        },
+      },
+      '⬇ Download area for offline',
+    );
+    const clearCacheBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'plan-button',
+        title: 'Remove cached offline map tiles',
+        onclick: () => void this.onOfflineClear().then(() => (offlineStatus.textContent = 'Offline tile cache cleared.')),
+      },
+      'Clear offline cache',
+    );
     const unofficialBox = h('input', { type: 'checkbox', checked: unofficial.enabled, onchange: () => this.setUnofficial(unofficialBox.checked) });
     return (this.settingsSection = section(
       '⚙️ Settings',
@@ -884,6 +1324,9 @@ export class Panel {
         ),
       ),
       ...keys,
+      h('div', { class: 'group-title' }, 'Offline backcountry PWA'),
+      h('div', { class: 'row' }, downloadBtn, clearCacheBtn),
+      offlineStatus,
       h('label', { class: 'row' }, h('span', {}, 'CORS proxy prefix'), info('Only for layers marked "proxy" (SLF terrain maps). The tile URL is appended to this prefix. Not needed under "npm run dev".')),
       input,
     ));
@@ -894,43 +1337,6 @@ export class Panel {
   private legendOpen = true;
 
   private renderLegends(): void {
-    this.legendBox.replaceChildren();
-    this.legendBox.hidden = this.legends.size === 0;
-    if (this.legends.size === 0) return;
-
-    const entryEl = (e: { color: string; label: string; shape?: 'swatch' | 'pill' | 'dot' }) =>
-      h('div', { class: 'legend-entry' }, h('i', { class: e.shape ?? 'swatch', style: `background:${e.color}` }), e.label);
-
-    const items = [...this.legends.values()].map((legend) => {
-      const rows = legend.rows
-        ? legend.rows.map((row) =>
-            h(
-              'div',
-              { class: 'legend-entries' },
-              row.heading ? h('span', { class: 'muted legend-row-heading' }, row.heading) : null,
-              ...row.entries.map(entryEl),
-            ),
-          )
-        : [h('div', { class: 'legend-entries' }, ...legend.entries.map(entryEl))];
-      return h(
-        'div',
-        { class: 'legend-item' },
-        h('div', { class: 'legend-title' }, legend.title + (legend.unit ? ` (${legend.unit})` : '')),
-        legend.subtitle ? h('div', { class: 'muted' }, legend.subtitle) : null,
-        ...rows,
-      );
-    });
-
-    const win = h(
-      'details',
-      {
-        class: 'legend-window',
-        open: this.legendOpen,
-        ontoggle: (e: Event) => (this.legendOpen = (e.target as HTMLDetailsElement).open),
-      },
-      h('summary', { class: 'legend-window-header' }, 'Legend'),
-      h('div', { class: 'legend-window-body' }, ...items),
-    );
-    this.legendBox.append(win);
+    renderLegendBox(this.legendBox, this.legends, this.legendOpen, (open) => (this.legendOpen = open));
   }
 }

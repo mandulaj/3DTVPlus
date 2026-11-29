@@ -14,10 +14,13 @@ import { Weather } from './weather';
 import { decodeShare, decodeTrack, encodeShare, encodeTrack, linkName, type SharedView } from './share';
 import { parseTrack } from './trackFiles';
 import { DEFAULT_BASE, byId } from './layers/catalog';
+import { CustomLayers } from './layers/customLayers';
 import { LayerManager } from './layers/manager';
-import { SNOW_PRODUCTS, STATION_TYPES, SlfLayers, type SnowProduct, type StationType } from './layers/slf';
+import { ConditionsRegistry, RoutableNetworkRegistry } from './layers/registries';
+import { SlfLayers } from './layers/slf';
 import { SunController } from './sun/sun';
-import { Panel, type SlfState, type TerrainState } from './ui/panel';
+import { Panel } from './ui/panel';
+import { formatSlfHash, formatTerrainHash, parseSlfHash, parseTerrainHash } from './urlState';
 import { SunControls } from './ui/sunControls';
 import { h, toast } from './ui/dom';
 import { unofficial } from './unofficial';
@@ -29,7 +32,17 @@ import { routePreview } from './routePreview';
 import { ROUTE_SOURCES } from './layers/routeSources';
 import { StoredRoutes } from './layers/storedRoutes';
 import { Webcams } from './layers/webcams';
-import { decodeFilter, encodeFilter } from './layers/routeFilter';
+import { AirspaceLayer } from './layers/airspace';
+import { ParaglidingSites } from './layers/paragliding';
+import { TransitStops } from './layers/transit';
+import { EawsBulletin } from './layers/eawsBulletin';
+import { CamptocampOutings, NzDocTracks } from './layers/globalRoutes';
+import { MeteoOverlay } from './layers/meteoOverlay';
+import { RadarOverlay } from './layers/radarOverlay';
+import { LiveGps } from './flyover';
+import { registerOfflineSw, downloadAreaForOffline, clearOfflineCache } from './offline';
+import { ASPECT_LEGEND, registerTopoProtocol, SLOPE_LEGEND } from './layers/topoOverlays';
+import { decodeFilter, encodeFilter, type SacColourMode } from './layers/routeFilter';
 import { SAC_DISCIPLINES, SacRoutes, type SacDiscipline } from './layers/sac';
 
 // A shared link carries everything in one compressed parameter: unfold it into the ordinary
@@ -50,6 +63,7 @@ let sharedError = '';
 }
 
 const map = createMap('map');
+registerTopoProtocol();
 watchVectorSource(map);
 const look = enableLookAround(map);
 enableKeys(map, look);
@@ -68,13 +82,13 @@ const huts = new Huts(map, slf.popup);
 huts.onError = toast;
 const reports = new Gipfelbuch(map, slf.popup);
 reports.onError = toast;
-// The planner follows SAC lines and the stored routes alike; the joined list is rebuilt only when one of them changes.
-let routeLines: { parts: unknown[]; all: [number, number][][] } | null = null;
-function routableLines(): [number, number][][] {
-  const parts = [sac.routable(), ...[...routeSources.values()].map((source) => source.routable())];
-  if (!routeLines || parts.some((part, i) => part !== routeLines!.parts[i])) routeLines = { parts, all: parts.filter((part) => part.length).length === 1 ? parts.find((part) => part.length)! : parts.flat() };
-  return routeLines.all;
+// Modular registries: decouple route planner & analysis tools from specific national providers.
+const networkRegistry = new RoutableNetworkRegistry();
+networkRegistry.register('sac', 'other', () => sac.routable());
+for (const [id, source] of routeSources) {
+  networkRegistry.register(id, id.includes('snowshoe') ? 'snowshoe' : 'ski', () => source.routable());
 }
+const conditionsRegistry = new ConditionsRegistry();
 const sun = new SunController(map);
 sun.turnTo = look.turnTo;
 layers.onError = toast;
@@ -82,47 +96,21 @@ slf.onError = toast;
 
 // ── state restored from the URL hash ──
 const hash = readHash();
-
-const slfState: SlfState = { snow: '', snowDate: '', snowOpacity: 0.75, bulletin: false, bulletinOpacity: 0.3, stations: '', avalanches: false, guru: false };
-for (const part of (hash.get('slf') ?? '').split(',').filter(Boolean)) {
-  const [key, value] = part.split('~');
-  if (key === 'b') slfState.bulletin = true;
-  else if (key === 'a') slfState.avalanches = true;
-  else if (key === 'g') slfState.guru = true;
-  else if (key === 's' && value in STATION_TYPES) slfState.stations = value as StationType;
-  else if (key in SNOW_PRODUCTS) {
-    slfState.snow = key as SnowProduct;
-    slfState.snowDate = value ?? '';
-  }
-}
-
-const terrain: TerrainState = { exaggeration: 1, hillshade: 0.35, colorRelief: false, colorReliefOpacity: 0.5, water: true, peaks: false };
-const [exaggeration, hillshade, relief, water, peakLabels, reliefOpacity] = (hash.get('terrain') ?? '').split('~');
-if (Number(exaggeration) >= 1 && Number(exaggeration) <= 3) terrain.exaggeration = Number(exaggeration);
-if (hillshade !== undefined && hillshade !== '' && Number(hillshade) >= 0 && Number(hillshade) <= 1) terrain.hillshade = Number(hillshade);
-terrain.colorRelief = relief === '1';
-terrain.water = water !== '0';
-terrain.peaks = peakLabels === '1';
-if (Number(reliefOpacity) >= 0.1 && Number(reliefOpacity) <= 1) terrain.colorReliefOpacity = Number(reliefOpacity);
+const slfState = parseSlfHash(hash.get('slf'));
+const terrain = parseTerrainHash(hash.get('terrain'));
 
 const sunTime = hash.get('sun') ? new Date(hash.get('sun')!) : null;
 if (sunTime && !Number.isNaN(sunTime.getTime())) sun.time = sunTime;
 
 function saveState(): void {
-  const slfParts = [
-    slfState.snow && (slfState.snowDate ? `${slfState.snow}~${slfState.snowDate}` : slfState.snow),
-    slfState.bulletin && 'b',
-    slfState.stations && `s~${slfState.stations}`,
-    slfState.avalanches && 'a',
-    slfState.guru && 'g',
-  ].filter(Boolean);
   const pad = (n: number) => String(n).padStart(2, '0');
   const t = sun.time;
   writeHash({
     base: layers.baseId ?? 'none',
     ov: layers.serializeOverlays() || null,
-    slf: slfParts.join(',') || null,
+    slf: formatSlfHash(slfState),
     sac: [...sac.enabled].join(',') || null,
+    sc: [...sac.colourModes].map(([id, mode]) => `${id}:${mode}`).join(',') || null,
     c2c: c2c.enabled ? '1' : null,
     // other stored route collections and huts
     rs: [...routeSources].filter(([id, source]) => id !== 'c2c' && source.enabled).map(([id]) => id).join(',') || null,
@@ -130,10 +118,7 @@ function saveState(): void {
     gb: reports.enabled ? String(reports.days) : null,
     // route filters: "ski_tour:1~2~~1500,c2c:~3~~"
     rf: [...[...sac.filters].map(([id, filter]) => `${id}:${encodeFilter(filter)}`), ...[...routeSources].filter(([, source]) => source.filter).map(([id, source]) => `${id}:${encodeFilter(source.filter!)}`)].join(',') || null,
-    terrain:
-      terrain.exaggeration !== 1 || terrain.hillshade !== 0.35 || terrain.colorRelief || !terrain.water || terrain.peaks || terrain.colorReliefOpacity !== 0.5
-        ? `${terrain.exaggeration}~${terrain.hillshade}~${terrain.colorRelief ? 1 : 0}~${terrain.water ? 1 : 0}~${terrain.peaks ? 1 : 0}~${terrain.colorReliefOpacity}`
-        : null,
+    terrain: formatTerrainHash(terrain),
     // local wall-clock time, so a shared link shows the same hour on the slider
     sun: sun.enabled ? `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:${pad(t.getMinutes())}` : null,
   });
@@ -141,8 +126,10 @@ function saveState(): void {
 
 map.once('load', async () => {
   const panel = new Panel(document.getElementById('panel')!, map, layers, slf, guru, sac, ROUTE_SOURCES, slfState, terrain, saveState);
+  let onSunChange = () => {};
   const sunControls = new SunControls(document.getElementById('sunbar')!, sun, () => {
     panel.setReliefScale(sun.enabled ? 0.4 : 1);
+    onSunChange();
     saveState();
   }, map);
   panel.applyTerrain();
@@ -159,8 +146,31 @@ map.once('load', async () => {
     webcams.setEnabled(on);
     writeHash({ cams: on ? '1' : null });
   };
+  const airspace = new AirspaceLayer(map, slf.popup, () => layers.getKey('openaip'));
+  airspace.onError = toast;
+  airspace.onHint = (hint) => (panel.airspaceHint.textContent = hint ?? '');
+  panel.onAirspace = (on) => {
+    airspace.setEnabled(on);
+    writeHash({ air: on ? '1' : null });
+  };
+  if (hash.get('air')) {
+    panel.airspaceBox.checked = true;
+    airspace.setEnabled(true);
+  }
+  const pgSites = new ParaglidingSites(map, slf.popup);
+  pgSites.onError = toast;
+  pgSites.onHint = (hint) => (panel.pgSitesHint.textContent = hint ?? '');
+  panel.onParaglidingSites = (on) => {
+    pgSites.setEnabled(on);
+    writeHash({ pg: on ? '1' : null });
+  };
+  if (hash.get('pg')) {
+    panel.pgSitesBox.checked = true;
+    pgSites.setEnabled(true);
+  }
   panel.onKey = (provider) => {
     if (provider === 'windy') webcams.refresh();
+    if (provider === 'openaip') airspace.refresh();
   };
   if (hash.get('cams')) {
     panel.webcamBox.checked = true;
@@ -180,9 +190,15 @@ map.once('load', async () => {
   }
   panel.onPeaks = (on) => peaks.setEnabled(on);
   if (terrain.peaks) peaks.setEnabled(true);
-  const tracks = enableTrackDrop(map, document.getElementById('panel')!);
-  const planner = new Planner(map, { network: routableLines, snow: () => slf.snowSampler(),
-    danger: () => slf.dangerSampler(),
+  const customLayers = new CustomLayers(map, slf.popup);
+  customLayers.onError = toast;
+  panel.setCustomLayers(customLayers);
+  void customLayers.restore();
+
+  conditionsRegistry.register({
+    id: 'slf',
+    snowSampler: () => slf.snowSampler(),
+    dangerSampler: () => slf.dangerSampler(),
     requestSnow: () => {
       if (!slfState.snow) slfState.snow = 'hs';
       void slf.setSnowMap(slfState.snow, slfState.snowDate || undefined, slfState.snowOpacity);
@@ -194,11 +210,92 @@ map.once('load', async () => {
       void slf.setBulletin(true, slfState.bulletinOpacity);
       panel.syncSlf();
       saveState();
-    }, onSave: (name, coords) => tracks.add(name, coords), onUpdate: (id, name, coords) => tracks.update(id, name, coords),
+    },
+  });
+
+  const tracks = enableTrackDrop(map, document.getElementById('panel')!);
+  tracks.onCustomLayer = (file) => {
+    void customLayers.importFile(file).then((added) => {
+      if (added) panel.openSection('custom');
+    });
+  };
+  const meteo = new MeteoOverlay(map);
+  meteo.onError = toast;
+  meteo.onLegend = (key, legend) => panel.setLegend(key, legend);
+  meteo.onHint = (hint) => (panel.meteoHint.textContent = hint ?? '');
+  panel.onMeteoVar = (v) => meteo.setVariable(v);
+  panel.onMeteoModel = (m) => {
+    meteo.setModel(m);
+    planner.refresh();
+  };
+  panel.onMeteoHour = (hr) => meteo.setHourOffset(hr);
+  panel.onMeteoOpacity = (op) => meteo.setOpacity(op);
+
+  const radar = new RadarOverlay(map);
+  radar.onError = toast;
+  radar.onFrames = (frames, idx) => panel.syncRadar(frames, idx);
+  panel.onRadarToggle = (on) => void radar.setEnabled(on);
+  panel.onRadarFrame = (idx) => radar.setFrame(idx);
+  panel.onRadarPlay = (onState) => radar.togglePlay(onState);
+  panel.onRadarOpacity = (op) => radar.setOpacity(op);
+
+  const planner = new Planner(map, {
+    network: () => networkRegistry.lines(),
+    snow: () => conditionsRegistry.snowSampler(),
+    danger: () => conditionsRegistry.dangerSampler(),
+    requestSnow: () => conditionsRegistry.requestSnow(),
+    requestDanger: () => conditionsRegistry.requestDanger(),
+    onSave: (name, coords) => tracks.add(name, coords),
+    onUpdate: (id, name, coords) => tracks.update(id, name, coords),
     onShare: (name, coords) => void shareTrack(name, coords),
+    onEditStart: () => slf.popup.remove(),
+    sunTime: () => sun.time,
+    requestSun: () => {
+      if (!sun.enabled) sunControls.setEnabled(true);
+    },
+    meteoModel: () => meteo.model,
     // A shared track belongs to the link it came with, not to the map view left behind.
     onClose: () => writeHash({ track: null, tn: null, gpx: null }),
   });
+  const eaws = new EawsBulletin(map, slf.popup);
+  eaws.onError = toast;
+  eaws.onLegend = (key, legend) => panel.setLegend(key, legend);
+  panel.onEaws = (on) => {
+    void eaws.setEnabled(on);
+    writeHash({ eaws: on ? '1' : null });
+  };
+  if (hash.get('eaws')) {
+    panel.eawsBox.checked = true;
+    void eaws.setEnabled(true);
+  }
+  conditionsRegistry.register({
+    id: 'eaws',
+    dangerSampler: () => eaws.dangerSampler(),
+  });
+  const nzDoc = new NzDocTracks(map, slf.popup);
+  nzDoc.onError = toast;
+  nzDoc.onHint = (hint) => (panel.nzDocHint.textContent = hint ?? '');
+  panel.onNzDoc = (on) => nzDoc.setEnabled(on);
+  const c2cOutings = new CamptocampOutings(map, slf.popup);
+  c2cOutings.onError = toast;
+  c2cOutings.onHint = (hint) => (panel.c2cOutingsHint.textContent = hint ?? '');
+  panel.onC2cOutings = (on) => c2cOutings.setEnabled(on);
+  const transit = new TransitStops(map, slf.popup);
+  transit.onError = toast;
+  transit.onHint = (hint) => (panel.transitHint.textContent = hint ?? '');
+  transit.onStartRoute = (at) => planner.startAt(at);
+  panel.onTransit = (on) => {
+    transit.setEnabled(on);
+    writeHash({ tr: on ? '1' : null });
+  };
+  if (hash.get('tr')) {
+    panel.transitBox.checked = true;
+    transit.setEnabled(true);
+  }
+  new LiveGps(map, () => planner.line);
+  registerOfflineSw();
+  panel.onOfflineDownload = (onProgress) => downloadAreaForOffline(map, layers, onProgress);
+  panel.onOfflineClear = () => clearOfflineCache();
   tracks.onShare = (name, coords) => void shareTrack(name, coords);
   void openSharedTrack(planner);
   tracks.onEdit = (id, name, coords) => planner.load(name, coords, id);
@@ -206,6 +303,8 @@ map.once('load', async () => {
   tracks.onView = (id, name, coords, recorded) => planner.view(name, coords, id, recorded);
   slf.onSnowChange = () => planner.refresh();
   slf.onBulletinChange = () => planner.refresh();
+  eaws.onChange = () => planner.refresh();
+  onSunChange = () => planner.refresh();
   enableContextMenu(map, slf.popup, planner, look, (spot) => weatherCard.open(spot));
   enableSearch(map);
   Object.assign(window, { planner });
@@ -227,7 +326,15 @@ map.once('load', async () => {
   // Unofficial data only if this browser's user opted in: a link from someone else must not switch it on.
   if (!unofficial.enabled) slfState.guru = false;
   if (slfState.guru) void guru.setEnabled(true);
-  if (unofficial.enabled) sac.setDisciplines((hash.get('sac') ?? '').split(',').filter((d): d is SacDiscipline => d in SAC_DISCIPLINES));
+  if (unofficial.enabled) {
+    sac.setDisciplines((hash.get('sac') ?? '').split(',').filter((d): d is SacDiscipline => d in SAC_DISCIPLINES));
+    for (const entry of (hash.get('sc') ?? '').split(',').filter(Boolean)) {
+      const [key, mode] = entry.split(':');
+      if (key in SAC_DISCIPLINES && (mode === 'difficulty' || mode === 'elevation' || mode === 'ascent')) {
+        sac.setColourMode(key as SacDiscipline, mode as SacColourMode);
+      }
+    }
+  }
   panel.syncSac();
   panel.onRouteFilter = (id, filter) => {
     routeSources.get(id)?.setFilter(filter);
@@ -281,8 +388,12 @@ map.once('load', async () => {
   layers.onChange = () => {
     showMapyLogo();
     panel.syncBase();
+    panel.setLegend('topo-slope', layers.overlays.has('topo-slope') ? SLOPE_LEGEND : null);
+    panel.setLegend('topo-aspect', layers.overlays.has('topo-aspect') ? ASPECT_LEGEND : null);
     saveState();
   };
+  panel.setLegend('topo-slope', layers.overlays.has('topo-slope') ? SLOPE_LEGEND : null);
+  panel.setLegend('topo-aspect', layers.overlays.has('topo-aspect') ? ASPECT_LEGEND : null);
   saveState();
 });
 

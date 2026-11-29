@@ -8,8 +8,9 @@ import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
 import { toLv95, toWgs84 } from '../swissGrid';
-import { describeStats, mainClimb, trackStats } from '../trackStats';
-import { filtersClimb, filtersGrade, gradeRank, isActive, passes, type RouteFilter, type Scale } from './routeFilter';
+import { describeStats, mainElevation, trackStats } from '../trackStats';
+import { ASCENT_STEPS, ELEVATION_STEPS, ascentColour, difficultyColour, difficultyLegendEntries, elevationColour, filtersClimb, filtersGrade, gradeRank, isActive, passes, type RouteFilter, type SacColourMode, type Scale } from './routeFilter';
+import type { Legend } from './slf';
 
 const API = 'https://www.suissealpine.sac-cas.ch/api/1';
 const PORTAL = 'https://www.sac-cas.ch/en/huts-and-tours/sac-route-portal';
@@ -48,6 +49,7 @@ export class SacRoutes {
   onError: (message: string) => void = () => {};
   /** Told when routes cannot be shown at the current zoom ("zoom in"), or can again (null). */
   onHint: (hint: string | null) => void = () => {};
+  onLegend: (key: string, legend: Legend | null) => void = () => {};
   readonly enabled = new Set<SacDiscipline>();
   private cells = new Map<string, Cell | Promise<Cell>>();
   private bound = false;
@@ -57,9 +59,12 @@ export class SacRoutes {
   private drawnViewKey = '';
   /** Per discipline: only routes within these limits are shown. */
   readonly filters = new Map<SacDiscipline, RouteFilter>();
-  /** Looked up as filters need them: a route's grade (null: none given) and height gain. */
+  /** Per discipline: how route lines are coloured ('default' | 'difficulty' | 'elevation' | 'ascent'). */
+  readonly colourModes = new Map<SacDiscipline, SacColourMode>();
+  /** Looked up as filters/colouring need them: grade, ascent (m), and peak elevation (m). */
   private grades = new Map<number, string | null>();
   private climbs = new Map<number, number | null>();
+  private highs = new Map<number, number | null>();
   private hidden = new Set<number>();
   private filterRun = 0;
 
@@ -74,6 +79,7 @@ export class SacRoutes {
     if (on) this.enabled.add(discipline);
     else this.enabled.delete(discipline);
     this.applyFilter();
+    this.updateLegend();
     this.schedule(0);
   }
 
@@ -81,6 +87,7 @@ export class SacRoutes {
     this.enabled.clear();
     for (const d of disciplines) if (d in SAC_DISCIPLINES) this.enabled.add(d);
     this.applyFilter();
+    this.updateLegend();
     this.schedule(0);
   }
 
@@ -91,15 +98,72 @@ export class SacRoutes {
     void this.applyFilters();
   }
 
+  /** Sets how one discipline's route lines are coloured ('default' | 'difficulty' | 'elevation' | 'ascent'). */
+  setColourMode(discipline: SacDiscipline, mode: SacColourMode): void {
+    if (mode === 'default') this.colourModes.delete(discipline);
+    else this.colourModes.set(discipline, mode);
+    this.updateLegend();
+    void this.applyFilters();
+  }
+
+  private updateLegend(): void {
+    const active = [...this.enabled]
+      .map((id) => ({ id, mode: this.colourModes.get(id) ?? 'default', spec: SAC_DISCIPLINES[id] }))
+      .filter((x) => x.mode !== 'default' && x.spec.scale !== null);
+    if (!active.length) {
+      this.onLegend('sac-colour', null);
+      return;
+    }
+    const rows = active.map(({ mode, spec }) => {
+      if (mode === 'difficulty') {
+        return { heading: `SAC ${spec.name.toLowerCase()} — difficulty`, entries: difficultyLegendEntries(spec.scale!) };
+      }
+      if (mode === 'elevation') {
+        return { heading: `SAC ${spec.name.toLowerCase()} — max elevation`, entries: ELEVATION_STEPS.map(([, color, label]) => ({ color, label })) };
+      }
+      return { heading: `SAC ${spec.name.toLowerCase()} — ascent`, entries: ASCENT_STEPS.map(([, color, label]) => ({ color, label })) };
+    });
+    this.onLegend('sac-colour', { title: 'SAC route colouring', entries: [], rows });
+  }
+
+  private applyColoursToDrawn(): void {
+    let changed = false;
+    for (const f of this.drawn) {
+      if (f.geometry.type !== 'LineString') continue;
+      const discipline = f.properties?.type as SacDiscipline;
+      const mode = this.colourModes.get(discipline) ?? 'default';
+      const id = Number(f.properties?.route_id);
+      let colour: string | null = null;
+      if (mode === 'difficulty') {
+        const scale = SAC_DISCIPLINES[discipline]?.scale;
+        if (scale) colour = difficultyColour(scale, this.grades.get(id));
+      } else if (mode === 'elevation') {
+        colour = elevationColour(this.highs.get(id));
+      } else if (mode === 'ascent') {
+        colour = ascentColour(this.climbs.get(id));
+      }
+      const prev = (f.properties?.colour as string | null | undefined) ?? null;
+      if (prev !== colour) {
+        if (!f.properties) f.properties = {};
+        f.properties.colour = colour;
+        changed = true;
+      }
+    }
+    if (changed && this.map.getSource(SOURCE)) {
+      (this.map.getSource(SOURCE) as GeoJSONSource).setData({ type: 'FeatureCollection', features: this.drawn });
+    }
+  }
+
   /**
-   * Works out which drawn routes the filters hide. Grades come from the SAC portal (one request
-   * per 150 routes), height gain is measured along the line; both only for disciplines that are
-   * filtered on them, and routes stay visible until their values are known.
+   * Works out which drawn routes the filters hide and stamps per-feature colours when a non-default
+   * colouring mode is active. Grades come from the SAC portal (one request per 150 routes), height
+   * gain & peak elevation are measured along the line.
    */
   private async applyFilters(): Promise<void> {
     const run = ++this.filterRun;
     const idOf = (f: GeoJSON.Feature) => Number(f.properties?.route_id);
-    const filtered = this.drawn.filter((f) => f.geometry.type === 'LineString' && this.enabled.has(f.properties?.type) && this.filters.has(f.properties?.type));
+    const activeLines = this.drawn.filter((f) => f.geometry.type === 'LineString' && this.enabled.has(f.properties?.type));
+    const filtered = activeLines.filter((f) => this.filters.has(f.properties?.type));
     const update = () => {
       const hidden = new Set<number>();
       for (const f of filtered) {
@@ -116,10 +180,21 @@ export class SacRoutes {
         this.filterVersion++;
         this.applyFilter();
       }
+      this.applyColoursToDrawn();
     };
     update();
 
-    const needGrade = [...new Set(filtered.filter((f) => filtersGrade(this.filters.get(f.properties?.type)!) && !this.grades.has(idOf(f))).map(idOf))];
+    const needGrade = [
+      ...new Set(
+        activeLines
+          .filter((f) => {
+            const d = f.properties?.type as SacDiscipline;
+            const wantsGrade = (this.filters.has(d) && filtersGrade(this.filters.get(d)!)) || this.colourModes.get(d) === 'difficulty';
+            return wantsGrade && !this.grades.has(idOf(f));
+          })
+          .map(idOf),
+      ),
+    ];
     for (let i = 0; i < needGrade.length; i += 150) {
       const ids = needGrade.slice(i, i + 150);
       try {
@@ -129,17 +204,30 @@ export class SacRoutes {
         for (const route of (data.results ?? []) as { id: number; main_difficulty?: string }[]) this.grades.set(Number(route.id), route.main_difficulty ?? null);
         for (const id of ids) if (!this.grades.has(id)) this.grades.set(id, null);
       } catch {
-        this.onError('SAC route grades could not be loaded: the difficulty filter is incomplete.');
+        this.onError('SAC route grades could not be loaded: difficulty filter/colouring is incomplete.');
         break;
       }
       if (run !== this.filterRun) return;
       update();
     }
 
-    const needClimb = [...new Set(filtered.filter((f) => filtersClimb(this.filters.get(f.properties?.type)!) && !this.climbs.has(idOf(f))).map(idOf))];
-    for (const [n, id] of needClimb.entries()) {
+    const needElevation = [
+      ...new Set(
+        activeLines
+          .filter((f) => {
+            const d = f.properties?.type as SacDiscipline;
+            const mode = this.colourModes.get(d);
+            const wantsElev = (this.filters.has(d) && filtersClimb(this.filters.get(d)!)) || mode === 'elevation' || mode === 'ascent';
+            return wantsElev && (!this.climbs.has(idOf(f)) || !this.highs.has(idOf(f)));
+          })
+          .map(idOf),
+      ),
+    ];
+    for (const [n, id] of needElevation.entries()) {
       const lines = this.drawn.filter((f) => idOf(f) === id && !f.properties?.alternative && f.geometry.type === 'LineString').map((f) => (f.geometry as GeoJSON.LineString).coordinates as [number, number][]);
-      this.climbs.set(id, await mainClimb(lines).catch(() => null));
+      const stats = await mainElevation(lines).catch(() => null);
+      this.climbs.set(id, stats?.up ?? null);
+      this.highs.set(id, stats?.highest ?? null);
       if (run !== this.filterRun) return;
       if (n % 25 === 24) update();
     }
@@ -171,7 +259,7 @@ export class SacRoutes {
     const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
     this.map.addSource(SOURCE, { type: 'geojson', data: empty, attribution: ATTRIBUTION });
     this.map.addSource(POINTS, { type: 'geojson', data: empty });
-    const colour = ['match', ['get', 'type'], ...Object.entries(SAC_DISCIPLINES).flatMap(([id, d]) => [id, d.colour]), '#777777'] as never;
+    const colour = ['coalesce', ['get', 'colour'], ['match', ['get', 'type'], ...Object.entries(SAC_DISCIPLINES).flatMap(([id, d]) => [id, d.colour]), '#777777']] as never;
     const width = ['interpolate', ['linear'], ['zoom'], 10, 1.5, 14, 3.5] as never;
     const line = { type: 'line' as const, source: SOURCE, minzoom: MIN_ZOOM, layout: { 'line-cap': 'round' as const, 'line-join': 'round' as const } };
     this.map.addLayer({ ...line, id: LINE_LAYERS[0], paint: { 'line-color': '#ffffff', 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 14, 6.5] } }, SLOT.line);
@@ -253,7 +341,7 @@ export class SacRoutes {
     const cells = loaded.filter((c): c is Cell => c !== null);
     this.drawn = unique(cells.flatMap((c) => c.lines));
     (this.map.getSource(SOURCE) as GeoJSONSource).setData({ type: 'FeatureCollection', features: this.drawn });
-    if (this.filters.size) void this.applyFilters();
+    if (this.filters.size || this.colourModes.size) void this.applyFilters();
     (this.map.getSource(POINTS) as GeoJSONSource).setData({ type: 'FeatureCollection', features: unique(cells.flatMap((c) => c.points)) });
   }
 

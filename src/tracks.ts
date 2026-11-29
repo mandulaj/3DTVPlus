@@ -1,6 +1,7 @@
 // Drag and drop of recorded tracks (GPX, TCX, FIT): parsed in the browser, drawn on the terrain.
 import * as maplibregl from 'maplibre-gl';
 import { SLOT } from './map';
+import { isCustomLayerFile } from './layers/customLayerFiles';
 import { idbDelete, idbGet, idbPut } from './storage';
 import { readTrack, type Point, type Recording, type Segments } from './trackFiles';
 import { h, toast } from './ui/dom';
@@ -107,6 +108,8 @@ export interface TrackList {
   onShare: (name: string, coords: Point[]) => void;
   /** Called when a track is clicked in the list: show its profile and statistics. */
   onView: (id: string, name: string, coords: Point[], recorded: Recorded | null) => void;
+  /** Called when a dropped/selected file is a custom map layer (.geojson, .json, .kml). */
+  onCustomLayer: (file: File) => void;
 }
 
 const rounded = ([lng, lat]: Point): Point => [Math.round(lng * 1e5) / 1e5, Math.round(lat * 1e5) / 1e5];
@@ -147,20 +150,21 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
       return true;
     },
     chooseFiles() {
-      const input = h('input', { type: 'file', accept: '.gpx,.tcx,.fit,application/gpx+xml', multiple: true });
+      const input = h('input', { type: 'file', accept: '.gpx,.tcx,.fit,.geojson,.json,.kml,application/gpx+xml', multiple: true });
       input.addEventListener('change', () => void addFiles([...(input.files ?? [])]));
       input.click();
     },
     onEdit: () => {},
     onShare: () => {},
     onView: () => {},
+    onCustomLayer: () => {},
   };
   const tracks: Track[] = [];
   let counter = 0;
   const list = h('div', { class: 'legend tracks' });
   list.style.display = 'none';
   listParent.append(list);
-  const hint = h('div', { class: 'drop-hint' }, 'Drop GPX, TCX or FIT files to show them on the map');
+  const hint = h('div', { class: 'drop-hint' }, 'Drop GPX, TCX, FIT tracks or GeoJSON / KML custom layers');
   document.body.append(hint);
 
   const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
@@ -187,7 +191,12 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
 
   async function addFiles(files: File[]): Promise<void> {
     const bounds = new maplibregl.LngLatBounds();
+    let addedTracks = 0;
     for (const file of files) {
+      if (isCustomLayerFile(file.name)) {
+        api.onCustomLayer(file);
+        continue;
+      }
       try {
         const file_ = await parseFile(file);
         if (!file_.segments.length) throw new Error('no track points found');
@@ -195,13 +204,16 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
         const rounded = file_.segments.map((segment) => segment.map(([lng, lat]): Point => [Math.round(lng * 1e5) / 1e5, Math.round(lat * 1e5) / 1e5]));
         const recorded = file_.ele || file_.time ? { ele: file_.ele, time: file_.time } : null;
         bounds.extend(add(file.name, rounded, undefined, recorded).bounds);
+        addedTracks++;
       } catch (error) {
         toast(`${file.name}: ${(error as Error).message}`);
       }
     }
     if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: { top: 80, bottom: 120, left: 340, right: 80 }, maxZoom: 15, duration: 1500 });
-    render();
-    save();
+    if (addedTracks) {
+      render();
+      save();
+    }
   }
 
   let saveChain = Promise.resolve();

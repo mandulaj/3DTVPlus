@@ -9,6 +9,7 @@ export type LayerParam =
 export const KEY_PROVIDERS = {
   mapy: { name: 'Mapy.com', help: 'Free key from developer.mapy.com' },
   windy: { name: 'Windy webcams', help: 'Free Webcams API key from api.windy.com (webcams with preview pictures)' },
+  openaip: { name: 'OpenAIP', help: 'Free API key from openaip.net (3D airspace volumes & vertical stack)' },
 } as const;
 export type KeyProvider = keyof typeof KEY_PROVIDERS;
 
@@ -25,6 +26,7 @@ export interface LayerDef {
   resolveTiles?: () => Promise<string>;
   styleUrl?: string;
   tileSize?: number;
+  scheme?: 'xyz' | 'tms';
   minzoom?: number;
   maxzoom?: number;
   attribution: string;
@@ -110,6 +112,12 @@ export const CATALOG: LayerDef[] = [
 
   // ───────────── Overlays ─────────────
   overlay({ id: 'ch-hiking', group: 'Routes (CH)', name: 'Hiking trails', tiles: swiss('ch.swisstopo.swisstlm3d-wanderwege', 'png'), maxzoom: 18, attribution: SWISSTOPO }),
+  overlay({ id: 'ch-winter-hiking', group: 'Routes (CH)', name: 'Winter hiking trails', tiles: swiss('ch.astra.winterwanderwege', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil' }),
+  overlay({
+    id: 'ch-hiking-closures', group: 'Routes (CH)', name: 'Hiking closures & detours (live)',
+    tiles: 'https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ch.astra.wanderland-sperrungen_umleitungen&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 18, attribution: '© ASTRA / SchweizMobil',
+  }),
   overlay({ id: 'ch-skitouren', group: 'Routes (CH)', name: 'Ski touring routes', tiles: swiss('ch.swisstopo-karto.skitouren', 'png'), maxzoom: 17, attribution: SWISSTOPO }),
   overlay({ id: 'ch-snowshoe', group: 'Routes (CH)', name: 'Snowshoe routes', tiles: swiss('ch.swisstopo-karto.schneeschuhrouten', 'png'), maxzoom: 17, attribution: SWISSTOPO }),
   overlay({ id: 'ch-wanderland', group: 'Routes (CH)', name: 'Hiking in Switzerland', tiles: swiss('ch.astra.wanderland', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil' }),
@@ -120,6 +128,8 @@ export const CATALOG: LayerDef[] = [
 
   overlay({ id: 'ch-slope30', group: 'Avalanche terrain', name: 'Slope > 30° (swisstopo)', tiles: swiss('ch.swisstopo.hangneigung-ueber_30', 'png'), maxzoom: 17, opacity: 0.6, attribution: SWISSTOPO }),
   overlay({ id: 'ch-slope-classes', group: 'Avalanche terrain', name: 'Slope classes (swisstopo)', tiles: swiss('ch.swisstopo-karto.hangneigung', 'png'), maxzoom: 17, opacity: 0.6, attribution: SWISSTOPO }),
+  overlay({ id: 'topo-slope', group: 'Avalanche terrain', name: 'Slope angle (DEM, global)', tiles: 'topo://slope/{z}/{x}/{y}', minzoom: 8, maxzoom: 15, opacity: 0.6, attribution: 'Computed from Mapterhorn DEM' }),
+  overlay({ id: 'topo-aspect', group: 'Avalanche terrain', name: 'Slope aspect (DEM, global)', tiles: 'topo://aspect/{z}/{x}/{y}', minzoom: 8, maxzoom: 15, opacity: 0.55, attribution: 'Computed from Mapterhorn DEM' }),
   overlay({ id: 'ch-protect-forest', group: 'Avalanche terrain', name: 'Avalanche protection forest', tiles: swiss('ch.bafu.silvaprotect-lawinen', 'png'), maxzoom: 18, opacity: 0.6, attribution: '© BAFU' }),
   overlay({ id: 'slf-cat', group: 'Avalanche terrain', name: 'Classified avalanche terrain CAT (SLF)', tiles: slfMap('ch.slf.global-terrainclassification-cat'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)' }),
   overlay({ id: 'slf-ath', group: 'Avalanche terrain', name: 'Avalanche terrain hazard ATH (SLF)', tiles: slfMap('ch.slf.global-terrainclassification-ath'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)' }),
@@ -138,7 +148,11 @@ export const CATALOG: LayerDef[] = [
     note: 'Each year covers only the parts of Switzerland flown that year; the map shows through elsewhere.',
   }),
   overlay({ id: 'ch-historic', group: 'Thematic (CH)', name: 'Historic maps (journey through time)', tiles: swiss('ch.swisstopo.zeitreihen', 'png', '{param}'), maxzoom: 18, param: { kind: 'select', options: zeitreihenYears, default: '19001231' }, attribution: SWISSTOPO }),
-  overlay({ id: 'ch-icao', group: 'Thematic (CH)', name: 'ICAO aeronautical chart', tiles: swiss('ch.bazl.luftfahrtkarten-icao', 'png'), maxzoom: 12, attribution: '© BAZL / swisstopo' }),
+  overlay({ id: 'ch-icao', group: 'Paragliding & aviation', name: 'ICAO aeronautical chart (CH)', tiles: swiss('ch.bazl.luftfahrtkarten-icao', 'png'), maxzoom: 12, attribution: '© BAZL / swisstopo' }),
+  overlay({ id: 'ch-glider', group: 'Paragliding & aviation', name: 'Glider chart (CH)', tiles: swiss('ch.bazl.segelflugkarte', 'png'), maxzoom: 13, opacity: 0.85, attribution: '© BAZL / swisstopo' }),
+  overlay({ id: 'ch-obstacles', group: 'Paragliding & aviation', name: 'Aviation obstacles & cables (CH)', tiles: swiss('ch.bazl.luftfahrthindernis', 'png'), maxzoom: 18, attribution: '© BAZL / swisstopo' }),
+  overlay({ id: 'kk7-skyways', group: 'Paragliding & aviation', name: 'Skyways (thermal.kk7.ch)', tiles: 'https://thermal.kk7.ch/tiles/skyways_all/{z}/{x}/{y}.png', scheme: 'tms', maxzoom: 14, opacity: 0.75, attribution: '© <a href="https://thermal.kk7.ch" target="_blank">thermal.kk7.ch</a> (CC BY-NC-SA)' }),
+  overlay({ id: 'kk7-thermals', group: 'Paragliding & aviation', name: 'Thermals (thermal.kk7.ch)', tiles: 'https://thermal.kk7.ch/tiles/thermals_all/{z}/{x}/{y}.png', scheme: 'tms', maxzoom: 14, opacity: 0.75, attribution: '© <a href="https://thermal.kk7.ch" target="_blank">thermal.kk7.ch</a> (CC BY-NC-SA)' }),
   overlay({ id: 'ch-boundaries', group: 'Thematic (CH)', name: 'Municipal boundaries', tiles: swiss('ch.swisstopo.swissboundaries3d-gemeinde-flaeche.fill', 'png'), maxzoom: 18, attribution: SWISSTOPO }),
 
   overlay({ id: 'osm-pistes', group: 'OpenStreetMap overlays', name: 'Ski pistes (OpenSnowMap)', tiles: 'https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | <a href="https://www.opensnowmap.org" target="_blank">OpenSnowMap</a>` }),
@@ -148,16 +162,18 @@ export const CATALOG: LayerDef[] = [
   overlay({ id: 'wmt-slopes', group: 'OpenStreetMap overlays', name: 'Winter sport slopes (Waymarked Trails)', tiles: 'https://tile.waymarkedtrails.org/slopes/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | Waymarked Trails` }),
   overlay({ id: 'openrailway', group: 'OpenStreetMap overlays', name: 'Railways (OpenRailwayMap)', tiles: 'https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', maxzoom: 19, attribution: `${OSM} | <a href="https://www.openrailwaymap.org" target="_blank">OpenRailwayMap</a> (CC-BY-SA)` }),
 
-  overlay({ id: 'gibs-snow', group: 'Snow & weather (global)', name: 'MODIS snow cover NDSI (daily)', tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_NDSI_Snow_Cover/default/{param}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxzoom: 8, opacity: 0.7, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS' }),
   overlay({
-    id: 'rainviewer', group: 'Snow & weather (global)', name: 'Precipitation radar (RainViewer)', maxzoom: 7, opacity: 0.7,
-    attribution: '<a href="https://www.rainviewer.com" target="_blank">RainViewer</a>',
-    resolveTiles: async () => {
-      const info = await (await fetch('https://api.rainviewer.com/public/weather-maps.json')).json();
-      const latest = info.radar.past[info.radar.past.length - 1];
-      return `${info.host}${latest.path}/256/{z}/{x}/{y}/2/1_1.png`;
-    },
+    id: 'no-trails', group: 'Global routes (live)', name: 'Norway hiking & ski trails (Kartverket)',
+    tiles: 'https://wms.geonorge.no/skwms1/wms.friluftsruter2?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Fotrute,Skiloype&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 17, attribution: '© <a href="https://www.kartverket.no" target="_blank">Kartverket</a> (CC BY 4.0)',
   }),
+  overlay({
+    id: 'us-trails', group: 'Global routes (live)', name: 'USA National Digital Trails (USGS)',
+    tiles: 'https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:27,28,29,30&f=image',
+    maxzoom: 16, attribution: 'USGS National Map (Public Domain)',
+  }),
+
+  overlay({ id: 'gibs-snow', group: 'Snow & weather (global)', name: 'MODIS snow cover NDSI (daily)', tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_NDSI_Snow_Cover/default/{param}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxzoom: 8, opacity: 0.7, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS' }),
 ];
 
 export const DEFAULT_BASE = 'ch-map';

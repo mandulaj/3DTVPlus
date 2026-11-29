@@ -49,6 +49,8 @@ export interface Legend {
   entries: LegendEntry[];
   /** Optional grouped rows for multi-part legends (e.g. activity colours + condition dots). */
   rows?: { heading?: string; entries: LegendEntry[] }[];
+  /** Optional custom inline SVG visual (e.g. polar compass wheel for aspect). */
+  svg?: string;
 }
 
 export const SNOW_PRODUCTS = {
@@ -149,6 +151,27 @@ export const BULLETIN_LINKS = {
   slf: 'https://www.slf.ch/en/avalanche-bulletin-and-snow-situation/',
   whiteRisk: 'https://whiterisk.ch/en/conditions/bulletin',
 };
+
+const ROSE_SECTORS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+
+/** Crisp 8-sector circular compass rose SVG showing active avalanche problem aspects (with "N" at top). */
+export function aspectRoseSvg(aspects: string[]): string {
+  const active = new Set(aspects.map((a) => String(a).toUpperCase()));
+  const cx = 20;
+  const cy = 20;
+  const r = 17.5;
+  const wedges = ROSE_SECTORS.map((dir, i) => {
+    const a0 = ((i * 45 - 22.5 - 90) * Math.PI) / 180;
+    const a1 = ((i * 45 + 22.5 - 90) * Math.PI) / 180;
+    const x0 = (cx + r * Math.cos(a0)).toFixed(2);
+    const y0 = (cy + r * Math.sin(a0)).toFixed(2);
+    const x1 = (cx + r * Math.cos(a1)).toFixed(2);
+    const y1 = (cy + r * Math.sin(a1)).toFixed(2);
+    const fill = active.has(dir) ? '#ff9800' : '#555b66';
+    return `<path d="M${cx},${cy}L${x0},${y0}A${r},${r} 0 0,1 ${x1},${y1}Z" fill="${fill}" stroke="#22262e" stroke-width="0.9"/>`;
+  }).join('');
+  return `<svg class="aspect-rose" viewBox="0 0 40 40" width="38" height="38" aria-label="Aspects: ${escapeHtml(aspects.join(' '))}">${wedges}<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#22262e" stroke-width="1.1"/><text x="${cx}" y="9.2" text-anchor="middle" font-size="7.5" font-weight="700" fill="#fff">N</text></svg>`;
+}
 
 const pretty = (s: unknown) => String(s ?? '').replace(/_/g, ' ').toLowerCase();
 const fmtTime = (iso: string | undefined) =>
@@ -483,9 +506,9 @@ export class SlfLayers {
               .filter(Boolean)
               .join(', ')
           : '';
-        const aspects = (a.aspects ?? []).length === 8 ? 'all aspects' : (a.aspects ?? []).join(' ');
-        const meta = [aspects, elevation].filter(Boolean).join(' · ');
-        return `<div class="problem"><b>${escapeHtml(pretty(a.problemType))}</b>${meta ? ` <span class="muted">${escapeHtml(meta)}</span>` : ''}<div>${richText(a.comment)}</div></div>`;
+        const list = (a.aspects ?? []) as string[];
+        const rose = list.length ? aspectRoseSvg(list) : '';
+        return `<div class="problem"><div class="problem-head">${rose}<div class="problem-info"><b>${escapeHtml(pretty(a.problemType))}</b>${elevation ? `<div class="muted">${elevation}</div>` : ''}</div></div>${a.comment ? `<div class="problem-comment">${richText(a.comment)}</div>` : ''}</div>`;
       })
       .join('');
     const valid = p.validTime ? `<div class="muted">${fmtTime(p.validTime.startTime)} → ${fmtTime(p.validTime.endTime)}</div>` : '';
@@ -690,7 +713,7 @@ export class SlfLayers {
         const higher = this.map
           .getStyle()
           .layers.map((l) => l.id)
-          .filter((id) => ['slf-stations', 'slf-avalanches', 'guru-routes', 'sac-routes-casing', 'sac-climbing'].includes(id) || /^routes-.*-(casing|point)$/.test(id));
+          .filter((id) => ['slf-stations', 'slf-avalanches', 'guru-routes', 'sac-routes-casing', 'sac-climbing', 'plan-line-casing'].includes(id) || /^routes-.*-(casing|point)$/.test(id));
         const { x, y } = e.point;
         if (higher.length && this.map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: higher }).length) return;
       }

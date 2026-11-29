@@ -102,6 +102,7 @@ export class LayerManager {
       type: 'raster',
       tiles: [url],
       tileSize: def.tileSize ?? 256,
+      ...(def.scheme ? { scheme: def.scheme } : {}),
       minzoom: def.minzoom ?? 0,
       maxzoom: def.maxzoom ?? 18,
       attribution: def.attribution,

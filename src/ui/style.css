@@ -125,6 +125,9 @@ input {
   gap: 6px;
   padding-left: 22px;
 }
+.row-extra[hidden] {
+  display: none;
+}
 .row-extra:empty {
   display: none;
 }
@@ -996,14 +999,234 @@ body.planner-open #panel {
 #planner:not(.drawing) .drawing-only {
   display: none;
 }
+#planner.drawing .not-drawing {
+  display: none;
+}
 #planner .drawing-only {
   background: var(--accent);
   border-color: var(--accent);
   color: #fff;
   font-weight: 600;
 }
+.plan-point.active-end {
+  box-shadow: 0 0 0 4px rgba(255, 45, 111, 0.45), 0 1px 4px rgba(0, 0, 0, 0.45);
+}
 .plan-chart {
   touch-action: none; /* the chart handles its own drags and pinches */
+}
+
+/* ── SAC route colouring options ── */
+.sac-expand {
+  flex: none;
+  padding: 1px 6px;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+}
+.sac-expand.on {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sac-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 6px 22px;
+  font-size: 12px;
+}
+.sac-options[hidden],
+.sac-expand[hidden] {
+  display: none;
+}
+.sac-options select {
+  flex: 1;
+  max-width: 170px;
+}
+
+/* ── Paragliding & transit pins ── */
+.pg-pin {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+  background: #0284c7;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.pg-pin.landing {
+  background: #16a34a;
+  font-size: 11px;
+}
+.transit-pin {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  background: #e11d48;
+  color: #fff;
+  border: 1.5px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.c2c-outing-pin {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: #ea580c;
+  color: #fff;
+  border: 1.5px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+/* ── Planner hazard badges & Live GPS ── */
+.plan-hazards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 10px 4px;
+  font-size: 11px;
+}
+.plan-hazards[hidden],
+.gps-pill[hidden] {
+  display: none;
+}
+.plan-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+.plan-badge.warn {
+  background: rgba(239, 68, 68, 0.16);
+  color: #b91c1c;
+}
+.plan-badge.info {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+.plan-badge.muted-badge {
+  background: rgba(128, 128, 128, 0.14);
+  color: var(--fg);
+  font-weight: 500;
+}
+.gps-toggle {
+  position: fixed;
+  right: 10px;
+  bottom: 146px;
+  z-index: 6;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.gps-toggle.on {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+.gps-pill {
+  position: fixed;
+  right: 48px;
+  bottom: 148px;
+  z-index: 6;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.gps-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 2.5px solid #fff;
+  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.28);
+}
+
+/* ── Category tri-state mute/restore checkbox ── */
+.section-toggle {
+  flex: none;
+  margin: 0 6px 0 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+.section-toggle:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.section-toggle.has-memory {
+  opacity: 0.7;
+}
+.section > summary[data-paused]::after {
+  content: attr(data-paused) ' paused';
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.18);
+  color: var(--muted);
+}
+
+/* ── Avalanche bulletin aspect rose ── */
+.problem-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+.problem-info b {
+  text-transform: capitalize;
+}
+.aspect-rose {
+  flex: none;
+  display: block;
+}
+.legend-svg {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 2px;
+}
+.problem-comment {
+  margin-top: 4px;
+}
+
+.plan-time {
+  width: 78px;
+  font-size: 12px;
+  padding: 1px 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+}
+.plan-time:disabled {
+  opacity: 0.45;
 }
 
 /* ── phones ── */
@@ -1428,3 +1651,12 @@ body.weather-on .search {
 .hut.shelter { background: #6b7280; }
 .hut.lodging { background: #2f6f3e; }
 .hut:hover { filter: brightness(1.25); }
+
+/* Custom user layers (GeoJSON / KML / georeferenced rasters). */
+.custom-layers-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.custom-layer-row { gap: 4px; }
+.custom-layer-label { flex: 1; min-width: 0; overflow: hidden; }
+.custom-layer-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.custom-color { width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: pointer; flex: 0 0 auto; }
+.icon-btn { border: 0; background: none; padding: 1px 4px; cursor: pointer; font-size: 14px; line-height: 1; opacity: 0.75; border-radius: 4px; }
+.icon-btn:hover { opacity: 1; background: rgba(128, 128, 128, 0.2); }

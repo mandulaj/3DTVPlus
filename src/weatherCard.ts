@@ -17,11 +17,15 @@ interface Report {
   elevation: number;
   current: Record<string, number>;
   freezing: number | null;
+  wind850: { speed: number; dir: number } | null;
+  wind700: { speed: number; dir: number } | null;
   days: { date: string; code: number; min: number; max: number; rain: number; snow: number; gusts: number }[];
 }
 
 const round = (value: number) => String(Math.round(value));
 const metres = (value: number) => `${Math.round(value / 10) * 10} m`;
+/** Approximate bounding box for Switzerland (avoids unnecessary SLF/MeteoSwiss requests abroad). */
+export const isInSwitzerland = (lng: number, lat: number) => lng >= 5.9 && lng <= 10.6 && lat >= 45.8 && lat <= 47.9;
 
 export class WeatherCard {
   /** Told when the card opens for a place or closes (null), e.g. to mark the pill it belongs to. */
@@ -71,11 +75,14 @@ export class WeatherCard {
     const live = () => token === this.request;
 
     // In Switzerland the name leads to MeteoSwiss's page for the place.
-    void meteoSwissAddress(spot.at).then((address) => {
-      if (!live() || !address) return;
-      title.href = address;
-      title.title = 'Open MeteoSwiss\'s forecast for this place';
-    });
+    const inCh = isInSwitzerland(lng, lat);
+    if (inCh) {
+      void meteoSwissAddress(spot.at).then((address) => {
+        if (!live() || !address) return;
+        title.href = address;
+        title.title = 'Open MeteoSwiss\'s forecast for this place';
+      });
+    }
 
     void this.report(spot).then(
       (report) => {
@@ -85,10 +92,13 @@ export class WeatherCard {
         const from = COMPASS[Math.round(c.wind_direction_10m / 45) % 8];
         now.title.textContent = `Now at ${Math.round(report.elevation)} m`;
         const visibility = c.visibility >= 10000 ? `${round(c.visibility / 1000)} km` : c.visibility >= 1000 ? `${(c.visibility / 1000).toFixed(1)} km` : metres(c.visibility);
+        const windAloft = (w: { speed: number; dir: number } | null) =>
+          w ? `${COMPASS[Math.round(w.dir / 45) % 8]} ${round(w.speed)} km/h` : '–';
         now.body.replaceChildren(
           h('div', { class: 'weather-card-now' }, h('span', { class: 'weather-card-icon' }, icon), h('div', {}, h('b', {}, `${round(c.temperature_2m)} °C`), h('div', { class: 'muted' }, `${words} · feels ${round(c.apparent_temperature)} °C`))),
           rows([
             ['Wind', `${from} ${round(c.wind_speed_10m)}–${round(c.wind_gusts_10m)} km/h`],
+            ...(report.wind850 || report.wind700 ? ([['Wind aloft (850 / 700 hPa)', `${windAloft(report.wind850)} · ${windAloft(report.wind700)}`]] as [string, string][]) : []),
             ['Freezing level', report.freezing === null ? '–' : metres(report.freezing)],
             ['Snowfall line', report.freezing === null ? '–' : `about ${metres(Math.max(0, report.freezing - SNOW_BELOW_FREEZING))}`],
             ['Visibility', visibility],
@@ -106,36 +116,37 @@ export class WeatherCard {
       },
     );
 
-    // Measured snow: the nearest stations (Switzerland).
-    void Promise.all([this.slf.nearestStations('SNOW_HEIGHT', lng, lat, 2), this.slf.nearestStations('HEIGHT_NEW_SNOW_1D', lng, lat, 6)]).then(
-      ([depth, fresh]) => {
-        if (!live() || !depth.length) return;
-        snow.box.hidden = false;
-        snow.body.replaceChildren(
-          ...depth.map((station) => {
-            const new24 = fresh.find((f) => f.name === station.name);
-            return h(
-              'div',
-              { class: 'weather-card-row' },
-              h('span', {}, station.name, h('span', { class: 'muted' }, ` ${Math.round(station.elevation)} m · ${station.km.toFixed(1)} km`)),
-              h('b', {}, `${round(station.value)} cm`, new24 && new24.value >= 1 ? h('span', { class: 'weather-card-fresh' }, ` +${round(new24.value)} cm 24 h`) : ''),
-            );
-          }),
-          h('div', { class: 'muted' }, 'Measured at the nearest stations.'),
-        );
-      },
-      () => {},
-    );
+    // Measured snow & SLF avalanche bulletin (Switzerland only).
+    if (inCh) {
+      void Promise.all([this.slf.nearestStations('SNOW_HEIGHT', lng, lat, 2), this.slf.nearestStations('HEIGHT_NEW_SNOW_1D', lng, lat, 6)]).then(
+        ([depth, fresh]) => {
+          if (!live() || !depth.length) return;
+          snow.box.hidden = false;
+          snow.body.replaceChildren(
+            ...depth.map((station) => {
+              const new24 = fresh.find((f) => f.name === station.name);
+              return h(
+                'div',
+                { class: 'weather-card-row' },
+                h('span', {}, station.name, h('span', { class: 'muted' }, ` ${Math.round(station.elevation)} m · ${station.km.toFixed(1)} km`)),
+                h('b', {}, `${round(station.value)} cm`, new24 && new24.value >= 1 ? h('span', { class: 'weather-card-fresh' }, ` +${round(new24.value)} cm 24 h`) : ''),
+              );
+            }),
+            h('div', { class: 'muted' }, 'Measured at the nearest stations.'),
+          );
+        },
+        () => {},
+      );
 
-    // The avalanche bulletin of the region the place lies in.
-    void this.slf.bulletinAt(lng, lat).then(
-      (html) => {
-        if (!live() || !html) return;
-        bulletin.box.hidden = false;
-        bulletin.body.innerHTML = html; // built and escaped by the bulletin popup's own code
-      },
-      () => {},
-    );
+      void this.slf.bulletinAt(lng, lat).then(
+        (html) => {
+          if (!live() || !html) return;
+          bulletin.box.hidden = false;
+          bulletin.body.innerHTML = html; // built and escaped by the bulletin popup's own code
+        },
+        () => {},
+      );
+    }
   }
 
   private async report(spot: Spot): Promise<Report> {
@@ -145,7 +156,7 @@ export class WeatherCard {
       latitude: spot.at[1].toFixed(4),
       longitude: spot.at[0].toFixed(4),
       current: CURRENT,
-      hourly: 'freezing_level_height',
+      hourly: 'freezing_level_height,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa',
       daily: DAILY,
       timezone: 'auto',
       past_days: String(PAST_DAYS),
@@ -158,11 +169,18 @@ export class WeatherCard {
     // The hour the current values belong to.
     const hour = (data.hourly.time as string[]).findIndex((time) => time.slice(0, 13) === String(data.current.time).slice(0, 13));
     const d = data.daily;
+    const atHour = (key: string) => (hour >= 0 && Number.isFinite(data.hourly?.[key]?.[hour]) ? Number(data.hourly[key][hour]) : null);
+    const w850s = atHour('wind_speed_850hPa');
+    const w850d = atHour('wind_direction_850hPa');
+    const w700s = atHour('wind_speed_700hPa');
+    const w700d = atHour('wind_direction_700hPa');
     const report: Report = {
       fetched: Date.now(),
       elevation: Number(data.elevation),
       current: data.current,
-      freezing: hour >= 0 && Number.isFinite(data.hourly.freezing_level_height[hour]) ? data.hourly.freezing_level_height[hour] : null,
+      freezing: atHour('freezing_level_height'),
+      wind850: w850s !== null && w850d !== null ? { speed: w850s, dir: w850d } : null,
+      wind700: w700s !== null && w700d !== null ? { speed: w700s, dir: w700d } : null,
       days: (d.time as string[]).map((date, i) => ({ date, code: d.weather_code[i], min: d.temperature_2m_min[i], max: d.temperature_2m_max[i], rain: d.precipitation_sum[i] ?? 0, snow: d.snowfall_sum[i] ?? 0, gusts: d.wind_gusts_10m_max[i] })),
     };
     this.cache.set(spot.key, report);

@@ -224,10 +224,11 @@ export class SunController {
     if (!timeChanged && !moved) return;
     this.applied = { azimuth: info.azimuth, altitude: info.altitude };
     const a = info.altitude;
-    const golden = Math.min(1, Math.max(0, 1 - a / 8));
+    const golden = Math.min(1, Math.max(0, 1 - a / 14));
     map.setPaintProperty('hillshade', 'hillshade-illumination-direction', info.azimuth);
-    // Keep hillshade highlight transparent in sunlight mode so bright snow/aerial faces never clip to white/yellow.
-    map.setPaintProperty('hillshade', 'hillshade-highlight-color', golden > 0.05 ? `rgba(235,145,95,${(0.12 * golden).toFixed(2)})` : 'rgba(255,255,255,0)');
+    const hlAlpha = 0.14 + 0.24 * golden;
+    const hlRgb = HILLSHADE_HIGHLIGHT.day.map((v, i) => Math.round(v + (HILLSHADE_HIGHLIGHT.dusk[i] - v) * golden));
+    map.setPaintProperty('hillshade', 'hillshade-highlight-color', `rgba(${hlRgb.join(',')},${hlAlpha.toFixed(2)})`);
     map.setPaintProperty('hillshade', 'hillshade-shadow-color', mix(HILLSHADE_SHADOW.day, HILLSHADE_SHADOW.dusk, golden));
 
     // 1 = full day, 0 = sun on horizon, -1 = night (end of nautical twilight)

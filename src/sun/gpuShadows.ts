@@ -120,8 +120,8 @@ void main() {
   }
 
   vec3 shadowCol = mix(vec3(10.0, 16.0, 48.0), vec3(16.0, 22.0, 66.0), u_golden) / 255.0;
-  vec3 litCol = mix(vec3(245.0, 220.0, 185.0), vec3(235.0, 145.0, 95.0), u_golden) / 255.0;
-  float litAlpha = mix(0.0, 0.09, u_golden);
+  vec3 litCol = mix(vec3(255.0, 224.0, 165.0), vec3(255.0, 132.0, 54.0), u_golden) / 255.0;
+  float litAlpha = mix(0.08, 0.30, u_golden);
 
   if (shadow > 0.01) {
     fragColor = vec4(shadowCol * shadow, shadow);
@@ -337,7 +337,7 @@ export class GpuShadows {
     const pos = SunCalc.getPosition(time, this.region.centerLat, this.region.centerLng);
     const alt = pos.altitude * RAD;
     const az = pos.azimuth * RAD;
-    const golden = Math.min(1, Math.max(0, 1 - pos.altitude / 8));
+    const golden = Math.min(1, Math.max(0, 1 - pos.altitude / 14));
     const metresPerUv = this.region.outerSpan * CIRCUMFERENCE * Math.cos(this.region.centerLat * RAD);
 
     gl.viewport(0, 0, OUT_SIZE, OUT_SIZE);

@@ -32,9 +32,9 @@ jobs:
           SKITOUR_API_KEY: ${{ secrets.SKITOUR_API_KEY }}
           DAYS: ${{ github.event.inputs.days || '14' }}
         run: |
-          mkdir -p main/public/data
+          mkdir -p main/public/data pages/data
           cp pages/data/skitour.json main/public/data/skitour.json 2>/dev/null || true
-          node main/scripts/fetch-skitour.mjs "$DAYS"
+          (cd main && node scripts/fetch-skitour.mjs "$DAYS")
           if [ -f main/public/data/skitour.json ]; then
             cp main/public/data/skitour.json pages/data/skitour.json
           fi

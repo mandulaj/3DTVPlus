@@ -46,58 +46,93 @@ if (existsSync(OUT)) {
 const byId = new Map(existing.filter((o) => o.date >= cutoffDate).map((o) => [o.id, o]));
 const summitCache = new Map();
 
-const rawOutings = await apiGet(`/sorties?days=${DAYS}`);
+const rawOutings = await apiGet(`/sorties?j=${DAYS}&c=1&l=500`);
 const list = Array.isArray(rawOutings) ? rawOutings : [];
 let fetchedCoords = 0;
+
+function parseDate(raw) {
+  if (raw == null) return '';
+  const s = String(raw).trim();
+  if (/^\d{9,10}$/.test(s)) return new Date(Number(s) * 1000).toISOString().slice(0, 10);
+  if (/^\d{13}$/.test(s)) return new Date(Number(s)).toISOString().slice(0, 10);
+  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  return '';
+}
+
+function extractLatLng(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  if (Array.isArray(obj.latlon) && obj.latlon.length >= 2) {
+    const lat = Number(obj.latlon[0]);
+    const lng = Number(obj.latlon[1]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) return [lat, lng];
+  }
+  const lat = Number(obj.lat ?? obj.latitude);
+  const lng = Number(obj.lon ?? obj.lng ?? obj.longitude);
+  if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== 0 || lng !== 0)) return [lat, lng];
+  return null;
+}
 
 for (const item of list) {
   const id = Number(item.id);
   if (!Number.isFinite(id) || byId.has(id)) continue;
-  const date = item.date
-    ? typeof item.date === 'number'
-      ? new Date(item.date * 1000).toISOString().slice(0, 10)
-      : String(item.date).slice(0, 10)
-    : '';
+  const date = parseDate(item.date);
   if (!date || date < cutoffDate) continue;
 
-  let lat = Number(item.sommet?.lat ?? item.depart?.lat ?? item.lat);
-  let lng = Number(item.sommet?.lon ?? item.depart?.lon ?? item.lon);
-  const summitId = item.sommet?.id;
-  if ((!Number.isFinite(lat) || !Number.isFinite(lng)) && summitId) {
+  const firstSommet = Array.isArray(item.sommets) ? item.sommets[0] : item.sommet;
+  let coords =
+    extractLatLng(firstSommet) ??
+    extractLatLng(item.depart) ??
+    extractLatLng(item.topo?.sommet) ??
+    extractLatLng(item.topo?.depart) ??
+    extractLatLng(item);
+
+  const summitId = firstSommet?.id ?? item.sommet?.id ?? item.topo?.sommet?.id;
+  if (!coords && summitId) {
     if (summitCache.has(summitId)) {
-      [lng, lat] = summitCache.get(summitId);
+      coords = summitCache.get(summitId);
     } else if (fetchedCoords < 150) {
       try {
         await sleep(1100); // stay comfortably below 60 req/min
         const s = await apiGet(`/sommet/${summitId}`);
         fetchedCoords++;
-        lat = Number(s.lat);
-        lng = Number(s.lon);
-        if (Number.isFinite(lat) && Number.isFinite(lng)) summitCache.set(summitId, [lng, lat]);
+        coords = extractLatLng(s);
+        if (coords) summitCache.set(summitId, coords);
       } catch {
         /* skip */
       }
     }
   }
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+  if (!coords) continue;
+  const [lat, lng] = coords;
+
+  const ski = item.ski ?? item.dif_ski ?? item.topo?.dif_ski ?? item.topo?.ski;
+  const expo = item.expo ?? item.dif_expo ?? item.topo?.dif_expo ?? item.topo?.expo;
+  const dplusRaw = Number(item.denivele ?? item.dplus ?? item.topo?.dplus);
+  const skiabRaw = Number(item.skiabilite);
 
   byId.set(id, {
     id,
     topoId: Number.isFinite(Number(item.topo?.id)) ? Number(item.topo.id) : undefined,
-    title: String(item.titre || item.sommet?.nom || 'Sortie Skitour'),
-    massif: String(item.massif?.nom || ''),
+    title: String(item.titre || firstSommet?.nom || item.topo?.nom || 'Sortie Skitour'),
+    massif: String(item.massif?.nom || item.topo?.massif?.nom || ''),
     date,
-    ski: item.ski ? String(item.ski) : undefined,
-    expo: item.expo ? String(item.expo) : undefined,
-    dplus: Number.isFinite(Number(item.denivele)) ? Number(item.denivele) : undefined,
-    skiability: Number.isFinite(Number(item.skiabilite)) ? Number(item.skiabilite) : undefined,
+    ski: ski ? String(ski) : undefined,
+    expo: expo ? String(expo) : undefined,
+    dplus: Number.isFinite(dplusRaw) && dplusRaw > 0 ? dplusRaw : undefined,
+    skiability: Number.isFinite(skiabRaw) && skiabRaw >= 1 && skiabRaw <= 5 ? skiabRaw : undefined,
     text: stripExcerpt(item.conditions || item.recit || ''),
     author: item.auteur?.pseudo ? String(item.auteur.pseudo) : undefined,
     at: [Number(lng.toFixed(5)), Number(lat.toFixed(5))],
   });
 }
 
+if (byId.size === 0 && list.length > 0) {
+  console.warn('Warning: 0 outings parsed from', list.length, 'raw items. Sample keys:', Object.keys(list[0]));
+  console.warn('Sample item:', JSON.stringify(list[0]).slice(0, 600));
+}
+
 const outings = [...byId.values()].sort((a, b) => (b.date > a.date ? 1 : b.id - a.id));
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, JSON.stringify({ updated: new Date().toISOString(), days: DAYS, outings }));
-console.log(`Saved ${outings.length} Skitour.fr outings (${DAYS}d window) to ${OUT}`);
+console.log(`Fetched ${list.length} raw items; saved ${outings.length} Skitour.fr outings (${DAYS}d window) to ${OUT}`);

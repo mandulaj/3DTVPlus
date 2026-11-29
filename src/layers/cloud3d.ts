@@ -149,24 +149,29 @@ export interface Cloud3DVolume {
 
 const LAYER_ID = 'meteo-clouds-3d';
 const SUB_OFFSETS = [-0.35, 0, 0.35]; // 3 volumetric sub-slices per pressure level
+const MESH_SEG = 16; // 16×16 subdivided grid so cloud decks curve cleanly in globe projection
 
-const VERT = `
-attribute vec2 a_uv;
-varying vec2 v_uv;
-uniform mat4 u_matrix;
+function buildVertShader(prelude: string, define: string): string {
+  return `#version 300 es
+${prelude}
+${define}
+in vec2 a_uv;
+out vec2 v_uv;
 uniform vec2 u_mercMin;
 uniform vec2 u_mercMax;
-uniform float u_mercZ;
+uniform float u_altM;
 void main() {
   v_uv = a_uv;
   vec2 merc = mix(u_mercMin, u_mercMax, a_uv);
-  gl_Position = u_matrix * vec4(merc, u_mercZ, 1.0);
+  gl_Position = projectTileFor3D(merc, u_altM);
 }
 `;
+}
 
-const FRAG = `
+const FRAG = `#version 300 es
 precision mediump float;
-varying vec2 v_uv;
+in vec2 v_uv;
+out vec4 fragColor;
 uniform sampler2D u_tex;
 uniform float u_gridSize;
 uniform float u_levelFrac;   // 0 (low) .. 1 (high)
@@ -204,17 +209,17 @@ float fbm(vec2 p) {
 void main() {
   // Map [0,1] UV to texel centers of the gridSize x gridSize texture for exact bilinear edges.
   vec2 texUv = (v_uv * (u_gridSize - 1.0) + 0.5) / u_gridSize;
-  float cover = texture2D(u_tex, texUv).r;
+  float cover = texture(u_tex, texUv).r;
   if (cover < 0.04) discard;
 
   // Softly fade out near the outer edge of the fetched bounding box so no hard square border appears.
   float edge = min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y));
-  float edgeFade = smoothstep(0.0, 0.12, edge);
+  float edgeFade = smoothstep(0.0, 0.14, edge);
 
   // Organic procedural cloud structure, finer at higher altitudes.
   float scale = mix(7.5, 13.0, u_levelFrac);
   float n = fbm(v_uv * scale + vec2(u_seed * 3.7, u_seed * 2.3));
-  float wisps = smoothstep(0.22, 0.88, cover * 1.15 + (n - 0.5) * 0.42);
+  float wisps = smoothstep(0.18, 0.85, cover * 1.2 + (n - 0.5) * 0.45);
   float a = wisps * cover * edgeFade * u_sliceWeight * u_opacity;
   if (a < 0.008) discard;
 
@@ -222,12 +227,31 @@ void main() {
   vec3 baseCol = mix(vec3(0.58, 0.65, 0.75), vec3(0.84, 0.89, 0.96), u_levelFrac);
   vec3 topCol  = mix(vec3(0.92, 0.94, 0.97), vec3(0.99, 0.99, 1.00), u_levelFrac);
   vec3 col = mix(baseCol, topCol, clamp(u_subShade * 0.75 + n * 0.25, 0.0, 1.0));
-  // Subtle darkening in thick cores.
   col *= mix(1.0, 0.86, cover * (1.0 - u_subShade));
 
-  gl_FragColor = vec4(col * a, a);
+  fragColor = vec4(col * a, a);
 }
 `;
+
+interface CloudProgram {
+  program: WebGLProgram;
+  aUv: number;
+  uProjMatrix: WebGLUniformLocation | null;
+  uProjFallback: WebGLUniformLocation | null;
+  uProjTileMerc: WebGLUniformLocation | null;
+  uProjClip: WebGLUniformLocation | null;
+  uProjTrans: WebGLUniformLocation | null;
+  uMercMin: WebGLUniformLocation | null;
+  uMercMax: WebGLUniformLocation | null;
+  uAltM: WebGLUniformLocation | null;
+  uTex: WebGLUniformLocation | null;
+  uGridSize: WebGLUniformLocation | null;
+  uLevelFrac: WebGLUniformLocation | null;
+  uSubShade: WebGLUniformLocation | null;
+  uSliceWeight: WebGLUniformLocation | null;
+  uOpacity: WebGLUniformLocation | null;
+  uSeed: WebGLUniformLocation | null;
+}
 
 export class Cloud3DLayer {
   private visible = false;
@@ -236,23 +260,11 @@ export class Cloud3DLayer {
   private dirty = false;
   private added = false;
 
-  private gl: WebGLRenderingContext | WebGL2RenderingContext | null = null;
-  private program: WebGLProgram | null = null;
-  private buffer: WebGLBuffer | null = null;
+  private programs = new Map<string, CloudProgram>();
+  private vbo: WebGLBuffer | null = null;
+  private ibo: WebGLBuffer | null = null;
+  private indexCount = 0;
   private textures: WebGLTexture[] = [];
-
-  private aUv = -1;
-  private uMatrix: WebGLUniformLocation | null = null;
-  private uMercMin: WebGLUniformLocation | null = null;
-  private uMercMax: WebGLUniformLocation | null = null;
-  private uMercZ: WebGLUniformLocation | null = null;
-  private uTex: WebGLUniformLocation | null = null;
-  private uGridSize: WebGLUniformLocation | null = null;
-  private uLevelFrac: WebGLUniformLocation | null = null;
-  private uSubShade: WebGLUniformLocation | null = null;
-  private uSliceWeight: WebGLUniformLocation | null = null;
-  private uOpacity: WebGLUniformLocation | null = null;
-  private uSeed: WebGLUniformLocation | null = null;
 
   constructor(private map: maplibregl.Map) {}
 
@@ -274,6 +286,60 @@ export class Cloud3DLayer {
     if (this.visible) this.map.triggerRepaint();
   }
 
+  private getProgram(gl: WebGL2RenderingContext, shaderData: { variantName: string; vertexShaderPrelude: string; define: string }): CloudProgram | null {
+    const hit = this.programs.get(shaderData.variantName);
+    if (hit) return hit;
+    const vs = gl.createShader(gl.VERTEX_SHADER)!;
+    gl.shaderSource(vs, buildVertShader(shaderData.vertexShaderPrelude, shaderData.define));
+    gl.compileShader(vs);
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+      console.warn('[cloud3d] vertex shader error:', gl.getShaderInfoLog(vs));
+      gl.deleteShader(vs);
+      return null;
+    }
+    const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
+    gl.shaderSource(fs, FRAG);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      console.warn('[cloud3d] fragment shader error:', gl.getShaderInfoLog(fs));
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return null;
+    }
+    const program = gl.createProgram()!;
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.warn('[cloud3d] link error:', gl.getProgramInfoLog(program));
+      gl.deleteProgram(program);
+      return null;
+    }
+    const entry: CloudProgram = {
+      program,
+      aUv: gl.getAttribLocation(program, 'a_uv'),
+      uProjMatrix: gl.getUniformLocation(program, 'u_projection_matrix'),
+      uProjFallback: gl.getUniformLocation(program, 'u_projection_fallback_matrix'),
+      uProjTileMerc: gl.getUniformLocation(program, 'u_projection_tile_mercator_coords'),
+      uProjClip: gl.getUniformLocation(program, 'u_projection_clipping_plane'),
+      uProjTrans: gl.getUniformLocation(program, 'u_projection_transition'),
+      uMercMin: gl.getUniformLocation(program, 'u_mercMin'),
+      uMercMax: gl.getUniformLocation(program, 'u_mercMax'),
+      uAltM: gl.getUniformLocation(program, 'u_altM'),
+      uTex: gl.getUniformLocation(program, 'u_tex'),
+      uGridSize: gl.getUniformLocation(program, 'u_gridSize'),
+      uLevelFrac: gl.getUniformLocation(program, 'u_levelFrac'),
+      uSubShade: gl.getUniformLocation(program, 'u_subShade'),
+      uSliceWeight: gl.getUniformLocation(program, 'u_sliceWeight'),
+      uOpacity: gl.getUniformLocation(program, 'u_opacity'),
+      uSeed: gl.getUniformLocation(program, 'u_seed'),
+    };
+    this.programs.set(shaderData.variantName, entry);
+    return entry;
+  }
+
   private ensureLayer(): void {
     if (this.added && this.map.getLayer(LAYER_ID)) return;
     this.added = true;
@@ -282,38 +348,29 @@ export class Cloud3DLayer {
       type: 'custom',
       renderingMode: '3d',
       onAdd: (_map, gl) => {
-        this.gl = gl;
-        const vs = gl.createShader(gl.VERTEX_SHADER)!;
-        gl.shaderSource(vs, VERT);
-        gl.compileShader(vs);
-        const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
-        gl.shaderSource(fs, FRAG);
-        gl.compileShader(fs);
-        const program = gl.createProgram()!;
-        gl.attachShader(program, vs);
-        gl.attachShader(program, fs);
-        gl.linkProgram(program);
-        gl.deleteShader(vs);
-        gl.deleteShader(fs);
-        this.program = program;
+        // Subdivided UV grid [0,1]^2 for smooth curvature on globe projection.
+        const verts: number[] = [];
+        const indices: number[] = [];
+        for (let r = 0; r <= MESH_SEG; r++) {
+          for (let c = 0; c <= MESH_SEG; c++) {
+            verts.push(c / MESH_SEG, r / MESH_SEG);
+          }
+        }
+        const stride = MESH_SEG + 1;
+        for (let r = 0; r < MESH_SEG; r++) {
+          for (let c = 0; c < MESH_SEG; c++) {
+            const i = r * stride + c;
+            indices.push(i, i + 1, i + stride, i + 1, i + stride + 1, i + stride);
+          }
+        }
+        this.vbo = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
 
-        this.aUv = gl.getAttribLocation(program, 'a_uv');
-        this.uMatrix = gl.getUniformLocation(program, 'u_matrix');
-        this.uMercMin = gl.getUniformLocation(program, 'u_mercMin');
-        this.uMercMax = gl.getUniformLocation(program, 'u_mercMax');
-        this.uMercZ = gl.getUniformLocation(program, 'u_mercZ');
-        this.uTex = gl.getUniformLocation(program, 'u_tex');
-        this.uGridSize = gl.getUniformLocation(program, 'u_gridSize');
-        this.uLevelFrac = gl.getUniformLocation(program, 'u_levelFrac');
-        this.uSubShade = gl.getUniformLocation(program, 'u_subShade');
-        this.uSliceWeight = gl.getUniformLocation(program, 'u_sliceWeight');
-        this.uOpacity = gl.getUniformLocation(program, 'u_opacity');
-        this.uSeed = gl.getUniformLocation(program, 'u_seed');
-
-        this.buffer = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-        // Unit quad in UV space [0,1]^2: (0,0)=NW, (1,0)=NE, (0,1)=SW, (1,1)=SE
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+        this.ibo = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+        this.indexCount = indices.length;
 
         this.textures = CLOUD_LEVELS.map(() => {
           const tex = gl.createTexture()!;
@@ -327,15 +384,15 @@ export class Cloud3DLayer {
         this.dirty = true;
       },
       render: (gl, options) => {
-        if (!this.visible || !this.volume || !this.program || !this.buffer) return;
+        if (!this.visible || !this.volume || !this.vbo || !this.ibo) return;
+        const prog = this.getProgram(gl, options.shaderData);
+        if (!prog) return;
         if (this.dirty) this.uploadTextures(gl);
 
         const vol = this.volume;
         const [west, south, east, north] = vol.bounds;
         const nw = maplibregl.MercatorCoordinate.fromLngLat([west, north], 0);
         const se = maplibregl.MercatorCoordinate.fromLngLat([east, south], 0);
-        const centerLat = (south + north) * 0.5;
-        const meterUnit = maplibregl.MercatorCoordinate.fromLngLat([(west + east) * 0.5, centerLat], 0).meterInMercatorCoordinateUnits();
         const exag = this.map.getTerrain()?.exaggeration ?? 1;
         const center = this.map.getCenter();
         const groundEle = this.map.queryTerrainElevation(center) ?? 0;
@@ -345,11 +402,9 @@ export class Cloud3DLayer {
         const camDistM = (hPx * mpp) / (2 * Math.tan(fovRad / 2));
         const camAltM = groundEle + camDistM * Math.cos((this.map.getPitch() * Math.PI) / 180);
 
-        // Build all sub-slices (level × vertical thickness sub-layers) and sort back-to-front.
         const slices: { levelIdx: number; subIdx: number; altM: number }[] = [];
         for (let i = 0; i < CLOUD_LEVELS.length; i++) {
           const lvl = CLOUD_LEVELS[i];
-          // Skip completely empty levels to save fill-rate.
           const arr = vol.levels[i];
           if (!arr) continue;
           let maxVal = 0;
@@ -370,53 +425,64 @@ export class Cloud3DLayer {
         const prevDepthMask = gl.getParameter(gl.DEPTH_WRITEMASK);
         const prevDepthFunc = gl.getParameter(gl.DEPTH_FUNC);
         const prevBlend = gl.isEnabled(gl.BLEND);
+        const prevCull = gl.isEnabled(gl.CULL_FACE);
 
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
         gl.depthMask(false);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.disable(gl.CULL_FACE);
 
-        gl.useProgram(this.program);
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-        gl.enableVertexAttribArray(this.aUv);
-        gl.vertexAttribPointer(this.aUv, 2, gl.FLOAT, false, 0, 0);
+        gl.useProgram(prog.program);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+        gl.enableVertexAttribArray(prog.aUv);
+        gl.vertexAttribPointer(prog.aUv, 2, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
 
-        gl.uniformMatrix4fv(this.uMatrix, false, options.modelViewProjectionMatrix as Float32List);
-        gl.uniform2f(this.uMercMin, nw.x, nw.y);
-        gl.uniform2f(this.uMercMax, se.x, se.y);
-        gl.uniform1f(this.uGridSize, vol.gridSize);
-        gl.uniform1f(this.uOpacity, this.opacity);
-        gl.uniform1i(this.uTex, 0);
+        const pd = options.defaultProjectionData;
+        if (prog.uProjMatrix) gl.uniformMatrix4fv(prog.uProjMatrix, false, pd.mainMatrix as Float32List);
+        if (prog.uProjFallback) gl.uniformMatrix4fv(prog.uProjFallback, false, pd.fallbackMatrix as Float32List);
+        if (prog.uProjTileMerc) gl.uniform4fv(prog.uProjTileMerc, pd.tileMercatorCoords);
+        if (prog.uProjClip) gl.uniform4fv(prog.uProjClip, pd.clippingPlane);
+        if (prog.uProjTrans) gl.uniform1f(prog.uProjTrans, pd.projectionTransition);
+
+        gl.uniform2f(prog.uMercMin, nw.x, nw.y);
+        gl.uniform2f(prog.uMercMax, se.x, se.y);
+        gl.uniform1f(prog.uGridSize, vol.gridSize);
+        gl.uniform1f(prog.uOpacity, this.opacity);
+        gl.uniform1i(prog.uTex, 0);
         gl.activeTexture(gl.TEXTURE0);
 
-        const sliceWeight = 0.34;
+        const sliceWeight = 0.36;
         for (const idx of order) {
           const slice = slices[idx];
           const tex = this.textures[slice.levelIdx];
           if (!tex) continue;
           gl.bindTexture(gl.TEXTURE_2D, tex);
-          gl.uniform1f(this.uMercZ, slice.altM * exag * meterUnit);
-          gl.uniform1f(this.uLevelFrac, slice.levelIdx / Math.max(1, CLOUD_LEVELS.length - 1));
-          gl.uniform1f(this.uSubShade, slice.subIdx / Math.max(1, SUB_OFFSETS.length - 1));
-          gl.uniform1f(this.uSliceWeight, sliceWeight);
-          gl.uniform1f(this.uSeed, slice.levelIdx * 1.7 + slice.subIdx * 0.31);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          gl.uniform1f(prog.uAltM, slice.altM * exag);
+          gl.uniform1f(prog.uLevelFrac, slice.levelIdx / Math.max(1, CLOUD_LEVELS.length - 1));
+          gl.uniform1f(prog.uSubShade, slice.subIdx / Math.max(1, SUB_OFFSETS.length - 1));
+          gl.uniform1f(prog.uSliceWeight, sliceWeight);
+          gl.uniform1f(prog.uSeed, slice.levelIdx * 1.7 + slice.subIdx * 0.31);
+          gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
         }
 
         gl.depthMask(prevDepthMask);
         gl.depthFunc(prevDepthFunc);
         if (!prevDepthTest) gl.disable(gl.DEPTH_TEST);
         if (!prevBlend) gl.disable(gl.BLEND);
+        if (prevCull) gl.enable(gl.CULL_FACE);
       },
       onRemove: (_map, gl) => {
-        if (this.program) gl.deleteProgram(this.program);
-        if (this.buffer) gl.deleteBuffer(this.buffer);
+        for (const p of this.programs.values()) gl.deleteProgram(p.program);
+        this.programs.clear();
+        if (this.vbo) gl.deleteBuffer(this.vbo);
+        if (this.ibo) gl.deleteBuffer(this.ibo);
         for (const t of this.textures) gl.deleteTexture(t);
         this.textures = [];
-        this.program = null;
-        this.buffer = null;
-        this.gl = null;
+        this.vbo = null;
+        this.ibo = null;
         this.added = false;
       },
     };

@@ -517,6 +517,22 @@ export class MeteoOverlay {
     this.cloud3d.setVolume({ bounds: g.bounds, gridSize: CLOUD_GRID, levels });
     this.cloud3d.setVisible(true);
 
+    let peakCover = 0;
+    let peakAlt = '';
+    for (let lvl = 0; lvl < CLOUD_LEVELS.length; lvl++) {
+      for (let cell = 0; cell < cellCount; cell++) {
+        if (levels[lvl][cell] > peakCover) {
+          peakCover = levels[lvl][cell];
+          peakAlt = CLOUD_LEVELS[lvl].label;
+        }
+      }
+    }
+    this.onHint(
+      peakCover < 5
+        ? 'Clear skies at this hour — scrub forecast hours to see incoming clouds.'
+        : `3D clouds: up to ${Math.round(peakCover)}% (densest around ${peakAlt} AMSL)`,
+    );
+
     const whenLabel = new Date(g.times[hIdx]).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
     this.onLegend('meteo', {
       title: `3D Clouds (${METEO_MODELS[this.model].name})`,

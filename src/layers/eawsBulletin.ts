@@ -9,7 +9,10 @@ import { aspectRoseSvg, type DangerSampler, type Legend } from './slf';
 const SOURCE = 'eaws-bulletin';
 const FILL = 'eaws-bulletin';
 const LINE = 'eaws-bulletin-line';
-const EUREGIO_URL = 'https://static.avalanche.report/bulletins/latest/EUREGIO_en_CAAMLv6.geojson';
+const EAWS_FEEDS = [
+  'https://static.avalanche.report/bulletins/latest/EUREGIO_en_CAAMLv6.geojson',
+  'https://bollettini.aineva.it/albina_files/latest/AINEVA_en_CAAMLv6.geojson',
+];
 
 const DANGER: Record<string, { level: number; color: string }> = {
   low: { level: 1, color: '#ccff66' },
@@ -137,18 +140,28 @@ export class EawsBulletin {
 
     const controller = (this.abort = new AbortController());
     try {
-      const res = await fetch(EUREGIO_URL, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
-      if (!res.ok) throw new Error(`EAWS bulletin: HTTP ${res.status}`);
-      const data = await res.json();
+      const results = await Promise.allSettled(
+        EAWS_FEEDS.map(async (url) => {
+          const res = await fetch(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return (await res.json()) as { features?: any[] };
+        }),
+      );
       if (tok !== this.token || !this.enabled) return;
-      for (const f of data.features ?? []) {
+      const features: any[] = [];
+      for (const r of results) {
+        if (r.status === 'fulfilled' && Array.isArray(r.value.features)) features.push(...r.value.features);
+      }
+      if (!features.length) throw new Error('EAWS / AINEVA bulletins unavailable (possibly out of season)');
+      const data = { type: 'FeatureCollection' as const, features };
+      for (const f of data.features) {
         const val = maxDangerValue(f.properties ?? {});
         if (!f.properties) f.properties = {};
         f.properties._fill = val ? DANGER[val].color : 'rgba(0,0,0,0)';
       }
       this.regions = parseEawsRegions(data);
       this.onChange();
-      this.map.addSource(SOURCE, { type: 'geojson', data, attribution: '© <a href="https://avalanche.report" target="_blank">Avalanche.report (EAWS / Euregio)</a> (CC BY 4.0)' });
+      this.map.addSource(SOURCE, { type: 'geojson', data, attribution: '© <a href="https://avalanche.report" target="_blank">Avalanche.report</a> &amp; <a href="https://aineva.it" target="_blank">AINEVA</a> (EAWS / CC BY 4.0)' });
       this.map.addLayer(
         { id: FILL, type: 'fill', source: SOURCE, paint: { 'fill-color': ['coalesce', ['get', '_fill'], 'rgba(0,0,0,0)'], 'fill-opacity': opacity } },
         SLOT.area,

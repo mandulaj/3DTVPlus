@@ -1,0 +1,49 @@
+# Refreshes the stored multi-day snapshot of recent Skitour.fr ski-touring & steep-skiing outings
+# on the gh-pages branch (data/skitour.json). Requires repository secret SKITOUR_API_KEY.
+name: Refresh Skitour.fr outings
+on:
+  schedule:
+    - cron: '23 6,18 * * *' # twice daily (UTC)
+  workflow_dispatch:
+    inputs:
+      days:
+        description: 'Multi-day snapshot window (days)'
+        default: '14'
+        required: false
+permissions:
+  contents: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: pages
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch Skitour.fr outings
+        env:
+          SKITOUR_API_KEY: ${{ secrets.SKITOUR_API_KEY }}
+          DAYS: ${{ github.event.inputs.days || '14' }}
+        run: |
+          mkdir -p main/public/data
+          cp pages/data/skitour.json main/public/data/skitour.json 2>/dev/null || true
+          node main/scripts/fetch-skitour.mjs "$DAYS"
+          if [ -f main/public/data/skitour.json ]; then
+            cp main/public/data/skitour.json pages/data/skitour.json
+          fi
+      - name: Publish
+        working-directory: pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f data/skitour.json ]; then
+            git add data/skitour.json
+            git diff --cached --quiet || (git commit -q -m "Refresh Skitour.fr outings" && git push -q)
+          fi

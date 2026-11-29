@@ -103,12 +103,27 @@ export const CATALOG: LayerDef[] = [
   base({ id: 'gibs-truecolor', group: 'Satellite', name: 'NASA MODIS true colour (daily)', tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/{param}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg', maxzoom: 9, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS' }),
 
   base({ id: 'at-map', group: 'Neighbours', name: 'Austria basemap.at', tiles: basemapAt('geolandbasemap', 'normal', 'png'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>' }),
+  base({ id: 'at-ok50', group: 'Neighbours', name: 'Austria BEV AustrianMap (ÖK50)', tiles: 'https://maps.bev.gv.at/tiles/karte/{z}/{x}/{y}.png', maxzoom: 16, attribution: '© <a href="https://www.bev.gv.at" target="_blank">BEV</a> (CC BY 4.0)' }),
   base({ id: 'at-ortho', group: 'Neighbours', name: 'Austria aerial', tiles: basemapAt('bmaporthofoto30cm', 'normal', 'jpeg'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>' }),
   base({ id: 'fr-plan', group: 'Neighbours', name: 'France IGN Plan', tiles: ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), maxzoom: 19, attribution: '© IGN-F/Géoportail' }),
   base({ id: 'fr-ortho', group: 'Neighbours', name: 'France IGN aerial', tiles: ign('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), maxzoom: 19, attribution: '© IGN-F/Géoportail' }),
   base({ id: 'de-topplus', group: 'Neighbours', name: 'Germany TopPlusOpen', tiles: 'https://sgx.geodatenzentrum.de/wmts_topplus_open/tile/1.0.0/web/default/WEBMERCATOR/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.bkg.bund.de" target="_blank">BKG</a>' }),
+  base({
+    id: 'de-by-dtk25', group: 'Neighbours', name: 'Bavaria DTK25 (BayernAtlas)',
+    tiles: 'https://geoservices.bayern.de/od/wms/dtk/v1/dtk25?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=by_dtk25&STYLES=&FORMAT=image/png&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 17, attribution: '© <a href="https://www.ldbv.bayern.de" target="_blank">Bayerische Vermessungsverwaltung</a> (CC BY 4.0)',
+  }),
+  base({
+    id: 'it-bz-topo', group: 'Neighbours', name: 'South Tyrol BaseMap topo',
+    tiles: 'https://geoservices1.civis.bz.it/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=p_bz-BaseMap:BaseMap&STYLES=&FORMAT=image/png&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 18, attribution: '© Autonome Provinz Bozen (CC0)',
+  }),
   base({ id: 'it-bz-ortho', group: 'Neighbours', name: 'South Tyrol aerial 2023', tiles: 'https://geoservices.buergernetz.bz.it/mapproxy/root/wmts/p_bz-Orthoimagery:Aerial-2023-RGB/EPSG_3857/{z}/{x}/{y}.png', maxzoom: 20, attribution: '© Autonome Provinz Bozen' }),
   base({ id: 'no-topo', group: 'Neighbours', name: 'Norway Kartverket topo', tiles: 'https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.kartverket.no" target="_blank">Kartverket</a>' }),
+
+  base({ id: 'se-topo', group: 'Worldwide topo', name: 'Sweden Lantmäteriet topo', tiles: 'https://maps.lantmateriet.se/open/topowebb-ccby/v1/wmts/1.0.0/topowebb/default/3857/{z}/{y}/{x}.png', maxzoom: 15, attribution: '© <a href="https://www.lantmateriet.se" target="_blank">Lantmäteriet</a> (CC BY 4.0)' }),
+  base({ id: 'us-topo', group: 'Worldwide topo', name: 'USA USGS National Map topo', tiles: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', maxzoom: 16, attribution: 'USGS National Map (Public Domain)' }),
+  base({ id: 'jp-gsi', group: 'Worldwide topo', name: 'Japan GSI topo', tiles: 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', maxzoom: 18, attribution: '© <a href="https://maps.gsi.go.jp" target="_blank">GSI Japan</a>' }),
 
   // ───────────── Overlays ─────────────
   overlay({ id: 'ch-hiking', group: 'Routes (CH)', name: 'Hiking trails', tiles: swiss('ch.swisstopo.swisstlm3d-wanderwege', 'png'), maxzoom: 18, attribution: SWISSTOPO }),
@@ -135,6 +150,9 @@ export const CATALOG: LayerDef[] = [
   overlay({ id: 'slf-ath', group: 'Avalanche terrain', name: 'Avalanche terrain hazard ATH (SLF)', tiles: slfMap('ch.slf.global-terrainclassification-ath'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)' }),
   overlay({ id: 'slf-slope', group: 'Avalanche terrain', name: 'Slope angle (SLF, global)', tiles: slfMap('ch.slf.globalslope'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)' }),
   overlay({ id: 'fr-slopes', group: 'Avalanche terrain', name: 'Mountain slopes (France IGN)', tiles: ign('GEOGRAPHICALGRIDSYSTEMS.SLOPES.MOUNTAIN', 'image/png'), maxzoom: 17, opacity: 0.6, attribution: '© IGN-F/Géoportail' }),
+  overlay({ id: 'no-varsom-runout', group: 'Avalanche terrain', name: 'Steepness & avalanche runout (Norway Varsom)', tiles: 'https://gis3.nve.no/arcgis/rest/services/wmts/Bratthet_med_utlop_2024/MapServer/tile/{z}/{y}/{x}', maxzoom: 16, opacity: 0.65, attribution: '© <a href="https://www.varsom.no" target="_blank">NVE / Varsom</a> (NLOD)' }),
+  overlay({ id: 'jp-slope', group: 'Avalanche terrain', name: 'Slope gradient (Japan GSI)', tiles: 'https://cyberjapandata.gsi.go.jp/xyz/slopemap/{z}/{x}/{y}.png', maxzoom: 15, opacity: 0.55, attribution: '© <a href="https://maps.gsi.go.jp" target="_blank">GSI Japan</a>' }),
+  overlay({ id: 'ch-permafrost', group: 'Avalanche terrain', name: 'Permafrost potential (CH)', tiles: swiss('ch.bafu.permafrost', 'png'), maxzoom: 17, opacity: 0.6, attribution: '© BAFU / swisstopo' }),
 
   overlay({ id: 'ch-wildlife', group: 'Protected areas (CH)', name: 'Wildlife quiet zones', tiles: swiss('ch.bafu.wrz-wildruhezonen_portal', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU' }),
   overlay({ id: 'ch-huntingban', group: 'Protected areas (CH)', name: 'Hunting ban areas', tiles: swiss('ch.bafu.wrz-jagdbanngebiete_select', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU' }),
@@ -173,6 +191,21 @@ export const CATALOG: LayerDef[] = [
     maxzoom: 16, attribution: 'USGS National Map (Public Domain)',
   }),
 
+  overlay({
+    id: 'ch-radar', group: 'Snow & weather (global)', name: 'MeteoSwiss 1 km precipitation radar (CH)',
+    tiles: 'https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ch.meteoschweiz.radarmessung-niederschlag&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 15, opacity: 0.72, attribution: '© <a href="https://www.meteoswiss.admin.ch" target="_blank">MeteoSwiss</a> (Swiss OGD)',
+  }),
+  overlay({
+    id: 'copernicus-gfsc', group: 'Snow & weather (global)', name: 'Copernicus HR Snow Cover (Europe)',
+    tiles: 'https://cryo.land.copernicus.eu/wms/GFSC/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GFSC&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 13, opacity: 0.65, attribution: '© <a href="https://land.copernicus.eu" target="_blank">Copernicus CLMS HR-S&amp;I</a>',
+  }),
+  overlay({
+    id: 'copernicus-sws', group: 'Snow & weather (global)', name: 'Copernicus SAR Wet Snow (High Mountains)',
+    tiles: 'https://cryo.land.copernicus.eu/wms/SWS/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=SWS&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 13, opacity: 0.65, attribution: '© <a href="https://land.copernicus.eu" target="_blank">Copernicus CLMS HR-S&amp;I</a>',
+  }),
   overlay({ id: 'gibs-snow', group: 'Snow & weather (global)', name: 'MODIS snow cover NDSI (daily)', tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_NDSI_Snow_Cover/default/{param}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxzoom: 8, opacity: 0.7, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS' }),
 ];
 

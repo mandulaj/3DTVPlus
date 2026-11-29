@@ -1675,6 +1675,11 @@ body.weather-on .search {
 .meteogram-legend { display: flex; flex-wrap: wrap; gap: 8px; font-size: 10.5px; }
 .meteogram-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .meteogram-legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; }
+.cond-links { display: flex; flex-wrap: wrap; gap: 5px; }
+.cond-link-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; background: rgba(31, 111, 235, 0.12); color: var(--accent); text-decoration: none; font-weight: 500; }
+.cond-link-pill:hover { background: rgba(31, 111, 235, 0.22); text-decoration: underline; }
+.alpine-station-pill { border: 1.5px solid #fff; background: #0f766e; color: #fff; border-radius: 999px; padding: 1px 6px; font-size: 11px; font-weight: 700; cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); white-space: nowrap; }
+.alpine-station-pill:hover { filter: brightness(1.15); transform: scale(1.08); }
 .weather-card-source { font-size: 11px; }
 .weather-card .popup { padding: 0; max-width: none; }
 .weather-card .popup h3 { font-size: 14px; margin: 0 0 6px; }

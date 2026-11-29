@@ -1,6 +1,7 @@
 // "Weather & conditions" for one place: opens beside the map when a forecast pill is clicked (or
 // from the right-click menu). Weather from Open-Meteo, snow depth and avalanche bulletin from SLF.
 import { CLOUD_HOURLY_FIELDS, CLOUD_LEVELS, estimateCloudBaseM, resolveCloudProfile } from './layers/cloud3d';
+import { conditionLinksFor } from './layers/conditionLinks';
 import type { SlfLayers } from './layers/slf';
 import { h } from './ui/dom';
 import { COMPASS, meteoSwissAddress, symbol, type Spot } from './weather';
@@ -78,13 +79,28 @@ export class WeatherCard {
     const bulletin = section('Avalanche bulletin');
     const past = section(`Last ${PAST_DAYS} days`);
     const next = section('Next 7 days');
+    const condLinks = conditionLinksFor(lng, lat, spot.name);
+    const localConds = condLinks.length
+      ? section('Local conditions & steep topos')
+      : null;
+    if (localConds) {
+      localConds.body.append(
+        h(
+          'div',
+          { class: 'cond-links' },
+          ...condLinks.map((l) =>
+            h('a', { class: 'cond-link-pill', href: l.href, target: '_blank', rel: 'noopener', title: `${l.label} (${l.region})` }, `${l.label} ↗`),
+          ),
+        ),
+      );
+    }
     clouds.box.hidden = true;
     snow.box.hidden = true;
     bulletin.box.hidden = true;
     now.body.append(h('div', { class: 'muted' }, 'Loading…'));
     this.root.replaceChildren(
       h('header', {}, h('b', {}, 'Weather & conditions'), h('button', { type: 'button', class: 'weather-card-close', title: 'Close (Esc)', onclick: () => this.close() }, '×')),
-      h('div', { class: 'weather-card-body' }, h('div', { class: 'weather-card-head' }, title, where), now.box, clouds.box, snow.box, bulletin.box, past.box, next.box, h('div', { class: 'muted weather-card-source' }, 'Weather: Open-Meteo (MeteoSwiss ICON model in and around Switzerland). Snow and avalanche data: SLF.')),
+      h('div', { class: 'weather-card-body' }, h('div', { class: 'weather-card-head' }, title, where), now.box, clouds.box, localConds?.box, snow.box, bulletin.box, past.box, next.box, h('div', { class: 'muted weather-card-source' }, 'Weather: Open-Meteo (MeteoSwiss ICON model in and around Switzerland). Snow and avalanche data: SLF.')),
     );
     this.root.hidden = false;
     const live = () => token === this.request;

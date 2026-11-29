@@ -12,6 +12,7 @@ import type { RouteFilter, SacColourMode } from '../layers/routeFilter';
 import type { RouteSpec } from '../layers/storedRoutes';
 import { routeFilterUi, type RouteFilterUi } from './routeFilterUi';
 import { REPORT_SPANS, reportLegend } from '../layers/gipfelbuch';
+import { skitourLegend } from '../layers/skitour';
 import type { CustomLayers } from '../layers/customLayers';
 import { METEO_MODELS, METEO_VARS, type MeteoModel, type MeteoVar } from '../layers/meteoOverlay';
 import { renderLegendBox } from './legends';
@@ -62,12 +63,12 @@ function section(title: string, open: boolean, ...children: (Node | null)[]): HT
 /** Menu sections by topic, and the map overlays (catalog ids) listed in each. */
 const TOPIC_OVERLAYS: Record<string, string[]> = {
   ski: ['ch-winter-hiking', 'ch-winter-huts', 'ch-winter-lifts', 'ch-wildlife', 'osm-pistes', 'wmt-slopes'],
-  snow: ['topo-slope', 'topo-aspect', 'ch-slope30', 'ch-slope-classes', 'slf-cat', 'slf-ath', 'slf-slope', 'fr-slopes', 'ch-protect-forest', 'gibs-snow'],
+  snow: ['topo-slope', 'topo-aspect', 'ch-slope30', 'ch-slope-classes', 'slf-cat', 'slf-ath', 'slf-slope', 'fr-slopes', 'no-varsom-runout', 'jp-slope', 'ch-protect-forest', 'ch-permafrost', 'copernicus-gfsc', 'copernicus-sws', 'gibs-snow'],
   hiking: ['ch-hiking', 'ch-hiking-closures', 'ch-wanderland', 'wmt-hiking', 'ch-huntingban'],
   cycling: ['ch-veloland', 'ch-mtbland', 'wmt-cycling', 'wmt-mtb'],
   global: ['no-trails', 'us-trails'],
   paragliding: ['ch-glider', 'ch-obstacles', 'ch-icao', 'kk7-skyways', 'kk7-thermals'],
-  weather: [],
+  weather: ['ch-radar'],
 };
 const SAC_NOTE = 'Lines from the SAC route portal, asked live from SAC (Switzerland and nearby, from zoom 10). The most complete and current set, with a link to each route\'s SAC page. Unofficial use: SAC has granted no licence for showing its data here, which is why it must be switched on under Settings.';
 /** What each kind of SAC route is, and how it relates to the other sources of the same routes. */
@@ -129,6 +130,14 @@ export class Panel {
   onParaglidingSites: (on: boolean) => void = () => {};
   onTransit: (on: boolean) => void = () => {};
   onEaws: (on: boolean) => void = () => {};
+  onFieldObs: (on: boolean) => void = () => {};
+  onAlpineStations: (on: boolean) => void = () => {};
+  onSkitour: (on: boolean, days: number, steepOnly: boolean) => void = () => {};
+  fieldObsBox = h('input', { type: 'checkbox', onchange: () => this.onFieldObs(this.fieldObsBox.checked) });
+  fieldObsHint = h('div', { class: 'muted' });
+  alpineStationsBox = h('input', { type: 'checkbox', onchange: () => this.onAlpineStations(this.alpineStationsBox.checked) });
+  alpineStationsHint = h('div', { class: 'muted' });
+  skitourHint = h('div', { class: 'muted' });
   onNzDoc: (on: boolean) => void = () => {};
   onC2cOutings: (on: boolean) => void = () => {};
   onMeteoVar: (v: MeteoVar | null) => void = () => {};
@@ -628,6 +637,26 @@ export class Panel {
   }
 
   private buildSki(): HTMLElement {
+    const skBox = h('input', { type: 'checkbox' });
+    const skDays = h('select', {}, ...REPORT_SPANS.map((s) => h('option', { value: String(s.days), selected: s.days === 14 }, s.name)));
+    const skSteep = h('input', { type: 'checkbox' });
+    const skExtra = h(
+      'div',
+      { class: 'row-extra report-options', hidden: true },
+      h('div', { class: 'row' }, h('span', {}, 'Since'), skDays),
+      h('label', { class: 'row' }, skSteep, h('span', {}, 'Steep only (Toponeige ≥4.1)')),
+      this.skitourHint,
+    );
+    const applySkitour = () => {
+      skExtra.hidden = !skBox.checked;
+      this.setLegend('skitour', skBox.checked ? skitourLegend() : null);
+      this.onSkitour(skBox.checked, Number(skDays.value), skSteep.checked);
+      this.countActive();
+    };
+    skBox.onchange = applySkitour;
+    skDays.onchange = applySkitour;
+    skSteep.onchange = applySkitour;
+
     return this.topic(
       'ski',
       '⛷️ Ski touring & snowshoe',
@@ -635,6 +664,17 @@ export class Panel {
       h('div', { class: 'group-title' }, 'Routes'),
       this.sacPart('ski'),
       ...this.routes.filter((spec) => (spec.topic ?? 'ski') === 'ski' && !spec.optional).flatMap((spec) => this.routeRow(spec)),
+      h(
+        'label',
+        { class: 'row' },
+        skBox,
+        h('span', {}, 'Skitour.fr outings & steep lines'),
+        info(
+          'Recent ski-touring & pente raide (Toponeige 4.x–5.x) outings from Skitour.fr as age-faded pins with skiability dots and direct links. Refreshed via scheduled GitHub Action snapshot (requires SKITOUR_API_KEY secret).',
+          [{ label: 'Skitour.fr', href: 'https://skitour.fr' }],
+        ),
+      ),
+      skExtra,
       h('div', { class: 'group-title' }, 'Winter layers'),
       ...this.overlayRowsFor('ski'),
     );
@@ -650,16 +690,39 @@ export class Panel {
         'label',
         { class: 'row' },
         this.eawsBox,
-        h('span', {}, 'Avalanche bulletin AT/IT (EAWS / Euregio)'),
-        info('Live CAAMLv6 avalanche bulletin for Tyrol, South Tyrol and Trentino from avalanche.report (CC BY 4.0). Also feeds route planner danger colouring.', [
+        h('span', {}, 'Avalanche bulletin AT/IT (EAWS + AINEVA)'),
+        info('Live CAAMLv6 avalanche bulletins for Tyrol, South Tyrol, Trentino (avalanche.report) and Italian Alps (AINEVA, CC BY 4.0). Also feeds route planner danger colouring.', [
           { label: 'avalanche.report', href: 'https://avalanche.report' },
+          { label: 'AINEVA', href: 'https://aineva.it' },
           { label: 'EAWS', href: 'https://www.avalanches.org' },
         ]),
       ),
+      h(
+        'label',
+        { class: 'row' },
+        this.alpineStationsBox,
+        h('span', {}, 'Live AT/IT mountain stations'),
+        info('Real-time 10-minute summit temperature, wind gusts and snow depth from GeoSphere Austria (TAWES, CC BY 4.0) and South Tyrol Open Data Hub (CC0).', [
+          { label: 'GeoSphere Austria', href: 'https://data.hub.geosphere.at' },
+          { label: 'South Tyrol Weather', href: 'https://weather.provinz.bz.it' },
+        ]),
+      ),
+      this.alpineStationsHint,
+      h(
+        'label',
+        { class: 'row' },
+        this.fieldObsBox,
+        h('span', {}, 'Field observations (Regobs / AvCan MIN)'),
+        info('Live crowdsourced & professional snowpack profiles, danger signs and avalanche observations from Varsom/Regobs (Norway/Global, NLOD) and Avalanche Canada MIN.', [
+          { label: 'Regobs.no', href: 'https://www.regobs.no' },
+          { label: 'Avalanche Canada MIN', href: 'https://avalanche.ca' },
+        ]),
+      ),
+      this.fieldObsHint,
       h('div', { class: 'group-title' }, 'Avalanche terrain'),
       ...this.overlayRowsFor('snow'),
     );
-    made.querySelector('summary')?.append(info('SLF data covers Switzerland; EAWS covers Tyrol / South Tyrol / Trentino. Click a region, station or avalanche on the map for details.'));
+    made.querySelector('summary')?.append(info('SLF data covers Switzerland; EAWS + AINEVA cover Tyrol & Italian Alps; Regobs/MIN cover global & Canadian field observations.'));
     return made;
   }
 

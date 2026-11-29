@@ -1,6 +1,7 @@
 // Right-click on the map: what is here (coordinates, height, place) and what to do from here.
 import type * as maplibregl from 'maplibre-gl';
 import { googleEarthUrl, googleMapsDirectionsUrl } from './cameraMath';
+import { conditionLinksFor } from './layers/conditionLinks';
 import { elevations } from './elevation';
 import { interaction } from './interaction';
 import { vectorLayers } from './map';
@@ -77,6 +78,21 @@ export function enableContextMenu(map: maplibregl.Map, popup: maplibregl.Popup, 
     const [east, north] = toLv95(lng, lat);
     const inSwitzerland = east > 2480000 && east < 2840000 && north > 1070000 && north < 1300000;
     const swiss = inSwitzerland ? `<tr><td class="muted">LV95</td><td>${Math.round(east).toLocaleString('de-CH')} / ${Math.round(north).toLocaleString('de-CH')}</td></tr>` : '';
+    const renderCondLinks = (name?: string) => {
+      const box = field('cond-links');
+      if (!box) return;
+      const links = conditionLinksFor(lng, lat, name);
+      if (!links.length) {
+        box.hidden = true;
+        return;
+      }
+      box.hidden = false;
+      box.innerHTML =
+        `<div class="muted" style="margin-top:6px;margin-bottom:3px;font-size:11px">Conditions &amp; steep topos</div>` +
+        `<div class="cond-links">` +
+        links.map((l) => `<a class="cond-link-pill" href="${l.href}" target="_blank" rel="noopener">${l.label} ↗</a>`).join('') +
+        `</div>`;
+    };
     popup
       .setLngLat(lngLat)
       .setHTML(
@@ -90,10 +106,12 @@ export function enableContextMenu(map: maplibregl.Map, popup: maplibregl.Popup, 
           `<button type="button" data-context="weather">🌤️ Weather here</button>` +
           `<a class="button" href="${googleMapsDirectionsUrl(lat, lng)}" target="_blank" rel="noopener">🧭 Directions (Google Maps)</a>` +
           `<button type="button" data-context="earth">🌍 View in Google Earth</button>` +
-          `<button type="button" data-context="copy">📋 Copy coordinates</button></div></div>`,
+          `<button type="button" data-context="copy">📋 Copy coordinates</button></div>` +
+          `<div data-field="cond-links" hidden></div></div>`,
       )
       .addTo(map);
     const field = (name: string) => popup.getElement()?.querySelector<HTMLElement>(`[data-field="${name}"]`) ?? null;
+    renderCondLinks();
 
     void elevations([[lng, lat]])
       .then(([height]) => {
@@ -108,7 +126,10 @@ export function enableContextMenu(map: maplibregl.Map, popup: maplibregl.Popup, 
       });
     void placeName([lng, lat]).then((name) => {
       const title = field('place');
-      if (token === request && name && title) title.textContent = name;
+      if (token === request && name && title) {
+        title.textContent = name;
+        renderCondLinks(name);
+      }
     });
 
     // Nearest named summit, if the peak data happens to be loaded.

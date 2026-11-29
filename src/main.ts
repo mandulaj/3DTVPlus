@@ -37,6 +37,9 @@ import { AirspaceLayer } from './layers/airspace';
 import { ParaglidingSites } from './layers/paragliding';
 import { TransitStops } from './layers/transit';
 import { EawsBulletin } from './layers/eawsBulletin';
+import { FieldConditions } from './layers/fieldConditions';
+import { AlpineStations } from './layers/alpineStations';
+import { SkitourReports } from './layers/skitour';
 import { CamptocampOutings, NzDocTracks } from './layers/globalRoutes';
 import { MeteoOverlay } from './layers/meteoOverlay';
 import { RadarOverlay } from './layers/radarOverlay';
@@ -273,6 +276,22 @@ map.once('load', async () => {
     id: 'eaws',
     dangerSampler: () => eaws.dangerSampler(),
   });
+  const fieldObs = new FieldConditions(map, slf.popup);
+  fieldObs.onError = toast;
+  fieldObs.onHint = (hint) => (panel.fieldObsHint.textContent = hint ?? '');
+  panel.onFieldObs = (on) => fieldObs.setEnabled(on);
+  const alpineStations = new AlpineStations(map, slf.popup);
+  alpineStations.onError = toast;
+  alpineStations.onHint = (hint) => (panel.alpineStationsHint.textContent = hint ?? '');
+  panel.onAlpineStations = (on) => alpineStations.setEnabled(on);
+  const skitour = new SkitourReports(map, slf.popup);
+  skitour.onError = toast;
+  skitour.onHint = (hint) => (panel.skitourHint.textContent = hint ?? '');
+  panel.onSkitour = (on, days, steepOnly) => {
+    skitour.setDays(days);
+    skitour.setSteepOnly(steepOnly);
+    skitour.setEnabled(on);
+  };
   const nzDoc = new NzDocTracks(map, slf.popup);
   nzDoc.onError = toast;
   nzDoc.onHint = (hint) => (panel.nzDocHint.textContent = hint ?? '');

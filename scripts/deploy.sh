@@ -10,16 +10,24 @@ npm run build
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp -R dist/. "$tmp/" # the page and the data files stored next to it
-# Keep the scheduled workflow's refreshed condition reports if gh-pages has a newer copy.
-if git fetch -q origin gh-pages 2>/dev/null && git cat-file -e origin/gh-pages:data/gipfelbuch.json 2>/dev/null; then
-  node -e '
-    const { execFileSync } = require("node:child_process");
-    const { readFileSync, writeFileSync } = require("node:fs");
-    const dest = process.argv[1];
-    const remote = execFileSync("git", ["show", "origin/gh-pages:data/gipfelbuch.json"], { encoding: "utf8" });
-    const local = readFileSync(dest, "utf8");
-    if ((JSON.parse(remote).updated ?? "") > (JSON.parse(local).updated ?? "")) writeFileSync(dest, remote);
-  ' "$tmp/data/gipfelbuch.json" 2>/dev/null || true
+# Keep the scheduled workflows' refreshed condition reports if gh-pages has a newer copy.
+if git fetch -q origin gh-pages 2>/dev/null; then
+  for f in data/gipfelbuch.json data/skitour.json; do
+    if git cat-file -e "origin/gh-pages:$f" 2>/dev/null; then
+      node -e '
+        const { execFileSync } = require("node:child_process");
+        const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+        const { dirname } = require("node:path");
+        const [dest, ref] = process.argv.slice(1);
+        const remote = execFileSync("git", ["show", ref], { encoding: "utf8" });
+        const local = existsSync(dest) ? readFileSync(dest, "utf8") : "{}";
+        if ((JSON.parse(remote).updated ?? "") >= (JSON.parse(local).updated ?? "")) {
+          mkdirSync(dirname(dest), { recursive: true });
+          writeFileSync(dest, remote);
+        }
+      ' "$tmp/$f" "origin/gh-pages:$f" 2>/dev/null || true
+    fi
+  done
 fi
 touch "$tmp/.nojekyll"
 cd "$tmp"

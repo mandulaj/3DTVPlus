@@ -8,6 +8,7 @@ import { h } from '../ui/dom';
 
 const DATA = './data/webcams.json';
 const WINDY = 'https://api.windy.com/webcams/api/v3/webcams';
+const ODH_WEBCAMS = 'https://tourism.api.opendatahub.com/v1/WebcamInfo?pagesize=150&active=true';
 const MIN_ZOOM = 9;
 const MAX_SHOWN = 80;
 
@@ -18,10 +19,10 @@ interface Cam {
   /** The webcam's own page. */
   link: string;
   operator?: string;
-  /** Preview picture (Windy only; the address expires after some minutes). */
+  /** Preview picture (Windy or South Tyrol Open Data Hub). */
   preview?: string;
   updated?: string;
-  source: 'osm' | 'windy';
+  source: 'osm' | 'windy' | 'southtyrol';
 }
 
 const escapeHtml = (s: unknown) =>
@@ -84,7 +85,11 @@ export class Webcams {
     const view = groundBounds(this.map, 60);
     let cams: Cam[];
     try {
-      cams = this.windyKey() ? await this.fromWindy(view) : await this.fromOsm();
+      const base = this.windyKey() ? await this.fromWindy(view) : await this.fromOsm();
+      // Merge South Tyrol Open Data Hub (CC0) webcams with live preview images when viewing Dolomites/South Tyrol.
+      const inSouthTyrol = view.east >= 10.3 && view.west <= 12.6 && view.north >= 46.1 && view.south <= 47.2;
+      const bz = inSouthTyrol ? await this.fromSouthTyrol().catch(() => []) : [];
+      cams = [...bz, ...base];
     } catch (error) {
       if (token === this.request && !this.complained) {
         this.complained = true; // once, not on every move
@@ -109,6 +114,33 @@ export class Webcams {
     return this.stored;
   }
   private stored: Promise<Cam[]> | null = null;
+  private bzCache: Cam[] | null = null;
+
+  private async fromSouthTyrol(): Promise<Cam[]> {
+    if (this.bzCache) return this.bzCache;
+    const res = await fetch(ODH_WEBCAMS, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const out: Cam[] = [];
+    for (const item of data.Items ?? []) {
+      const lat = Number(item.GpsInfo?.[0]?.Latitude ?? item.Latitude);
+      const lng = Number(item.GpsInfo?.[0]?.Longitude ?? item.Longitude);
+      const preview = webAddress(item.Webcamurl);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || !preview) continue;
+      const name = String(item.Webcamname?.en || item.Webcamname?.de || item.Webcamname?.it || item.Shortname || 'South Tyrol webcam');
+      out.push({
+        id: `bz-cam-${item.Id}`,
+        name,
+        at: [lng, lat],
+        link: webAddress(item.Streamurl) ?? preview,
+        preview,
+        operator: 'South Tyrol Open Data Hub (CC0)',
+        source: 'southtyrol',
+      });
+    }
+    this.bzCache = out;
+    return out;
+  }
 
   /** Windy's list for the view; asked again on every move, since its picture addresses expire. */
   private async fromWindy(view: { west: number; south: number; east: number; north: number }): Promise<Cam[]> {

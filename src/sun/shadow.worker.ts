@@ -31,10 +31,10 @@ const GRAZING = 0.14; // cosine of incidence below which a slope starts to darke
 const CACHE_LIMIT = 80; // holds multiple overlapping zoom pyramids without thrashing
 const SHADOW_DAY_RGB = [10, 16, 48]; // cool, dark
 const SHADOW_GOLDEN_RGB = [16, 22, 66]; // deeper twilight indigo
-const SUNLIT_DAY_RGB = [255, 232, 185]; // warm daylight on sunlit slopes
-const SUNLIT_GOLDEN_RGB = [255, 128, 48]; // golden-orange alpenglow at sunrise/sunset
-const SUNLIT_DAY_ALPHA = 0.18;
-const SUNLIT_GOLDEN_ALPHA = 0.36;
+const SUNLIT_DAY_RGB = [245, 220, 185];
+const SUNLIT_GOLDEN_RGB = [235, 145, 95]; // subtle photographic alpenglow (never neon yellow)
+const SUNLIT_DAY_ALPHA = 0.0; // preserve full snow/map detail on sunlit faces
+const SUNLIT_GOLDEN_ALPHA = 0.09;
 const SLOPE_SHADE = 0.45; // how dark a sunlit slope may get from its angle alone: must not read as cast shadow
 
 interface DemTile {
@@ -347,10 +347,9 @@ async function compute(req: ShadowRequest): Promise<Uint8ClampedArray<ArrayBuffe
   const lightY = sun.dirY * Math.cos(altitude);
   const lightZ = Math.sin(altitude);
   const base = levels[0].grid;
-  // Golden-hour alpenglow: warm golden-orange light on sunlit peaks at low sun (0–15°),
-  // transitioning smoothly to daylight above 15°, and fading out cleanly below the horizon.
+  // Golden-hour alpenglow: subtle warm tint on sunlit peaks only at very low sun (0–8°).
   const altDeg = position.altitude;
-  const golden = Math.min(1, Math.max(0, 1 - (altDeg - 1) / 14));
+  const golden = Math.min(1, Math.max(0, 1 - altDeg / 8));
   const horizonFade = Math.min(1, Math.max(0, (altDeg + 0.8) / 2.2));
   const sunlitR = SUNLIT_DAY_RGB[0] + (SUNLIT_GOLDEN_RGB[0] - SUNLIT_DAY_RGB[0]) * golden;
   const sunlitG = SUNLIT_DAY_RGB[1] + (SUNLIT_GOLDEN_RGB[1] - SUNLIT_DAY_RGB[1]) * golden;

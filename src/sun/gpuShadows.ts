@@ -120,8 +120,8 @@ void main() {
   }
 
   vec3 shadowCol = mix(vec3(10.0, 16.0, 48.0), vec3(16.0, 22.0, 66.0), u_golden) / 255.0;
-  vec3 litCol = mix(vec3(255.0, 232.0, 185.0), vec3(255.0, 128.0, 48.0), u_golden) / 255.0;
-  float litAlpha = mix(0.18, 0.36, u_golden);
+  vec3 litCol = mix(vec3(245.0, 220.0, 185.0), vec3(235.0, 145.0, 95.0), u_golden) / 255.0;
+  float litAlpha = mix(0.0, 0.09, u_golden);
 
   if (shadow > 0.01) {
     fragColor = vec4(shadowCol, shadow);
@@ -228,6 +228,11 @@ export class GpuShadows {
     return this.region !== null;
   }
 
+  /** Marks the cached viewport DEM stale after panning/zooming so the next scrub re-stitches. */
+  invalidate(): void {
+    this.region = null;
+  }
+
   setVisible(on: boolean): void {
     if (!this.supported) return;
     if (this.map.getLayer(LAYER_ID)) {
@@ -259,45 +264,43 @@ export class GpuShadows {
     const cx = (mx0 + mx1) * 0.5;
     const cy = (my0 + my1) * 0.5;
     const outerSpan = Math.min(0.22, span * (1 + 2 * MARGIN_RATIO));
-    const demZ = Math.max(8, Math.min(13, Math.round(Math.log2(5 / outerSpan))));
-    const key = `${demZ}:${(cx * 250).toFixed(0)}:${(cy * 250).toFixed(0)}:${(outerSpan * 250).toFixed(0)}`;
+    const demZ = Math.max(8, Math.min(13, Math.floor(Math.log2(3 / outerSpan))));
+    // Snap outer bounds to exact tile boundaries so every 512×512 DEM tile is blitted 1:1
+    // with zero nearest-neighbor scaling or Terrarium RGB carry-byte corruption.
+    const n = 2 ** demZ;
+    const tx0 = Math.floor(cx * n) - 1;
+    const ty0 = Math.max(0, Math.floor(cy * n) - 1);
+    const tilesAcross = 3; // 3×3 native 512 px tiles = exact 1536×1536 DEM_SIZE
+    const tx1 = tx0 + tilesAcross - 1;
+    const ty1 = Math.min(n - 1, ty0 + tilesAcross - 1);
+    const ox0 = tx0 / n;
+    const oy0 = ty0 / n;
+    const snappedSpan = tilesAcross / n;
+    const key = `${demZ}:${tx0}:${ty0}`;
     if (this.region?.key === key) {
       this.render(time);
       return true;
     }
 
     const token = ++this.demToken;
-    const ox0 = cx - outerSpan * 0.5;
-    const oy0 = cy - outerSpan * 0.5;
-    const n = 2 ** demZ;
-    const tx0 = Math.floor(ox0 * n);
-    const tx1 = Math.floor((ox0 + outerSpan) * n);
-    const ty0 = Math.max(0, Math.floor(oy0 * n));
-    const ty1 = Math.min(n - 1, Math.floor((oy0 + outerSpan) * n));
-
-    const tiles: { x: number; y: number; bmp: Promise<ImageBitmap | null> }[] = [];
+    const tiles: { col: number; row: number; bmp: Promise<ImageBitmap | null> }[] = [];
     for (let tx = tx0; tx <= tx1; tx++) {
       for (let ty = ty0; ty <= ty1; ty++) {
-        tiles.push({ x: tx, y: ty, bmp: this.fetchBitmap(demZ, ((tx % n) + n) % n, ty) });
+        tiles.push({ col: tx - tx0, row: ty - ty0, bmp: this.fetchBitmap(demZ, ((tx % n) + n) % n, ty) });
       }
     }
     const loaded = await Promise.all(tiles.map((t) => t.bmp));
     if (token !== this.demToken) return false;
 
-    // Stitch tiles onto DEM_SIZE canvas with smoothing OFF so Terrarium RGB carry bytes are never corrupted.
     const ctx = this.demCtx;
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = 'rgb(128, 0, 0)';
     ctx.fillRect(0, 0, DEM_SIZE, DEM_SIZE);
-    const tileMerc = 1 / n;
-    const pxPerMerc = DEM_SIZE / outerSpan;
+    const tilePx = DEM_SIZE / tilesAcross; // exact 512 px
     for (let i = 0; i < tiles.length; i++) {
       const bmp = loaded[i];
       if (!bmp) continue;
-      const dx = Math.floor((tiles[i].x * tileMerc - ox0) * pxPerMerc);
-      const dy = Math.floor((tiles[i].y * tileMerc - oy0) * pxPerMerc);
-      const dw = Math.ceil(tileMerc * pxPerMerc) + 1;
-      ctx.drawImage(bmp, dx, dy, dw, dw);
+      ctx.drawImage(bmp, tiles[i].col * tilePx, tiles[i].row * tilePx, tilePx, tilePx);
     }
 
     const gl = this.gl;
@@ -305,10 +308,10 @@ export class GpuShadows {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.demCanvas);
 
-    const inMinX = ox0 + outerSpan * UV_MIN;
-    const inMaxX = ox0 + outerSpan * UV_MAX;
-    const inMinY = oy0 + outerSpan * UV_MIN;
-    const inMaxY = oy0 + outerSpan * UV_MAX;
+    const inMinX = ox0 + snappedSpan * UV_MIN;
+    const inMaxX = ox0 + snappedSpan * UV_MAX;
+    const inMinY = oy0 + snappedSpan * UV_MIN;
+    const inMaxY = oy0 + snappedSpan * UV_MAX;
     const w = mercXToLng(inMinX);
     const e = mercXToLng(inMaxX);
     const north = mercYToLat(inMinY);
@@ -319,7 +322,7 @@ export class GpuShadows {
       [e, south],
       [w, south],
     ];
-    this.region = { coords, centerLat: mercYToLat(cy), centerLng: mercXToLng(cx), outerSpan, key };
+    this.region = { coords, centerLat: mercYToLat(oy0 + snappedSpan * 0.5), centerLng: mercXToLng(ox0 + snappedSpan * 0.5), outerSpan: snappedSpan, key };
     this.ensureLayer(coords);
     (this.map.getSource(SOURCE_ID) as CanvasSource | undefined)?.setCoordinates(coords);
     this.render(this.lastTime);
@@ -334,7 +337,7 @@ export class GpuShadows {
     const pos = SunCalc.getPosition(time, this.region.centerLat, this.region.centerLng);
     const alt = pos.altitude * RAD;
     const az = pos.azimuth * RAD;
-    const golden = Math.min(1, Math.max(0, 1 - (pos.altitude - 1) / 14));
+    const golden = Math.min(1, Math.max(0, 1 - pos.altitude / 8));
     const metresPerUv = this.region.outerSpan * CIRCUMFERENCE * Math.cos(this.region.centerLat * RAD);
 
     gl.viewport(0, 0, OUT_SIZE, OUT_SIZE);

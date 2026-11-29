@@ -1694,6 +1694,8 @@ body.weather-on .search {
 /* Condition reports (gipfelbuch.ch): pins coloured by activity & age, corner dot for conditions. */
 .report-pin { position: relative; border: 2px solid #fff; background: var(--pin-bg, #8492a6); color: var(--pin-fg, #fff); border-radius: 50% 50% 50% 4px; width: 30px; height: 30px; padding: 0; font-size: 15px; line-height: 1; cursor: pointer; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55); }
 .report-pin:hover { filter: brightness(1.1); transform: scale(1.12); }
+.skitour-pin { border-radius: 7px 7px 7px 2px; width: 28px; height: 28px; font-size: 14px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+.skitour-pin.steep { border-color: #fde047; box-shadow: 0 0 0 1.5px rgba(126, 34, 206, 0.8), 0 2px 7px rgba(0, 0, 0, 0.55); }
 .report-verdict { position: absolute; bottom: -4px; right: -4px; width: 13px; height: 13px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); pointer-events: none; box-sizing: border-box; }
 .report-count { position: absolute; top: -7px; right: -8px; min-width: 15px; padding: 0 3px; border-radius: 8px; background: #1c2330; color: #fff; font-size: 10px; line-height: 15px; }
 .report-options { flex-direction: column; align-items: stretch; gap: 2px; }

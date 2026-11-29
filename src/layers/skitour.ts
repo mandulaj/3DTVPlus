@@ -180,15 +180,15 @@ export class SkitourReports {
         'button',
         {
           type: 'button',
-          class: 'report-pin',
-          title: `${latest.title}${latest.ski ? ` (${latest.ski})` : ''} · ${latest.date}`,
+          class: steep ? 'report-pin skitour-pin steep' : 'report-pin skitour-pin',
+          title: `Skitour.fr: ${latest.title}${latest.ski ? ` (${latest.ski})` : ''} · ${latest.date}`,
           onclick: (e: Event) => {
             e.stopPropagation();
             if (interaction.drawing) return;
             this.openPopup(items);
           },
         },
-        '⛷️',
+        '🎿',
       );
       btn.style.setProperty('--pin-bg', skitourPinColour(age, steep));
       btn.style.setProperty('--pin-fg', pinForeground(age));

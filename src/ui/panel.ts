@@ -244,6 +244,7 @@ export class Panel {
       this.buildBaseAndTerrain(),
       this.buildWeather(),
       this.buildSnow(),
+      this.buildReports(),
       this.buildRoutes(),
       this.buildPois(),
       this.buildParagliding(),
@@ -548,21 +549,60 @@ export class Panel {
     return this.topic('routes', '📍 Routes', false, this.buildSki(), this.buildHiking(), this.buildCycling(), this.buildGlobal());
   }
 
-  private buildPois(): HTMLElement {
+  private buildReports(): HTMLElement {
+    const skBox = h('input', { type: 'checkbox' });
+    const skDays = h('select', {}, ...REPORT_SPANS.map((s) => h('option', { value: String(s.days), selected: s.days === 14 }, s.name)));
+    const skSteep = h('input', { type: 'checkbox' });
+    const skExtra = h(
+      'div',
+      { class: 'row-extra report-options', hidden: true },
+      h('div', { class: 'row' }, h('span', {}, 'Since'), skDays),
+      h('label', { class: 'row' }, skSteep, h('span', {}, 'Steep only (Toponeige ≥4.1)')),
+      this.skitourHint,
+    );
+    const applySkitour = () => {
+      skExtra.hidden = !skBox.checked;
+      this.setLegend('skitour', skBox.checked ? skitourLegend() : null);
+      this.onSkitour(skBox.checked, Number(skDays.value), skSteep.checked);
+      this.countActive();
+    };
+    skBox.onchange = applySkitour;
+    skDays.onchange = applySkitour;
+    skSteep.onchange = applySkitour;
+
     return this.topic(
-      'pois',
-      '🏠 Huts, reports & transit',
+      'reports',
+      '📝 Reports',
       false,
-      ...this.hutRow(),
       ...this.reportRow(),
       h(
         'label',
         { class: 'row' },
+        skBox,
+        h('span', {}, 'Skitour.fr outings & steep lines'),
+        info(
+          'Recent ski-touring & pente raide (Toponeige 4.x–5.x) outings from Skitour.fr as rounded-square badges with skiability dots and direct links. Refreshed twice daily via GitHub Action.',
+          [{ label: 'Skitour.fr', href: 'https://skitour.fr' }],
+        ),
+      ),
+      skExtra,
+      h(
+        'label',
+        { class: 'row' },
         this.c2cOutingsBox,
-        h('span', {}, '📝 Camptocamp live outings (FR/CH/IT/ES)'),
+        h('span', {}, 'Camptocamp live outings (FR/CH/IT/ES)'),
         info('Recent community condition reports from api.camptocamp.org in the current viewport.', [{ label: 'Camptocamp.org', href: 'https://www.camptocamp.org' }]),
       ),
       this.c2cOutingsHint,
+    );
+  }
+
+  private buildPois(): HTMLElement {
+    return this.topic(
+      'pois',
+      '🏠 Huts & transit',
+      false,
+      ...this.hutRow(),
       h(
         'label',
         { class: 'row' },
@@ -674,26 +714,6 @@ export class Panel {
   }
 
   private buildSki(): HTMLElement {
-    const skBox = h('input', { type: 'checkbox' });
-    const skDays = h('select', {}, ...REPORT_SPANS.map((s) => h('option', { value: String(s.days), selected: s.days === 14 }, s.name)));
-    const skSteep = h('input', { type: 'checkbox' });
-    const skExtra = h(
-      'div',
-      { class: 'row-extra report-options', hidden: true },
-      h('div', { class: 'row' }, h('span', {}, 'Since'), skDays),
-      h('label', { class: 'row' }, skSteep, h('span', {}, 'Steep only (Toponeige ≥4.1)')),
-      this.skitourHint,
-    );
-    const applySkitour = () => {
-      skExtra.hidden = !skBox.checked;
-      this.setLegend('skitour', skBox.checked ? skitourLegend() : null);
-      this.onSkitour(skBox.checked, Number(skDays.value), skSteep.checked);
-      this.countActive();
-    };
-    skBox.onchange = applySkitour;
-    skDays.onchange = applySkitour;
-    skSteep.onchange = applySkitour;
-
     return this.topic(
       'ski',
       '⛷️ Ski touring & snowshoe',
@@ -701,17 +721,6 @@ export class Panel {
       h('div', { class: 'group-title' }, 'Routes'),
       this.sacPart('ski'),
       ...this.routes.filter((spec) => (spec.topic ?? 'ski') === 'ski' && !spec.optional).flatMap((spec) => this.routeRow(spec)),
-      h(
-        'label',
-        { class: 'row' },
-        skBox,
-        h('span', {}, 'Skitour.fr outings & steep lines'),
-        info(
-          'Recent ski-touring & pente raide (Toponeige 4.x–5.x) outings from Skitour.fr as age-faded pins with skiability dots and direct links. Refreshed via scheduled GitHub Action snapshot (requires SKITOUR_API_KEY secret).',
-          [{ label: 'Skitour.fr', href: 'https://skitour.fr' }],
-        ),
-      ),
-      skExtra,
       h('div', { class: 'group-title' }, 'Winter layers'),
       ...this.overlayRowsFor('ski'),
     );

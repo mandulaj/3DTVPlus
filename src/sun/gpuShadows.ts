@@ -72,7 +72,11 @@ float sampleH(vec2 uv) {
 
 void main() {
   if (u_sunAlt < -PENUMBRA) {
-    fragColor = vec4(16.0 / 255.0, 22.0 / 255.0, 66.0 / 255.0, 1.0);
+    float altDeg = u_sunAlt * 57.29578;
+    float tw = clamp((altDeg + 6.0) / 6.0, 0.0, 1.0);
+    vec3 twCol = mix(vec3(10.0, 14.0, 44.0), vec3(62.0, 40.0, 86.0), tw) / 255.0;
+    float a = 1.0 - 0.56 * tw * tw;
+    fragColor = vec4(twCol * a, a);
     return;
   }
 
@@ -119,9 +123,12 @@ void main() {
     shadow = max(shadow, 1.0 - inc / 0.14);
   }
 
-  vec3 shadowCol = mix(vec3(10.0, 16.0, 48.0), vec3(16.0, 22.0, 66.0), u_golden) / 255.0;
-  vec3 litCol = mix(vec3(255.0, 224.0, 165.0), vec3(255.0, 132.0, 54.0), u_golden) / 255.0;
-  float litAlpha = mix(0.08, 0.30, u_golden);
+  float altDeg = u_sunAlt * 57.29578;
+  float deepRed = clamp(1.0 - altDeg / 4.5, 0.0, 1.0);
+  vec3 shadowCol = mix(vec3(10.0, 16.0, 48.0), vec3(22.0, 22.0, 68.0), u_golden) / 255.0;
+  vec3 goldCol = mix(vec3(255.0, 224.0, 165.0), vec3(255.0, 142.0, 52.0), u_golden);
+  vec3 litCol = mix(goldCol, vec3(235.0, 72.0, 34.0), deepRed) / 255.0;
+  float litAlpha = mix(0.08, 0.34, u_golden);
 
   if (shadow > 0.01) {
     fragColor = vec4(shadowCol * shadow, shadow);

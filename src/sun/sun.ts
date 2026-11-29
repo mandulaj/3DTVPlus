@@ -25,10 +25,10 @@ const mix = (a: RGB, b: RGB, t: number): string => {
   const k = Math.min(1, Math.max(0, t));
   return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(',')})`;
 };
-const SKY = { day: [91, 155, 217] as RGB, dusk: [56, 76, 128] as RGB, night: [8, 12, 30] as RGB };
-const HORIZON = { day: [223, 234, 242] as RGB, dusk: [245, 170, 100] as RGB, night: [22, 30, 56] as RGB };
-const HILLSHADE_HIGHLIGHT = { day: [255, 241, 207] as RGB, dusk: [255, 138, 62] as RGB };
-const HILLSHADE_SHADOW = { day: [27, 34, 51] as RGB, dusk: [20, 26, 62] as RGB };
+const SKY = { day: [91, 155, 217] as RGB, dusk: [52, 62, 118] as RGB, night: [8, 12, 30] as RGB };
+const HORIZON = { day: [223, 234, 242] as RGB, dusk: [238, 118, 72] as RGB, night: [20, 26, 54] as RGB };
+const HILLSHADE_HIGHLIGHT = { day: [255, 241, 207] as RGB, dusk: [235, 86, 42] as RGB };
+const HILLSHADE_SHADOW = { day: [27, 34, 51] as RGB, dusk: [28, 24, 66] as RGB };
 
 export class SunController {
   /** Shadow tile count and total compute time, for diagnostics. */

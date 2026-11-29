@@ -42,6 +42,7 @@ import { AlpineStations } from './layers/alpineStations';
 import { SkitourReports } from './layers/skitour';
 import { CamptocampOutings, NzDocTracks } from './layers/globalRoutes';
 import { MeteoOverlay } from './layers/meteoOverlay';
+import { CloudSliceController } from './layers/cloudSlice';
 import { RadarOverlay } from './layers/radarOverlay';
 import { LiveGps } from './flyover';
 import { registerOfflineSw, downloadAreaForOffline, clearOfflineCache } from './offline';
@@ -227,7 +228,27 @@ map.once('load', async () => {
   meteo.onError = toast;
   meteo.onLegend = (key, legend) => panel.setLegend(key, legend);
   meteo.onHint = (hint) => (panel.meteoHint.textContent = hint ?? '');
-  panel.onMeteoVar = (v) => meteo.setVariable(v);
+  const cloudSlice = new CloudSliceController(map, {
+    getVolume: () => meteo.getCloudVolume(),
+    setSlice: (spec) => meteo.setCloudSlice(spec),
+    onClose: () => panel.syncCloudSlice(false),
+  });
+  meteo.onCloudVolume = () => cloudSlice.refresh();
+  panel.onMeteoVar = (v) => {
+    if (v !== 'cloud_cover' && cloudSlice.isOpen()) cloudSlice.close();
+    meteo.setVariable(v);
+  };
+  panel.onCloudSlice = (on) => {
+    if (on) {
+      if (meteo.variable !== 'cloud_cover') {
+        meteo.setVariable('cloud_cover');
+        panel.syncMeteoVar('cloud_cover');
+      }
+      cloudSlice.open();
+    } else {
+      cloudSlice.close();
+    }
+  };
   panel.onMeteoModel = (m) => {
     meteo.setModel(m);
     planner.refresh();
@@ -236,6 +257,7 @@ map.once('load', async () => {
   panel.onMeteoOpacity = (op) => meteo.setOpacity(op);
   const initMeteo = hash.get('meteo');
   if (initMeteo === 'temperature_2m' || initMeteo === 'wind_speed_10m' || initMeteo === 'precipitation' || initMeteo === 'cloud_cover') {
+    panel.syncMeteoVar(initMeteo);
     meteo.setVariable(initMeteo);
   }
 

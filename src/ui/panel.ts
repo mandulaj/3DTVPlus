@@ -144,6 +144,10 @@ export class Panel {
   onMeteoModel: (m: MeteoModel) => void = () => {};
   onMeteoHour: (h: number) => void = () => {};
   onMeteoOpacity: (o: number) => void = () => {};
+  onCloudSlice: (on: boolean) => void = () => {};
+  private meteoVarSelect!: HTMLSelectElement;
+  private meteoExtraBox!: HTMLElement;
+  private cloudSliceBtn!: HTMLButtonElement;
   onRadarToggle: (on: boolean) => void = () => {};
   onRadarFrame: (index: number) => void = () => {};
   onRadarPlay: (onState: (playing: boolean) => void) => void = () => {};
@@ -262,6 +266,19 @@ export class Panel {
 
   // ── Weather ──
 
+  syncMeteoVar(v: MeteoVar | null): void {
+    if (!this.meteoVarSelect) return;
+    this.meteoVarSelect.value = v ?? '';
+    this.meteoExtraBox.hidden = !v;
+    this.cloudSliceBtn.hidden = v !== 'cloud_cover';
+  }
+
+  syncCloudSlice(on: boolean): void {
+    if (!this.cloudSliceBtn) return;
+    this.cloudSliceBtn.classList.toggle('on', on);
+    this.cloudSliceBtn.textContent = on ? '✂ Hide 3D slice plane' : '✂ 3D slice plane (2D profile)';
+  }
+
   private buildWeather(): HTMLElement {
     const varSelect = h(
       'select',
@@ -271,6 +288,7 @@ export class Panel {
         onchange: () => {
           const v = (varSelect.value || null) as MeteoVar | null;
           meteoExtra.hidden = !v;
+          cloudSliceBtn.hidden = v !== 'cloud_cover';
           this.onMeteoVar(v);
         },
       },
@@ -299,12 +317,31 @@ export class Panel {
       'Forecast hour offset (0 to +72 h)',
     );
     const opacitySlider = slider(0.58, 0.15, 0.95, 0.05, (v) => this.onMeteoOpacity(v), 'Meteo overlay opacity');
+    const cloudSliceBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'wide cloud-slice-toggle',
+        hidden: true,
+        title: 'Place a vertical 3D slice plane through the clouds and scrub a live 2D altitude cross-section',
+        onclick: () => {
+          const next = !cloudSliceBtn.classList.contains('on');
+          this.syncCloudSlice(next);
+          this.onCloudSlice(next);
+        },
+      },
+      '✂ 3D slice plane (2D profile)',
+    );
     const meteoExtra = h(
       'div',
       { class: 'row-extra', hidden: true },
       h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Hour'), hourSlider, hourLabel),
       h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Opacity'), opacitySlider),
+      cloudSliceBtn,
     );
+    this.meteoVarSelect = varSelect;
+    this.meteoExtraBox = meteoExtra;
+    this.cloudSliceBtn = cloudSliceBtn;
     this.radarSlider = slider(0, 0, 12, 1, (v) => this.onRadarFrame(v), 'Radar time (past 2 h + nowcast)');
     this.radarPlayBtn = h(
       'button',

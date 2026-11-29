@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CLOUD_LEVELS, estimateCloudBaseM, resolveCloudProfile, sortSlicesBackToFront } from '../src/layers/cloud3d';
+import { CLOUD_LEVELS, estimateCloudBaseM, resolveCloudProfile, sampleCloudVolume, sortSlicesBackToFront, type Cloud3DVolume } from '../src/layers/cloud3d';
+import { computeSliceEndpoints, sliceDistanceKm } from '../src/layers/cloudSlice';
 import { sampleCloudAtAlt } from '../src/weatherCard';
 
 describe('3D cloud profile & meteogram helpers', () => {
@@ -59,5 +60,31 @@ describe('3D cloud profile & meteogram helpers', () => {
     expect(sampleCloudAtAlt(profile, 1225)).toBeGreaterThan(40);
     expect(sampleCloudAtAlt(profile, 1225)).toBeLessThan(60);
     expect(sampleCloudAtAlt(profile, 9500)).toBe(0);
+  });
+
+  it('bilinearly samples a 3D Cloud3DVolume in space and altitude', () => {
+    const levels = CLOUD_LEVELS.map((l) => {
+      const arr = new Float32Array(4); // 2×2 grid
+      if (l.hpa === 700) arr.set([0, 100, 0, 100]); // 0% on west edge, 100% on east edge
+      return arr;
+    });
+    const vol: Cloud3DVolume = { bounds: [7, 46, 9, 47], gridSize: 2, levels };
+    // At midpoint lng=8, lat=46.5, alt=3010m (700 hPa) -> 50%
+    expect(sampleCloudVolume(vol, 8, 46.5, 3010)).toBeCloseTo(50, 3);
+    // East edge at 3010 m -> 100%
+    expect(sampleCloudVolume(vol, 9, 46.5, 3010)).toBeCloseTo(100, 3);
+    // Outside bounds -> 0%
+    expect(sampleCloudVolume(vol, 10, 46.5, 3010)).toBe(0);
+  });
+
+  it('computes slice endpoints, length, and perpendicular scrub offset accurately', () => {
+    const { a, b } = computeSliceEndpoints([8.0, 46.5], 90, 10, 0);
+    expect(a[1]).toBeCloseTo(46.5, 5);
+    expect(b[1]).toBeCloseTo(46.5, 5);
+    expect(sliceDistanceKm(a, b)).toBeCloseTo(20, 1);
+
+    // Offset by +5 km along normal of a W-E slice (southward) shifts latitude by ~5 km
+    const shifted = computeSliceEndpoints([8.0, 46.5], 90, 10, 5);
+    expect(sliceDistanceKm([8.0, 46.5], [(shifted.a[0] + shifted.b[0]) / 2, (shifted.a[1] + shifted.b[1]) / 2])).toBeCloseTo(5, 1);
   });
 });

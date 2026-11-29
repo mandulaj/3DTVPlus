@@ -147,9 +147,72 @@ export interface Cloud3DVolume {
   levels: Float32Array[];
 }
 
+export interface CloudSliceSpec {
+  /** West/start endpoint `[lng, lat]` of the vertical slice plane. */
+  a: [number, number];
+  /** East/end endpoint `[lng, lat]` of the vertical slice plane. */
+  b: [number, number];
+  /** Top altitude of the vertical slice curtain in metres AMSL. */
+  maxAltM: number;
+  /** Clip horizontal cloud layers on one side of the slice plane (`-1` or `+1`), or `0` to show all clouds. */
+  clipSide: -1 | 0 | 1;
+  /** Pre-rendered 2D cross-section RGBA texture (`width × height`, row 0 = bottom 0 m, row H-1 = top maxAltM). */
+  crossSection: { width: number; height: number; rgba: Uint8Array } | null;
+}
+
+/**
+ * Bilinearly samples a `Cloud3DVolume` at `(lng, lat, altM)` and returns cloud cover in `0..100`.
+ * Returns `0` outside the volume bounds.
+ */
+export function sampleCloudVolume(vol: Cloud3DVolume, lng: number, lat: number, altM: number): number {
+  const [west, south, east, north] = vol.bounds;
+  if (lng < west || lng > east || lat < south || lat > north) return 0;
+  const u = east > west ? (lng - west) / (east - west) : 0.5;
+  const v = north > south ? (north - lat) / (north - south) : 0.5;
+  const g = vol.gridSize;
+  const fx = Math.max(0, Math.min(g - 1, u * (g - 1)));
+  const fy = Math.max(0, Math.min(g - 1, v * (g - 1)));
+  const c0 = Math.min(g - 2, Math.floor(fx));
+  const r0 = Math.min(g - 2, Math.floor(fy));
+  const tx = fx - c0;
+  const ty = fy - r0;
+
+  const sampleLevel = (lvlIdx: number): number => {
+    const arr = vol.levels[lvlIdx];
+    if (!arr) return 0;
+    const v00 = arr[r0 * g + c0] ?? 0;
+    const v10 = arr[r0 * g + c0 + 1] ?? 0;
+    const v01 = arr[(r0 + 1) * g + c0] ?? 0;
+    const v11 = arr[(r0 + 1) * g + c0 + 1] ?? 0;
+    return (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+  };
+
+  if (altM <= CLOUD_LEVELS[0].altM) {
+    // Fade smoothly below the lowest pressure level so ground fog doesn't abruptly clip.
+    const fade = Math.max(0, Math.min(1, altM / Math.max(1, CLOUD_LEVELS[0].altM)));
+    return sampleLevel(0) * (0.45 + 0.55 * fade);
+  }
+  const last = CLOUD_LEVELS.length - 1;
+  if (altM >= CLOUD_LEVELS[last].altM) {
+    const excess = altM - CLOUD_LEVELS[last].altM;
+    return sampleLevel(last) * Math.max(0, 1 - excess / 1200);
+  }
+  for (let i = 1; i <= last; i++) {
+    if (altM <= CLOUD_LEVELS[i].altM) {
+      const a0 = CLOUD_LEVELS[i - 1].altM;
+      const a1 = CLOUD_LEVELS[i].altM;
+      const t = a1 > a0 ? (altM - a0) / (a1 - a0) : 0;
+      return sampleLevel(i - 1) * (1 - t) + sampleLevel(i) * t;
+    }
+  }
+  return 0;
+}
+
 const LAYER_ID = 'meteo-clouds-3d';
 const SUB_OFFSETS = [-0.35, 0, 0.35]; // 3 volumetric sub-slices per pressure level
 const MESH_SEG = 16; // 16×16 subdivided grid so cloud decks curve cleanly in globe projection
+const SLICE_SEG_X = 32;
+const SLICE_SEG_Y = 8;
 
 function buildVertShader(prelude: string, define: string): string {
   return `#version 300 es
@@ -187,6 +250,9 @@ uniform float u_subShade;    // 0 (bottom) .. 1 (top of slice)
 uniform float u_sliceWeight;
 uniform float u_opacity;
 uniform float u_seed;
+uniform float u_clipEnabled;
+uniform vec2 u_clipOrigin;
+uniform vec2 u_clipNormal;
 
 float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -215,6 +281,13 @@ float fbm(vec2 p) {
 }
 
 void main() {
+  float cutGlow = 0.0;
+  if (u_clipEnabled > 0.5) {
+    float side = dot(v_uv - u_clipOrigin, u_clipNormal);
+    if (side < 0.0) discard;
+    cutGlow = 1.0 - smoothstep(0.0, 0.008, side);
+  }
+
   // Map [0,1] UV to texel centers of the gridSize x gridSize texture for exact bilinear edges.
   vec2 texUv = (v_uv * (u_gridSize - 1.0) + 0.5) / u_gridSize;
   float cover = texture(u_tex, texUv).r;
@@ -236,6 +309,62 @@ void main() {
   vec3 topCol  = mix(vec3(0.94, 0.96, 0.99), vec3(1.00, 1.00, 1.00), u_levelFrac);
   vec3 col = mix(baseCol, topCol, clamp(u_subShade * 0.75 + n * 0.25, 0.0, 1.0));
   col *= mix(1.0, 0.82, cover * (1.0 - u_subShade));
+  col = mix(col, vec3(0.22, 0.82, 0.98), cutGlow * 0.55);
+
+  fragColor = vec4(col * a, a);
+}
+`;
+
+function buildSliceVertShader(prelude: string, define: string): string {
+  return `#version 300 es
+${define}
+${prelude}
+in vec2 a_uv;
+out vec2 v_uv;
+uniform vec2 u_sliceA;
+uniform vec2 u_sliceB;
+uniform float u_maxAltM;
+uniform float u_meterUnit;
+void main() {
+  v_uv = a_uv;
+  vec2 merc = mix(u_sliceA, u_sliceB, a_uv.x);
+  float altM = a_uv.y * u_maxAltM;
+  #ifdef GLOBE
+    vec3 spherePos = projectToSphere(merc, merc);
+    vec4 globePos = u_projection_matrix * vec4(spherePos * (1.0 + altM / 6371008.0), 1.0);
+    vec4 mercPos = u_projection_fallback_matrix * vec4(merc, altM * u_meterUnit, 1.0);
+    gl_Position = mix(mercPos, globePos, u_projection_transition);
+  #else
+    gl_Position = u_projection_matrix * vec4(merc, altM * u_meterUnit, 1.0);
+  #endif
+}
+`;
+}
+
+const SLICE_FRAG = `#version 300 es
+precision mediump float;
+in vec2 v_uv;
+out vec4 fragColor;
+uniform sampler2D u_sliceTex;
+uniform float u_hasTex;
+void main() {
+  // Subtle translucent glass pane with crisp cyan border and horizontal 2 km altitude ticks.
+  float bx = min(v_uv.x, 1.0 - v_uv.x);
+  float by = min(v_uv.y, 1.0 - v_uv.y);
+  float border = 1.0 - smoothstep(0.0, 0.012, min(bx, by * 1.4));
+  float gridLine = smoothstep(0.95, 1.0, abs(cos(v_uv.y * 5.0 * 3.14159265)));
+
+  vec4 texCol = u_hasTex > 0.5 ? texture(u_sliceTex, v_uv) : vec4(0.0);
+  vec3 paneCol = vec3(0.06, 0.16, 0.28);
+  float paneA = 0.16 + gridLine * 0.08;
+
+  // Composite cross-section cloud density over the translucent glass pane.
+  vec3 col = mix(paneCol, texCol.rgb, clamp(texCol.a, 0.0, 1.0));
+  float a = clamp(paneA + texCol.a * 0.72, 0.0, 0.90);
+
+  // Bright cyan frame edge so the vertical slice plane is unmistakable in 3D.
+  col = mix(col, vec3(0.18, 0.85, 0.98), border);
+  a = max(a, border * 0.92);
 
   fragColor = vec4(col * a, a);
 }
@@ -260,20 +389,48 @@ interface CloudProgram {
   uSliceWeight: WebGLUniformLocation | null;
   uOpacity: WebGLUniformLocation | null;
   uSeed: WebGLUniformLocation | null;
+  uClipEnabled: WebGLUniformLocation | null;
+  uClipOrigin: WebGLUniformLocation | null;
+  uClipNormal: WebGLUniformLocation | null;
+}
+
+interface SliceProgram {
+  program: WebGLProgram;
+  aUv: number;
+  uProjMatrix: WebGLUniformLocation | null;
+  uProjFallback: WebGLUniformLocation | null;
+  uProjTileMerc: WebGLUniformLocation | null;
+  uProjClip: WebGLUniformLocation | null;
+  uProjTrans: WebGLUniformLocation | null;
+  uSliceA: WebGLUniformLocation | null;
+  uSliceB: WebGLUniformLocation | null;
+  uMaxAltM: WebGLUniformLocation | null;
+  uMeterUnit: WebGLUniformLocation | null;
+  uSliceTex: WebGLUniformLocation | null;
+  uHasTex: WebGLUniformLocation | null;
 }
 
 export class Cloud3DLayer {
   private visible = false;
   private opacity = 0.7;
   private volume: Cloud3DVolume | null = null;
+  private slice: CloudSliceSpec | null = null;
   private dirty = false;
+  private sliceDirty = false;
   private added = false;
 
   private programs = new Map<string, CloudProgram>();
+  private slicePrograms = new Map<string, SliceProgram>();
   private vao: WebGLVertexArrayObject | null = null;
   private vbo: WebGLBuffer | null = null;
   private ibo: WebGLBuffer | null = null;
   private indexCount = 0;
+  private sliceVao: WebGLVertexArrayObject | null = null;
+  private sliceVbo: WebGLBuffer | null = null;
+  private sliceIbo: WebGLBuffer | null = null;
+  private sliceIndexCount = 0;
+  private sliceTex: WebGLTexture | null = null;
+  private sliceHasTex = false;
   private textures: WebGLTexture[] = [];
 
   constructor(private map: maplibregl.Map) {}
@@ -281,7 +438,7 @@ export class Cloud3DLayer {
   setVolume(volume: Cloud3DVolume | null): void {
     this.volume = volume;
     this.dirty = true;
-    if (volume && this.visible) this.ensureLayer();
+    if (volume && (this.visible || this.slice)) this.ensureLayer();
     this.map.triggerRepaint();
   }
 
@@ -294,6 +451,13 @@ export class Cloud3DLayer {
   setOpacity(opacity: number): void {
     this.opacity = Math.max(0.05, Math.min(1, opacity));
     if (this.visible) this.map.triggerRepaint();
+  }
+
+  setSlice(spec: CloudSliceSpec | null): void {
+    this.slice = spec;
+    this.sliceDirty = true;
+    if (spec) this.ensureLayer();
+    this.map.triggerRepaint();
   }
 
   private getProgram(gl: WebGL2RenderingContext, shaderData: { variantName: string; vertexShaderPrelude: string; define: string }): CloudProgram | null {
@@ -346,50 +510,116 @@ export class Cloud3DLayer {
       uSliceWeight: gl.getUniformLocation(program, 'u_sliceWeight'),
       uOpacity: gl.getUniformLocation(program, 'u_opacity'),
       uSeed: gl.getUniformLocation(program, 'u_seed'),
+      uClipEnabled: gl.getUniformLocation(program, 'u_clipEnabled'),
+      uClipOrigin: gl.getUniformLocation(program, 'u_clipOrigin'),
+      uClipNormal: gl.getUniformLocation(program, 'u_clipNormal'),
     };
     this.programs.set(shaderData.variantName, entry);
+    return entry;
+  }
+
+  private getSliceProgram(gl: WebGL2RenderingContext, shaderData: { variantName: string; vertexShaderPrelude: string; define: string }): SliceProgram | null {
+    const hit = this.slicePrograms.get(shaderData.variantName);
+    if (hit) return hit;
+    const vs = gl.createShader(gl.VERTEX_SHADER)!;
+    gl.shaderSource(vs, buildSliceVertShader(shaderData.vertexShaderPrelude, shaderData.define));
+    gl.compileShader(vs);
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+      console.warn('[cloud3d] slice vertex shader error:', gl.getShaderInfoLog(vs));
+      gl.deleteShader(vs);
+      return null;
+    }
+    const fs = gl.createShader(gl.FRAGMENT_SHADER)!;
+    gl.shaderSource(fs, SLICE_FRAG);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      console.warn('[cloud3d] slice fragment shader error:', gl.getShaderInfoLog(fs));
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      return null;
+    }
+    const program = gl.createProgram()!;
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.warn('[cloud3d] slice link error:', gl.getProgramInfoLog(program));
+      gl.deleteProgram(program);
+      return null;
+    }
+    const entry: SliceProgram = {
+      program,
+      aUv: gl.getAttribLocation(program, 'a_uv'),
+      uProjMatrix: gl.getUniformLocation(program, 'u_projection_matrix'),
+      uProjFallback: gl.getUniformLocation(program, 'u_projection_fallback_matrix'),
+      uProjTileMerc: gl.getUniformLocation(program, 'u_projection_tile_mercator_coords'),
+      uProjClip: gl.getUniformLocation(program, 'u_projection_clipping_plane'),
+      uProjTrans: gl.getUniformLocation(program, 'u_projection_transition'),
+      uSliceA: gl.getUniformLocation(program, 'u_sliceA'),
+      uSliceB: gl.getUniformLocation(program, 'u_sliceB'),
+      uMaxAltM: gl.getUniformLocation(program, 'u_maxAltM'),
+      uMeterUnit: gl.getUniformLocation(program, 'u_meterUnit'),
+      uSliceTex: gl.getUniformLocation(program, 'u_sliceTex'),
+      uHasTex: gl.getUniformLocation(program, 'u_hasTex'),
+    };
+    this.slicePrograms.set(shaderData.variantName, entry);
     return entry;
   }
 
   private ensureLayer(): void {
     if (this.added && this.map.getLayer(LAYER_ID)) return;
     this.added = true;
+    const buildGrid = (segX: number, segY: number) => {
+      const verts: number[] = [];
+      const indices: number[] = [];
+      for (let r = 0; r <= segY; r++) {
+        for (let c = 0; c <= segX; c++) verts.push(c / segX, r / segY);
+      }
+      const stride = segX + 1;
+      for (let r = 0; r < segY; r++) {
+        for (let c = 0; c < segX; c++) {
+          const i = r * stride + c;
+          indices.push(i, i + 1, i + stride, i + 1, i + stride + 1, i + stride);
+        }
+      }
+      return { verts: new Float32Array(verts), indices: new Uint16Array(indices) };
+    };
     const layer: maplibregl.CustomLayerInterface = {
       id: LAYER_ID,
       type: 'custom',
       renderingMode: '3d',
       onAdd: (_map, gl) => {
-        // Subdivided UV grid [0,1]^2 for smooth curvature on globe projection.
-        const verts: number[] = [];
-        const indices: number[] = [];
-        for (let r = 0; r <= MESH_SEG; r++) {
-          for (let c = 0; c <= MESH_SEG; c++) {
-            verts.push(c / MESH_SEG, r / MESH_SEG);
-          }
-        }
-        const stride = MESH_SEG + 1;
-        for (let r = 0; r < MESH_SEG; r++) {
-          for (let c = 0; c < MESH_SEG; c++) {
-            const i = r * stride + c;
-            indices.push(i, i + 1, i + stride, i + 1, i + stride + 1, i + stride);
-          }
-        }
-        this.vao = gl.createVertexArray();
         const prevVao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
-        gl.bindVertexArray(this.vao);
 
+        // Horizontal cloud deck mesh.
+        const deck = buildGrid(MESH_SEG, MESH_SEG);
+        this.vao = gl.createVertexArray();
+        gl.bindVertexArray(this.vao);
         this.vbo = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
-
+        gl.bufferData(gl.ARRAY_BUFFER, deck.verts, gl.STATIC_DRAW);
         this.ibo = gl.createBuffer();
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
-        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
-        this.indexCount = indices.length;
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, deck.indices, gl.STATIC_DRAW);
+        this.indexCount = deck.indices.length;
+
+        // Vertical slice curtain mesh.
+        const curtain = buildGrid(SLICE_SEG_X, SLICE_SEG_Y);
+        this.sliceVao = gl.createVertexArray();
+        gl.bindVertexArray(this.sliceVao);
+        this.sliceVbo = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.sliceVbo);
+        gl.bufferData(gl.ARRAY_BUFFER, curtain.verts, gl.STATIC_DRAW);
+        this.sliceIbo = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.sliceIbo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, curtain.indices, gl.STATIC_DRAW);
+        this.sliceIndexCount = curtain.indices.length;
 
         gl.bindVertexArray(prevVao);
 
-        this.textures = CLOUD_LEVELS.map(() => {
+        const makeTex = () => {
           const tex = gl.createTexture()!;
           gl.bindTexture(gl.TEXTURE_2D, tex);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -397,47 +627,19 @@ export class Cloud3DLayer {
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
           return tex;
-        });
+        };
+        this.textures = CLOUD_LEVELS.map(makeTex);
+        this.sliceTex = makeTex();
         this.dirty = true;
+        this.sliceDirty = true;
       },
       render: (gl, options) => {
-        if (!this.visible || !this.volume || !this.vbo || !this.ibo) return;
-        const prog = this.getProgram(gl, options.shaderData);
-        if (!prog) return;
-        if (this.dirty) this.uploadTextures(gl);
+        const drawClouds = this.visible && !!this.volume && !!this.vbo && !!this.ibo;
+        const drawSlice = !!this.slice && !!this.sliceVbo && !!this.sliceIbo;
+        if (!drawClouds && !drawSlice) return;
 
-        const vol = this.volume;
-        const [west, south, east, north] = vol.bounds;
-        const nw = maplibregl.MercatorCoordinate.fromLngLat([west, north], 0);
-        const se = maplibregl.MercatorCoordinate.fromLngLat([east, south], 0);
-        const meterUnit = maplibregl.MercatorCoordinate.fromLngLat([(west + east) * 0.5, (south + north) * 0.5], 0).meterInMercatorCoordinateUnits();
         const exag = this.map.getTerrain()?.exaggeration ?? 1;
-        const center = this.map.getCenter();
-        const groundEle = this.map.queryTerrainElevation(center) ?? 0;
-        const mpp = (156543.03392 * Math.cos((center.lat * Math.PI) / 180)) / Math.pow(2, this.map.getZoom());
-        const hPx = this.map.getCanvas().clientHeight || 800;
-        const fovRad = (this.map.getVerticalFieldOfView() * Math.PI) / 180;
-        const camDistM = (hPx * mpp) / (2 * Math.tan(fovRad / 2));
-        const camAltM = groundEle + camDistM * Math.cos((this.map.getPitch() * Math.PI) / 180);
-
-        const slices: { levelIdx: number; subIdx: number; altM: number }[] = [];
-        for (let i = 0; i < CLOUD_LEVELS.length; i++) {
-          const lvl = CLOUD_LEVELS[i];
-          const arr = vol.levels[i];
-          if (!arr) continue;
-          let maxVal = 0;
-          for (let k = 0; k < arr.length; k++) if (arr[k] > maxVal) maxVal = arr[k];
-          if (maxVal < 4) continue;
-          for (let s = 0; s < SUB_OFFSETS.length; s++) {
-            slices.push({ levelIdx: i, subIdx: s, altM: lvl.altM + SUB_OFFSETS[s] * lvl.thicknessM });
-          }
-        }
-        if (!slices.length) return;
-
-        const order = sortSlicesBackToFront(
-          slices.map((s) => s.altM),
-          camAltM,
-        );
+        const pd = options.defaultProjectionData;
 
         const prevDepthTest = gl.isEnabled(gl.DEPTH_TEST);
         const prevDepthMask = gl.getParameter(gl.DEPTH_WRITEMASK);
@@ -453,40 +655,151 @@ export class Cloud3DLayer {
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         gl.disable(gl.CULL_FACE);
 
-        gl.useProgram(prog.program);
-        gl.bindVertexArray(this.vao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-        gl.enableVertexAttribArray(prog.aUv);
-        gl.vertexAttribPointer(prog.aUv, 2, gl.FLOAT, false, 0, 0);
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
+        if (drawClouds && this.volume) {
+          const prog = this.getProgram(gl, options.shaderData);
+          if (prog) {
+            if (this.dirty) this.uploadTextures(gl);
+            const vol = this.volume;
+            const [west, south, east, north] = vol.bounds;
+            const nw = maplibregl.MercatorCoordinate.fromLngLat([west, north], 0);
+            const se = maplibregl.MercatorCoordinate.fromLngLat([east, south], 0);
+            const meterUnit = maplibregl.MercatorCoordinate.fromLngLat([(west + east) * 0.5, (south + north) * 0.5], 0).meterInMercatorCoordinateUnits();
+            const center = this.map.getCenter();
+            const groundEle = this.map.queryTerrainElevation(center) ?? 0;
+            const mpp = (156543.03392 * Math.cos((center.lat * Math.PI) / 180)) / Math.pow(2, this.map.getZoom());
+            const hPx = this.map.getCanvas().clientHeight || 800;
+            const fovRad = (this.map.getVerticalFieldOfView() * Math.PI) / 180;
+            const camDistM = (hPx * mpp) / (2 * Math.tan(fovRad / 2));
+            const camAltM = groundEle + camDistM * Math.cos((this.map.getPitch() * Math.PI) / 180);
 
-        const pd = options.defaultProjectionData;
-        if (prog.uProjMatrix) gl.uniformMatrix4fv(prog.uProjMatrix, false, pd.mainMatrix as Float32List);
-        if (prog.uProjFallback) gl.uniformMatrix4fv(prog.uProjFallback, false, pd.fallbackMatrix as Float32List);
-        if (prog.uProjTileMerc) gl.uniform4fv(prog.uProjTileMerc, pd.tileMercatorCoords);
-        if (prog.uProjClip) gl.uniform4fv(prog.uProjClip, pd.clippingPlane);
-        if (prog.uProjTrans) gl.uniform1f(prog.uProjTrans, pd.projectionTransition);
+            const slices: { levelIdx: number; subIdx: number; altM: number }[] = [];
+            for (let i = 0; i < CLOUD_LEVELS.length; i++) {
+              const lvl = CLOUD_LEVELS[i];
+              const arr = vol.levels[i];
+              if (!arr) continue;
+              let maxVal = 0;
+              for (let k = 0; k < arr.length; k++) if (arr[k] > maxVal) maxVal = arr[k];
+              if (maxVal < 4) continue;
+              for (let s = 0; s < SUB_OFFSETS.length; s++) {
+                slices.push({ levelIdx: i, subIdx: s, altM: lvl.altM + SUB_OFFSETS[s] * lvl.thicknessM });
+              }
+            }
 
-        gl.uniform2f(prog.uMercMin, nw.x, nw.y);
-        gl.uniform2f(prog.uMercMax, se.x, se.y);
-        if (prog.uMeterUnit) gl.uniform1f(prog.uMeterUnit, meterUnit);
-        gl.uniform1f(prog.uGridSize, vol.gridSize);
-        gl.uniform1f(prog.uOpacity, this.opacity);
-        gl.uniform1i(prog.uTex, 0);
-        gl.activeTexture(gl.TEXTURE0);
+            if (slices.length) {
+              const order = sortSlicesBackToFront(
+                slices.map((s) => s.altM),
+                camAltM,
+              );
+              gl.useProgram(prog.program);
+              gl.bindVertexArray(this.vao);
+              gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+              gl.enableVertexAttribArray(prog.aUv);
+              gl.vertexAttribPointer(prog.aUv, 2, gl.FLOAT, false, 0, 0);
+              gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.ibo);
 
-        const sliceWeight = 0.62;
-        for (const idx of order) {
-          const slice = slices[idx];
-          const tex = this.textures[slice.levelIdx];
-          if (!tex) continue;
-          gl.bindTexture(gl.TEXTURE_2D, tex);
-          gl.uniform1f(prog.uAltM, slice.altM * exag);
-          gl.uniform1f(prog.uLevelFrac, slice.levelIdx / Math.max(1, CLOUD_LEVELS.length - 1));
-          gl.uniform1f(prog.uSubShade, slice.subIdx / Math.max(1, SUB_OFFSETS.length - 1));
-          gl.uniform1f(prog.uSliceWeight, sliceWeight);
-          gl.uniform1f(prog.uSeed, slice.levelIdx * 1.7 + slice.subIdx * 0.31);
-          gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
+              if (prog.uProjMatrix) gl.uniformMatrix4fv(prog.uProjMatrix, false, pd.mainMatrix as Float32List);
+              if (prog.uProjFallback) gl.uniformMatrix4fv(prog.uProjFallback, false, pd.fallbackMatrix as Float32List);
+              if (prog.uProjTileMerc) gl.uniform4fv(prog.uProjTileMerc, pd.tileMercatorCoords);
+              if (prog.uProjClip) gl.uniform4fv(prog.uProjClip, pd.clippingPlane);
+              if (prog.uProjTrans) gl.uniform1f(prog.uProjTrans, pd.projectionTransition);
+
+              gl.uniform2f(prog.uMercMin, nw.x, nw.y);
+              gl.uniform2f(prog.uMercMax, se.x, se.y);
+              if (prog.uMeterUnit) gl.uniform1f(prog.uMeterUnit, meterUnit);
+              gl.uniform1f(prog.uGridSize, vol.gridSize);
+              gl.uniform1f(prog.uOpacity, this.opacity);
+              gl.uniform1i(prog.uTex, 0);
+              gl.activeTexture(gl.TEXTURE0);
+
+              // Optional vertical slice cutaway clipping in cloud UV space.
+              let clipEnabled = 0;
+              let ox = 0;
+              let oy = 0;
+              let nx = 0;
+              let ny = 1;
+              if (this.slice && this.slice.clipSide !== 0) {
+                const ma = maplibregl.MercatorCoordinate.fromLngLat(this.slice.a, 0);
+                const mb = maplibregl.MercatorCoordinate.fromLngLat(this.slice.b, 0);
+                const spanX = se.x - nw.x;
+                const spanY = se.y - nw.y;
+                if (Math.abs(spanX) > 1e-9 && Math.abs(spanY) > 1e-9) {
+                  const ax = (ma.x - nw.x) / spanX;
+                  const ay = (ma.y - nw.y) / spanY;
+                  const bx = (mb.x - nw.x) / spanX;
+                  const by = (mb.y - nw.y) / spanY;
+                  const tx = bx - ax;
+                  const ty = by - ay;
+                  const len = Math.hypot(tx, ty);
+                  if (len > 1e-6) {
+                    clipEnabled = 1;
+                    ox = ax;
+                    oy = ay;
+                    nx = -ty / len;
+                    ny = tx / len;
+                    // Keep the side away from the camera by default (clipSide > 0).
+                    const bearingRad = (this.map.getBearing() * Math.PI) / 180;
+                    const lookX = Math.sin(bearingRad);
+                    const lookY = -Math.cos(bearingRad);
+                    const dotLook = nx * lookX + ny * lookY;
+                    const flip = (dotLook < 0 ? -1 : 1) * this.slice.clipSide;
+                    nx *= flip;
+                    ny *= flip;
+                  }
+                }
+              }
+              if (prog.uClipEnabled) gl.uniform1f(prog.uClipEnabled, clipEnabled);
+              if (prog.uClipOrigin) gl.uniform2f(prog.uClipOrigin, ox, oy);
+              if (prog.uClipNormal) gl.uniform2f(prog.uClipNormal, nx, ny);
+
+              const sliceWeight = 0.62;
+              for (const idx of order) {
+                const slice = slices[idx];
+                const tex = this.textures[slice.levelIdx];
+                if (!tex) continue;
+                gl.bindTexture(gl.TEXTURE_2D, tex);
+                gl.uniform1f(prog.uAltM, slice.altM * exag);
+                gl.uniform1f(prog.uLevelFrac, slice.levelIdx / Math.max(1, CLOUD_LEVELS.length - 1));
+                gl.uniform1f(prog.uSubShade, slice.subIdx / Math.max(1, SUB_OFFSETS.length - 1));
+                gl.uniform1f(prog.uSliceWeight, sliceWeight);
+                gl.uniform1f(prog.uSeed, slice.levelIdx * 1.7 + slice.subIdx * 0.31);
+                gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
+              }
+            }
+          }
+        }
+
+        if (drawSlice && this.slice) {
+          const sprog = this.getSliceProgram(gl, options.shaderData);
+          if (sprog) {
+            if (this.sliceDirty) this.uploadSliceTexture(gl);
+            const ma = maplibregl.MercatorCoordinate.fromLngLat(this.slice.a, 0);
+            const mb = maplibregl.MercatorCoordinate.fromLngLat(this.slice.b, 0);
+            const midLng = (this.slice.a[0] + this.slice.b[0]) * 0.5;
+            const midLat = (this.slice.a[1] + this.slice.b[1]) * 0.5;
+            const meterUnit = maplibregl.MercatorCoordinate.fromLngLat([midLng, midLat], 0).meterInMercatorCoordinateUnits();
+
+            gl.useProgram(sprog.program);
+            gl.bindVertexArray(this.sliceVao);
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.sliceVbo);
+            gl.enableVertexAttribArray(sprog.aUv);
+            gl.vertexAttribPointer(sprog.aUv, 2, gl.FLOAT, false, 0, 0);
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.sliceIbo);
+
+            if (sprog.uProjMatrix) gl.uniformMatrix4fv(sprog.uProjMatrix, false, pd.mainMatrix as Float32List);
+            if (sprog.uProjFallback) gl.uniformMatrix4fv(sprog.uProjFallback, false, pd.fallbackMatrix as Float32List);
+            if (sprog.uProjTileMerc) gl.uniform4fv(sprog.uProjTileMerc, pd.tileMercatorCoords);
+            if (sprog.uProjClip) gl.uniform4fv(sprog.uProjClip, pd.clippingPlane);
+            if (sprog.uProjTrans) gl.uniform1f(sprog.uProjTrans, pd.projectionTransition);
+            if (sprog.uSliceA) gl.uniform2f(sprog.uSliceA, ma.x, ma.y);
+            if (sprog.uSliceB) gl.uniform2f(sprog.uSliceB, mb.x, mb.y);
+            if (sprog.uMaxAltM) gl.uniform1f(sprog.uMaxAltM, this.slice.maxAltM * exag);
+            if (sprog.uMeterUnit) gl.uniform1f(sprog.uMeterUnit, meterUnit);
+            if (sprog.uHasTex) gl.uniform1f(sprog.uHasTex, this.sliceHasTex ? 1 : 0);
+            if (sprog.uSliceTex) gl.uniform1i(sprog.uSliceTex, 0);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, this.sliceTex);
+            gl.drawElements(gl.TRIANGLES, this.sliceIndexCount, gl.UNSIGNED_SHORT, 0);
+          }
         }
 
         gl.bindVertexArray(prevVao);
@@ -499,18 +812,43 @@ export class Cloud3DLayer {
       onRemove: (_map, gl) => {
         for (const p of this.programs.values()) gl.deleteProgram(p.program);
         this.programs.clear();
+        for (const p of this.slicePrograms.values()) gl.deleteProgram(p.program);
+        this.slicePrograms.clear();
         if (this.vao) gl.deleteVertexArray(this.vao);
         if (this.vbo) gl.deleteBuffer(this.vbo);
         if (this.ibo) gl.deleteBuffer(this.ibo);
+        if (this.sliceVao) gl.deleteVertexArray(this.sliceVao);
+        if (this.sliceVbo) gl.deleteBuffer(this.sliceVbo);
+        if (this.sliceIbo) gl.deleteBuffer(this.sliceIbo);
+        if (this.sliceTex) gl.deleteTexture(this.sliceTex);
         for (const t of this.textures) gl.deleteTexture(t);
         this.textures = [];
         this.vao = null;
         this.vbo = null;
         this.ibo = null;
+        this.sliceVao = null;
+        this.sliceVbo = null;
+        this.sliceIbo = null;
+        this.sliceTex = null;
         this.added = false;
       },
     };
     this.map.addLayer(layer);
+  }
+
+  private uploadSliceTexture(gl: WebGLRenderingContext | WebGL2RenderingContext): void {
+    const cs = this.slice?.crossSection;
+    if (!this.sliceTex || !cs) {
+      this.sliceHasTex = false;
+      this.sliceDirty = false;
+      return;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.sliceTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cs.width, cs.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, cs.rgba);
+    this.sliceHasTex = true;
+    this.sliceDirty = false;
   }
 
   private uploadTextures(gl: WebGLRenderingContext | WebGL2RenderingContext): void {

@@ -1737,3 +1737,29 @@ body.weather-on .search {
 .custom-color { width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: pointer; flex: 0 0 auto; }
 .icon-btn { border: 0; background: none; padding: 1px 4px; cursor: pointer; font-size: 14px; line-height: 1; opacity: 0.75; border-radius: 4px; }
 .icon-btn:hover { opacity: 1; background: rgba(128, 128, 128, 0.2); }
+
+/* 3D Cloud Slice Plane & 2D Cross-Section Panel */
+.cloud-slice-toggle { margin-top: 4px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--fg); font-size: 12px; font-weight: 500; cursor: pointer; text-align: center; }
+.cloud-slice-toggle:hover { border-color: var(--accent); color: var(--accent); }
+.cloud-slice-toggle.on { background: #0891b2; border-color: #0891b2; color: #fff; font-weight: 600; }
+.cloud-slice-toggle[hidden] { display: none; }
+.cloud-slice-card { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 28; width: 524px; max-width: calc(100vw - 24px); padding: 8px 12px 10px; border-radius: 10px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 6px 26px rgba(0, 0, 0, 0.35); backdrop-filter: blur(8px); font-size: 12px; }
+.cloud-slice-card[hidden] { display: none; }
+.cloud-slice-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.cloud-slice-actions { display: flex; align-items: center; gap: 8px; }
+.cloud-slice-clip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; cursor: pointer; user-select: none; }
+.cloud-slice-btn { padding: 2px 7px; border-radius: 5px; border: 1px solid var(--line); background: transparent; color: var(--fg); font-size: 11.5px; cursor: pointer; }
+.cloud-slice-btn:hover { border-color: var(--accent); color: var(--accent); }
+.cloud-slice-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin-bottom: 6px; }
+.cloud-slice-ctrl { display: flex; align-items: center; gap: 6px; }
+.cloud-slice-ctrl input[type='range'] { flex: 1; min-width: 0; }
+.cloud-slice-val { min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; font-size: 11px; }
+.cloud-slice-canvas { display: block; width: 100%; height: auto; border-radius: 6px; cursor: crosshair; }
+.cloud-slice-readout { margin-top: 4px; font-size: 11px; min-height: 15px; font-variant-numeric: tabular-nums; }
+.cloud-slice-pin { width: 22px; height: 22px; border-radius: 50%; background: #0891b2; color: #fff; border: 2px solid #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5); cursor: grab; user-select: none; }
+.cloud-slice-pin:active { cursor: grabbing; background: #06b6d4; }
+.cloud-slice-hover-dot { width: 11px; height: 11px; border-radius: 50%; background: #22d3ee; border: 2px solid #fff; box-shadow: 0 0 6px rgba(34, 211, 238, 0.85); pointer-events: none; }
+@media (max-width: 700px) {
+  .cloud-slice-card { bottom: 8px; padding: 7px 9px; }
+  .cloud-slice-controls { grid-template-columns: 1fr; gap: 4px; }
+}

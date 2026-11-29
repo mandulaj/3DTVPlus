@@ -5,7 +5,7 @@ import type * as maplibregl from 'maplibre-gl';
 import type { CanvasSource } from 'maplibre-gl';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
-import { CLOUD_HOURLY_FIELDS, CLOUD_LEVELS, Cloud3DLayer, resolveCloudProfile } from './cloud3d';
+import { CLOUD_HOURLY_FIELDS, CLOUD_LEVELS, Cloud3DLayer, resolveCloudProfile, type Cloud3DVolume, type CloudSliceSpec } from './cloud3d';
 import type { Legend } from './slf';
 
 const API = 'https://api.open-meteo.com/v1/forecast';
@@ -145,10 +145,12 @@ export class MeteoOverlay {
   onError: (message: string) => void = () => {};
   onLegend: (key: string, legend: Legend | null) => void = () => {};
   onHint: (hint: string | null) => void = () => {};
+  onCloudVolume: () => void = () => {};
 
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private cloud3d: Cloud3DLayer;
+  private currentCloudVolume: Cloud3DVolume | null = null;
   private grid: GridCache | null = null;
   private cloudGrid: CloudGridCache | null = null;
   private cooldownUntil = 0;
@@ -213,6 +215,14 @@ export class MeteoOverlay {
     this.opacity = opacity;
     if (this.map.getLayer(LAYER_ID)) this.map.setPaintProperty(LAYER_ID, 'raster-opacity', opacity);
     this.cloud3d.setOpacity(opacity);
+  }
+
+  getCloudVolume(): Cloud3DVolume | null {
+    return this.currentCloudVolume;
+  }
+
+  setCloudSlice(spec: CloudSliceSpec | null): void {
+    this.cloud3d.setSlice(spec);
   }
 
   private schedule(delay = 900): void {
@@ -514,8 +524,11 @@ export class MeteoOverlay {
       }
     }
 
-    this.cloud3d.setVolume({ bounds: g.bounds, gridSize: CLOUD_GRID, levels });
+    const vol: Cloud3DVolume = { bounds: g.bounds, gridSize: CLOUD_GRID, levels };
+    this.currentCloudVolume = vol;
+    this.cloud3d.setVolume(vol);
     this.cloud3d.setVisible(true);
+    this.onCloudVolume();
 
     let peakCover = 0;
     let peakAlt = '';

@@ -234,6 +234,10 @@ map.once('load', async () => {
   };
   panel.onMeteoHour = (hr) => meteo.setHourOffset(hr);
   panel.onMeteoOpacity = (op) => meteo.setOpacity(op);
+  const initMeteo = hash.get('meteo');
+  if (initMeteo === 'temperature_2m' || initMeteo === 'wind_speed_10m' || initMeteo === 'precipitation' || initMeteo === 'cloud_cover') {
+    meteo.setVariable(initMeteo);
+  }
 
   const radar = new RadarOverlay(map);
   radar.onError = toast;

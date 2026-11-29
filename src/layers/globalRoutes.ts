@@ -7,6 +7,7 @@ import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
 import { h } from '../ui/dom';
+import { formatLastUpdate } from './gipfelbuch';
 
 const escapeHtml = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -211,7 +212,12 @@ export class CamptocampOutings {
           this.markers.delete(id);
         }
       }
-      this.onHint(keep.size ? null : 'No recent Camptocamp outings in view.');
+      const stamp = formatLastUpdate(Date.now());
+      this.onHint(
+        keep.size
+          ? `${keep.size} Camptocamp outing${keep.size === 1 ? '' : 's'} in view · last update ${stamp}`
+          : `No recent Camptocamp outings in view · last update ${stamp}`,
+      );
     } catch (err) {
       if (token !== this.request || (err as Error).name === 'AbortError') return;
       this.onHint(null);

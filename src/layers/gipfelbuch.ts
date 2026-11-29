@@ -126,6 +126,22 @@ export function reportLegend(): Legend {
 
 const ageText = (days: number): string => (days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`);
 
+/** Formats a snapshot/fetch timestamp in local time, e.g. `today 19:00`, `yesterday 06:23`, or `27 Nov 18:23`. */
+export function formatLastUpdate(when: string | number | Date): string {
+  const d = when instanceof Date ? when : new Date(when);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const time = `${hh}:${mm}`;
+  const now = new Date();
+  const startOfDay = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(now) - startOfDay(d)) / DAY);
+  if (diffDays === 0) return `today ${time}`;
+  if (diffDays === 1) return `yesterday ${time}`;
+  const dateLabel = d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  return `${dateLabel} ${time}`;
+}
+
 export class Gipfelbuch {
   enabled = false;
   /** Reports no older than this many days are shown. */
@@ -214,8 +230,8 @@ export class Gipfelbuch {
       });
       this.markers.push(new maplibregl.Marker({ element, anchor: 'bottom', opacityWhenCovered: '0.35' }).setLngLat(newest.at).addTo(this.map));
     }
-    const refreshed = Math.max(0, Math.round((Date.now() - new Date(data.updated).getTime()) / DAY));
-    this.onHint(`${shown.length} report${shown.length === 1 ? '' : 's'} · list refreshed ${refreshed === 0 ? 'today' : refreshed === 1 ? 'yesterday' : `${refreshed} days ago`}`);
+    const stamp = formatLastUpdate(data.updated);
+    this.onHint(`${shown.length} report${shown.length === 1 ? '' : 's'}${stamp ? ` · last update ${stamp}` : ''}`);
   }
 
   private open(reports: Report[]): void {

@@ -5,7 +5,7 @@ import * as maplibregl from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { groundBounds } from '../viewport';
 import { h } from '../ui/dom';
-import { ageInDays, pinForeground } from './gipfelbuch';
+import { ageInDays, formatLastUpdate, pinForeground } from './gipfelbuch';
 import type { Legend } from './slf';
 
 const DATA = './data/skitour.json';
@@ -202,8 +202,8 @@ export class SkitourReports {
       this.markers.set(key, new maplibregl.Marker({ element: btn }).setLngLat(latest.at).addTo(this.map));
     }
 
-    const stamp = this.updated ? ` · updated ${this.updated.slice(0, 10)}` : '';
-    this.onHint(`${filtered.length} Skitour.fr outing${filtered.length === 1 ? '' : 's'} in view${stamp}`);
+    const stamp = this.updated ? formatLastUpdate(this.updated) : '';
+    this.onHint(`${filtered.length} Skitour.fr outing${filtered.length === 1 ? '' : 's'} in view${stamp ? ` · last update ${stamp}` : ''}`);
   }
 
   private openPopup(items: SkitourOuting[]): void {

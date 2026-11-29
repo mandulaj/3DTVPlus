@@ -14,7 +14,7 @@ import { MODES, controlPoints, cumulativeTimes, type Mode } from './routeMath';
 import { ANGLES, GRADES, SPEEDS, angleColour, buildGpx, gradeColour } from './plannerExport';
 import { ASPECT_DIRS, ASPECT_HEX } from './layers/topoOverlays';
 import { fetchRouteMeteo, meteoColorHex, METEO_MODELS, type MeteoModel, type RouteMeteoSample } from './layers/meteoOverlay';
-import { analyzeRouteSamples, aspectFromGradient, checkWildlifeZones, computeDailySunHours, computeRouteSunlit, solarIncidence, SUN_HOURS_STEPS, sunHoursColour, type Aspect } from './routeAnalysis';
+import { analyzeRouteSamples, aspectFromGradient, checkWildlifeHits, computeDailySunHours, computeRouteSunlit, extractContiguousRuns, solarIncidence, SUN_HOURS_STEPS, sunHoursColour, type Aspect } from './routeAnalysis';
 import { FlyoverController } from './flyover';
 import { h, toast } from './ui/dom';
 
@@ -52,6 +52,7 @@ const OSM_SNAP_MIN_METRES = 40;
 const PREVIEW = 'plan-preview';
 const GRADE = 'plan-grade';
 const SELECT = 'plan-select';
+const HAZARD_HL = 'plan-hazard-hl';
 const ANGLE_REACH = 15; // metres either side of a point over which its slope is measured
 
 type ColourBy = 'auto' | 'gradient' | 'snow' | 'angle' | 'aspect' | 'danger' | 'sun' | 'sun-day' | 'temp' | 'wind' | 'precip' | 'speed';
@@ -150,7 +151,9 @@ export class Planner {
   /** `angle`: terrain steepness in degrees at each sample (empty if unknown). */
   private profile: { coords: Point[]; distance: number[]; height: number[]; terrain: number[]; angle: number[]; dzdx: number[]; dzdy: number[]; aspect: Aspect[]; recEle: number[] | null; time: (number | null)[] | null } | null = null;
   private wildlifeZones: string[] = [];
+  private wildlifeHitIndices: number[] = [];
   private wildlifeAbort: AbortController | null = null;
+  private hazardHighlight: 'steep' | 'wildlife' | 'sun' | null = null;
   private sunlitMask: boolean[] | null = null;
   private sunlitKey = '';
   private sunlitToken = 0;
@@ -270,12 +273,19 @@ export class Planner {
         if (!p || p.coords.length < 2) return toast('Add at least two points first.');
         this.flyover.start(
           p.coords,
-          (coord) => this.hover.setLngLat(coord).addTo(this.map),
+          (coord, fraction) => {
+            this.hover.setLngLat(coord).addTo(this.map);
+            this.showChartAtFraction(fraction);
+          },
           (playing, speed) => {
             this.flyBtn.textContent = playing ? '⏹ Stop' : '▶ Flyover';
             this.flySpeedBtn.hidden = !playing;
             this.flySpeedBtn.textContent = `${speed}×`;
-            if (!playing) this.hover.remove();
+            if (!playing) {
+              this.hover.remove();
+              this.chart.querySelector('.plan-cursor')?.setAttribute('visibility', 'hidden');
+              this.readout.textContent = '';
+            }
           },
         );
       },
@@ -514,6 +524,11 @@ export class Planner {
     document.body.classList.remove('planner-open');
     this.map.doubleClickZoom.enable();
     this.flyover.stop();
+    this.wildlifeZones = [];
+    this.wildlifeHitIndices = [];
+    this.hazardHighlight = null;
+    (this.map.getSource(HAZARD_HL) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
+    if (this.map.getLayer(HAZARD_HL)) this.map.setLayoutProperty(HAZARD_HL, 'visibility', 'none');
     this.wildlifeAbort?.abort();
     this.hover.remove();
     this.restoreHoverView();
@@ -535,6 +550,9 @@ export class Planner {
       // Part of the route selected on the profile: a wide band under the line.
       this.map.addSource(SELECT, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       this.map.addLayer({ ...line, id: SELECT, source: SELECT, paint: { 'line-color': '#ffd60a', 'line-width': 16, 'line-opacity': 0.75 } }, `${LINE}-casing`);
+      // Highlighted hazard/sun sections when clicking a warning bubble.
+      this.map.addSource(HAZARD_HL, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      this.map.addLayer({ ...line, id: HAZARD_HL, source: HAZARD_HL, paint: { 'line-color': ['coalesce', ['get', 'colour'], '#facc15'], 'line-width': 15, 'line-opacity': 0.85 } }, `${LINE}-casing`);
       // The same line cut into stretches coloured by steepness ("Gradient" option).
       this.map.addSource(GRADE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       this.map.addLayer({ ...line, id: GRADE, source: GRADE, paint: { 'line-color': ['get', 'colour'], 'line-width': 4.5 } }, SLOT.plan);
@@ -542,7 +560,7 @@ export class Planner {
       this.map.addSource(PREVIEW, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       this.map.addLayer({ id: PREVIEW, type: 'line', source: PREVIEW, layout: { 'line-join': 'round' }, paint: { 'line-color': COLOUR, 'line-width': 3, 'line-dasharray': [1.2, 1.6] } }, SLOT.plan);
     }
-    for (const id of [LINE, `${LINE}-casing`, GRADE, SELECT, PREVIEW]) this.map.setLayoutProperty(id, 'visibility', 'visible');
+    for (const id of [LINE, `${LINE}-casing`, GRADE, SELECT, HAZARD_HL, PREVIEW]) this.map.setLayoutProperty(id, 'visibility', 'visible');
     for (const point of this.points) point.marker.addTo(this.map);
     this.changed();
   }
@@ -1056,17 +1074,22 @@ export class Planner {
       this.selection = null;
       this.zoom = null;
       this.wildlifeZones = [];
+      this.wildlifeHitIndices = [];
+      this.hazardHighlight = null;
+      (this.map.getSource(HAZARD_HL) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
       this.wildlifeAbort?.abort();
       const wAbort = (this.wildlifeAbort = new AbortController());
-      void checkWildlifeZones(coords, wAbort.signal).then((zones) => {
+      void checkWildlifeHits(coords, wAbort.signal).then(({ names, hitIndices }) => {
         if (token !== this.profileToken || wAbort.signal.aborted) return;
-        this.wildlifeZones = zones;
+        this.wildlifeZones = names;
+        this.wildlifeHitIndices = hitIndices;
         this.renderHazards();
       });
     } catch (error) {
       if (token !== this.profileToken) return;
       this.profile = { coords, distance, height: [], terrain: [], angle: [], dzdx: [], dzdy: [], aspect: [], recEle, time };
       this.wildlifeZones = [];
+      this.wildlifeHitIndices = [];
       toast(`Elevation profile unavailable: ${(error as Error).message}`);
     }
     this.render();
@@ -1515,20 +1538,7 @@ export class Planner {
         return v === null || v === undefined || v < PAUSE_SPEED ? NEUTRAL : SPEEDS.find(([upTo]) => v / typical < upTo)![1];
       };
     } else if (mode === 'sun') {
-      const key = this.useStartTime
-        ? `${this.profileToken}:eta:${baseDate.getFullYear()}-${baseDate.getMonth()}-${baseDate.getDate()}:${this.startTimeInput.value}:${this.mode}:${this.speeds[this.mode]}`
-        : `${this.profileToken}:${Math.floor(baseDate.getTime() / 60000)}`;
-      if (this.sunlitKey !== key) {
-        this.sunlitKey = key;
-        this.sunlitMask = null;
-        const tok = ++this.sunlitToken;
-        void computeRouteSunlit(p.coords, p.terrain, p.dzdx, p.dzdy, this.useStartTime ? etaMs : baseDate).then((mask) => {
-          if (tok !== this.sunlitToken || this.sunlitKey !== key) return;
-          this.sunlitMask = mask;
-          this.render();
-        });
-      }
-      const mask = this.sunlitMask;
+      const mask = this.ensureSunlitMask(p, baseDate, etaMs);
       colourAt = (i) => {
         const t = this.useStartTime ? new Date(etaMs[i]) : baseDate;
         const lit = mask ? mask[i] : solarIncidence(p.coords[i][0], p.coords[i][1], p.dzdx[i] ?? 0, p.dzdy[i] ?? 0, t) > 0.04;
@@ -1711,16 +1721,111 @@ export class Planner {
     return cumSec.map((sec) => startMs + sec * 1000);
   }
 
+  private ensureSunlitMask(p: NonNullable<Planner['profile']>, baseDate: Date, etaMs: number[]): boolean[] | null {
+    const key = this.useStartTime
+      ? `${this.profileToken}:eta:${baseDate.getFullYear()}-${baseDate.getMonth()}-${baseDate.getDate()}:${this.startTimeInput.value}:${this.mode}:${this.speeds[this.mode]}`
+      : `${this.profileToken}:${Math.floor(baseDate.getTime() / 60000)}`;
+    if (this.sunlitKey !== key) {
+      this.sunlitKey = key;
+      this.sunlitMask = null;
+      const tok = ++this.sunlitToken;
+      void computeRouteSunlit(p.coords, p.terrain, p.dzdx, p.dzdy, this.useStartTime ? etaMs : baseDate).then((mask) => {
+        if (tok !== this.sunlitToken || this.sunlitKey !== key) return;
+        this.sunlitMask = mask;
+        this.render();
+      });
+    }
+    return this.sunlitMask && this.sunlitMask.length === p.coords.length ? this.sunlitMask : null;
+  }
+
+  private toggleHazardHighlight(kind: 'steep' | 'wildlife' | 'sun', sunlit: boolean[]): void {
+    const next = this.hazardHighlight === kind ? null : kind;
+    this.hazardHighlight = next;
+    if (next === 'steep' && this.colourBy !== 'angle') {
+      this.colourBy = 'angle';
+      this.colourSelect.value = 'angle';
+    } else if (next === 'sun' && this.colourBy !== 'sun') {
+      this.colourBy = 'sun';
+      this.colourSelect.value = 'sun';
+      this.options.requestSun?.();
+    }
+    this.render();
+    this.drawHazardHighlight(sunlit, next !== null);
+  }
+
+  private drawHazardHighlight(sunlit: boolean[], fly: boolean): void {
+    const src = this.map.getSource(HAZARD_HL) as GeoJSONSource | undefined;
+    const p = this.profile;
+    for (const old of this.chart.querySelectorAll('.plan-hazard-band')) old.remove();
+    if (!src || !p || !this.opened || !this.hazardHighlight) {
+      src?.setData({ type: 'FeatureCollection', features: [] });
+      return;
+    }
+    let mask: boolean[] = [];
+    let colour = '#facc15';
+    if (this.hazardHighlight === 'steep') {
+      mask = p.angle.map((a) => a >= 30);
+      colour = '#facc15';
+    } else if (this.hazardHighlight === 'wildlife') {
+      const step = Math.max(1, Math.floor(p.coords.length / 8));
+      mask = p.coords.map((_, i) => this.wildlifeHitIndices.some((hit) => Math.abs(i - hit) <= step));
+      colour = '#f59e0b';
+    } else if (this.hazardHighlight === 'sun') {
+      mask = sunlit;
+      colour = '#fbbf24';
+    }
+    const runs = extractContiguousRuns(p.coords, mask);
+    src.setData({
+      type: 'FeatureCollection',
+      features: runs.map((coordinates) => ({
+        type: 'Feature',
+        properties: { colour },
+        geometry: { type: 'LineString', coordinates },
+      })),
+    });
+
+    // Mirror each highlighted section onto the elevation profile chart.
+    let runStart = -1;
+    for (let i = 0; i <= mask.length; i++) {
+      if (i < mask.length && mask[i]) {
+        if (runStart < 0) runStart = Math.max(0, i - 1);
+      } else if (runStart >= 0) {
+        const runEnd = Math.min(p.distance.length - 1, i === runStart + 1 ? i : i - 1);
+        const left = Math.max(0, this.percent(p.distance[runStart]));
+        const right = Math.min(100, this.percent(p.distance[runEnd]));
+        if (right > left) {
+          const band = h('div', { class: 'plan-hazard-band' });
+          band.style.left = `${left}%`;
+          band.style.width = `${Math.max(0.5, right - left)}%`;
+          this.chart.append(band);
+        }
+        runStart = -1;
+      }
+    }
+
+    if (fly && runs.length) {
+      const bounds = new maplibregl.LngLatBounds();
+      for (const run of runs) for (const pt of run) bounds.extend(pt);
+      if (!bounds.isEmpty()) this.map.fitBounds(bounds, { padding: 90, maxZoom: 15, duration: 500 });
+    }
+  }
+
   private renderHazards(): void {
     const p = this.profile;
     if (!p || !p.angle.length) {
       this.hazards.hidden = true;
+      (this.map.getSource(HAZARD_HL) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
       return;
     }
     const when = this.options.sunTime?.() ?? new Date();
-    const sunlit = this.sunlitMask && this.sunlitMask.length === p.coords.length
-      ? this.sunlitMask
-      : p.coords.map((c, i) => solarIncidence(c[0], c[1], p.dzdx[i] ?? 0, p.dzdy[i] ?? 0, when) > 0.04);
+    const etaMs = this.computeSampleTimes(p, when);
+    const mask = this.ensureSunlitMask(p, when, etaMs);
+    const sunlit =
+      mask ??
+      p.coords.map((c, i) => {
+        const t = this.useStartTime ? new Date(etaMs[i]) : when;
+        return solarIncidence(c[0], c[1], p.dzdx[i] ?? 0, p.dzdy[i] ?? 0, t) > 0.04;
+      });
     const summary = analyzeRouteSamples(p.distance, p.angle, p.aspect, sunlit);
     const badges: HTMLElement[] = [];
     const steepTotal = summary.steep30m + summary.steep35m + summary.steep40m;
@@ -1730,24 +1835,88 @@ export class Planner {
         summary.steep35m >= 30 ? `${summary.steep35m} m 35–40°` : '',
         summary.steep30m >= 30 ? `${summary.steep30m} m 30–35°` : '',
       ].filter(Boolean);
-      const asp = summary.cruxAspects.length ? ` (${summary.cruxAspects.join('/')})` : '';
-      badges.push(h('span', { class: `plan-badge ${summary.steep35m + summary.steep40m >= 50 ? 'warn' : 'info'}`, title: 'Ground steepness from elevation model (orientation only)' }, `⚠ Steep: ${parts.join(', ')}${asp}`));
+      const asp = summary.cruxAspects.length ? `Aspects: ${summary.cruxAspects.join(' / ')}` : '';
+      const details = [
+        h('b', {}, 'Steep sections'),
+        h('div', {}, parts.join(' · ')),
+        ...(asp ? [h('div', { class: 'muted' }, asp)] : []),
+        h('div', { class: 'muted' }, 'Click to highlight on map · orientation only'),
+      ];
+      badges.push(
+        h(
+          'span',
+          {
+            class: `plan-badge warn plan-badge-bubble${this.hazardHighlight === 'steep' ? ' active' : ''}`,
+            tabindex: '0',
+            role: 'button',
+            'aria-pressed': String(this.hazardHighlight === 'steep'),
+            'aria-label': `Steep sections: ${parts.join(', ')}`,
+            onclick: () => this.toggleHazardHighlight('steep', sunlit),
+          },
+          '⚠ Steep',
+          h('span', { class: 'plan-badge-pop' }, ...details),
+        ),
+      );
     }
     if (this.wildlifeZones.length) {
-      badges.push(h('span', { class: 'plan-badge warn', title: `Crosses: ${this.wildlifeZones.join(', ')}` }, `🦌 Wildlife quiet zone (${this.wildlifeZones.length})`));
+      badges.push(
+        h(
+          'span',
+          {
+            class: `plan-badge warn plan-badge-bubble${this.hazardHighlight === 'wildlife' ? ' active' : ''}`,
+            tabindex: '0',
+            role: 'button',
+            'aria-pressed': String(this.hazardHighlight === 'wildlife'),
+            'aria-label': `Wildlife quiet zone: ${this.wildlifeZones.join(', ')}`,
+            onclick: () => this.toggleHazardHighlight('wildlife', sunlit),
+          },
+          `🦌 Wildlife (${this.wildlifeZones.length})`,
+          h('span', { class: 'plan-badge-pop' }, h('b', {}, 'Wildlife quiet zones'), h('div', {}, this.wildlifeZones.join(', ')), h('div', { class: 'muted' }, 'Click to highlight on map')),
+        ),
+      );
     }
-    badges.push(h('span', { class: 'plan-badge muted-badge', title: 'Share of route in direct sun at the selected sun time' }, `☀ ${summary.sunlitPct}% sunlit`));
+    badges.push(
+      h(
+        'span',
+        {
+          class: `plan-badge muted-badge plan-badge-bubble${this.hazardHighlight === 'sun' ? ' active' : ''}`,
+          tabindex: '0',
+          role: 'button',
+          'aria-pressed': String(this.hazardHighlight === 'sun'),
+          title: 'Click to highlight sunlit sections on the map',
+          onclick: () => this.toggleHazardHighlight('sun', sunlit),
+        },
+        `☀ ${summary.sunlitPct}% sunlit`,
+      ),
+    );
     this.hazards.replaceChildren(...badges);
     this.hazards.hidden = !badges.length;
+    this.drawHazardHighlight(sunlit, false);
   }
 
-  private onChartHover(event: MouseEvent): void {
+  private showChartAtFraction(routeFraction: number): void {
     const p = this.profile;
     const svg = this.chart.querySelector('svg');
     if (!p?.height.length || !svg) return;
+    const total = p.distance[p.distance.length - 1] || 0;
+    const dist = Math.max(0, Math.min(total, routeFraction * total));
+    const pct = this.percent(dist);
+    const cursor = svg.querySelector('.plan-cursor');
+    if (!cursor) return;
+    if (pct < 0 || pct > 100) {
+      cursor.setAttribute('visibility', 'hidden');
+      this.readout.textContent = '';
+      return;
+    }
+    const i = this.indexAt(dist);
+    const fraction = pct / 100;
+    this.updateChartCursor(svg, i, fraction);
+  }
+
+  private updateChartCursor(svg: SVGSVGElement, i: number, fraction: number): void {
+    const p = this.profile;
+    if (!p?.height.length) return;
     const box = svg.getBoundingClientRect();
-    const fraction = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
-    const i = this.indexAt(this.distanceAt(event, box));
     const cursor = svg.querySelector('.plan-cursor')!;
     cursor.setAttribute('x1', String(fraction * 1000));
     cursor.setAttribute('x2', String(fraction * 1000));
@@ -1776,6 +1945,16 @@ export class Planner {
     const row = this.readoutRow.getBoundingClientRect();
     const half = readout.offsetWidth / 2;
     readout.style.left = `${Math.min(row.width - half, Math.max(half, box.left - row.left + fraction * box.width))}px`;
+  }
+
+  private onChartHover(event: MouseEvent): void {
+    const p = this.profile;
+    const svg = this.chart.querySelector('svg');
+    if (!p?.height.length || !svg) return;
+    const box = svg.getBoundingClientRect();
+    const fraction = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+    const i = this.indexAt(this.distanceAt(event, box));
+    this.updateChartCursor(svg, i, fraction);
     this.hover.setLngLat(p.coords[i]).addTo(this.map);
     this.followHoverPoint(p.coords[i], p.coords);
   }

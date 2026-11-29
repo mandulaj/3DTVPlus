@@ -5,12 +5,15 @@ import type * as maplibregl from 'maplibre-gl';
 import type { CanvasSource } from 'maplibre-gl';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
+import { CLOUD_HOURLY_FIELDS, CLOUD_LEVELS, Cloud3DLayer, resolveCloudProfile } from './cloud3d';
 import type { Legend } from './slf';
 
 const API = 'https://api.open-meteo.com/v1/forecast';
 const SOURCE_ID = 'meteo-overlay';
 const LAYER_ID = 'meteo-overlay';
-const GRID = 7; // 7x7 = 49 points in a single batch HTTP request
+const GRID = 5; // 5x5 = 25 points (keeps Open-Meteo free-tier weight low)
+const CLOUD_GRID = 3; // 3x3 = 9 points × 6 pressure levels (bilinear + FBM noise in WebGL)
+const CACHE_TTL_MS = 20 * 60_000;
 const CANVAS_SIZE = 320;
 
 export const METEO_MODELS = {
@@ -26,7 +29,7 @@ export const METEO_VARS = {
   temperature_2m: { name: 'Temperature (2 m)', unit: '°C' },
   wind_speed_10m: { name: 'Wind speed (10 m)', unit: 'km/h' },
   precipitation: { name: 'Precipitation', unit: 'mm/h' },
-  cloud_cover: { name: 'Cloud cover', unit: '%' },
+  cloud_cover: { name: '3D Clouds (altitude)', unit: '%' },
 } as const;
 export type MeteoVar = keyof typeof METEO_VARS;
 
@@ -108,6 +111,7 @@ export function meteoLegend(variable: MeteoVar, model: MeteoModel, timeLabel?: s
 
 interface GridCache {
   key: string;
+  fetched: number;
   bounds: [west: number, south: number, east: number, north: number];
   times: number[]; // epoch ms per forecast hour
   temp: number[][]; // [cellIndex][hourIndex]
@@ -115,6 +119,22 @@ interface GridCache {
   windDir: number[][];
   precip: number[][];
   cloud: number[][];
+}
+
+interface CloudGridCache {
+  key: string;
+  fetched: number;
+  bounds: [west: number, south: number, east: number, north: number];
+  times: number[];
+  hourly: Record<string, (number | null)[] | undefined>[];
+}
+
+function coversViewport(cached: [number, number, number, number], view: { west: number; south: number; east: number; north: number }): boolean {
+  const [w, s, e, n] = cached;
+  if (view.west < w || view.east > e || view.south < s || view.north > n) return false;
+  // Also re-fetch if user zoomed way in (>4× smaller span than cached box) so resolution stays crisp.
+  const spanRatio = Math.max((e - w) / Math.max(0.02, view.east - view.west), (n - s) / Math.max(0.02, view.north - view.south));
+  return spanRatio <= 4;
 }
 
 export class MeteoOverlay {
@@ -128,7 +148,10 @@ export class MeteoOverlay {
 
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
+  private cloud3d: Cloud3DLayer;
   private grid: GridCache | null = null;
+  private cloudGrid: CloudGridCache | null = null;
+  private cooldownUntil = 0;
   private timer: number | undefined;
   private request = 0;
   private abort: AbortController | null = null;
@@ -139,6 +162,8 @@ export class MeteoOverlay {
     this.canvas.width = CANVAS_SIZE;
     this.canvas.height = CANVAS_SIZE;
     this.ctx = this.canvas.getContext('2d')!;
+    this.cloud3d = new Cloud3DLayer(map);
+    this.cloud3d.setOpacity(this.opacity);
     map.on('moveend', () => {
       if (this.variable) this.schedule();
     });
@@ -152,10 +177,18 @@ export class MeteoOverlay {
       this.onLegend('meteo', null);
       this.onHint(null);
       if (this.map.getLayer(LAYER_ID)) this.map.setLayoutProperty(LAYER_ID, 'visibility', 'none');
+      this.cloud3d.setVisible(false);
       return;
     }
-    if (this.map.getLayer(LAYER_ID)) this.map.setLayoutProperty(LAYER_ID, 'visibility', 'visible');
-    if (this.grid) this.draw();
+    if (variable === 'cloud_cover') {
+      if (this.map.getLayer(LAYER_ID)) this.map.setLayoutProperty(LAYER_ID, 'visibility', 'none');
+      this.cloud3d.setVisible(true);
+      if (this.cloudGrid) this.drawClouds3D();
+    } else {
+      this.cloud3d.setVisible(false);
+      if (this.map.getLayer(LAYER_ID)) this.map.setLayoutProperty(LAYER_ID, 'visibility', 'visible');
+      if (this.grid) this.draw();
+    }
     this.schedule(0);
   }
 
@@ -163,38 +196,53 @@ export class MeteoOverlay {
     if (this.model === model) return;
     this.model = model;
     this.grid = null;
+    this.cloudGrid = null;
     if (this.variable) this.schedule(0);
   }
 
   setHourOffset(hours: number): void {
     this.hourOffset = Math.max(0, Math.min(72, Math.round(hours)));
-    if (this.variable && this.grid) this.draw();
+    if (this.variable === 'cloud_cover') {
+      if (this.cloudGrid) this.drawClouds3D();
+    } else if (this.variable && this.grid) {
+      this.draw();
+    }
   }
 
   setOpacity(opacity: number): void {
     this.opacity = opacity;
     if (this.map.getLayer(LAYER_ID)) this.map.setPaintProperty(LAYER_ID, 'raster-opacity', opacity);
+    this.cloud3d.setOpacity(opacity);
   }
 
-  private schedule(delay = 350): void {
+  private schedule(delay = 900): void {
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => void this.load(), delay);
   }
 
   private async load(): Promise<void> {
     if (!this.variable) return;
+    if (this.variable === 'cloud_cover') {
+      await this.loadClouds3D();
+      return;
+    }
     const b = groundBounds(this.map, 90);
-    const padLng = Math.max(0.05, (b.east - b.west) * 0.15);
-    const padLat = Math.max(0.05, (b.north - b.south) * 0.15);
+    if (this.grid && Date.now() - this.grid.fetched < CACHE_TTL_MS && this.grid.key.startsWith(`${this.model}:`) && coversViewport(this.grid.bounds, b)) {
+      this.draw();
+      return;
+    }
+    if (Date.now() < this.cooldownUntil) {
+      const secs = Math.ceil((this.cooldownUntil - Date.now()) / 1000);
+      this.onHint(`Open-Meteo rate limit — retrying in ${secs}s`);
+      return;
+    }
+    const padLng = Math.max(0.12, (b.east - b.west) * 0.35);
+    const padLat = Math.max(0.12, (b.north - b.south) * 0.35);
     const west = b.west - padLng;
     const east = b.east + padLng;
     const south = Math.max(-80, b.south - padLat);
     const north = Math.min(80, b.north + padLat);
     const key = `${this.model}:${west.toFixed(1)},${south.toFixed(1)},${east.toFixed(1)},${north.toFixed(1)}`;
-    if (this.grid?.key === key) {
-      this.draw();
-      return;
-    }
 
     const token = ++this.request;
     this.abort?.abort();
@@ -215,14 +263,18 @@ export class MeteoOverlay {
     const q = new URLSearchParams({
       latitude: lats.join(','),
       longitude: lngs.join(','),
-      hourly: 'temperature_2m,wind_speed_10m,wind_direction_10m,precipitation,cloud_cover',
-      forecast_days: '4',
+      hourly: 'temperature_2m,wind_speed_10m,wind_direction_10m,precipitation',
+      forecast_days: '3',
       timezone: 'UTC',
     });
     if (this.model !== 'best_match') q.set('models', this.model);
 
     try {
       const res = await fetch(`${API}?${q}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+      if (res.status === 429) {
+        this.cooldownUntil = Date.now() + 60_000;
+        throw new Error('Open-Meteo rate limit (HTTP 429) — wait ~1 min');
+      }
       if (!res.ok) throw new Error(`Meteo API: HTTP ${res.status}`);
       const raw = await res.json();
       if (token !== this.request || !this.variable) return;
@@ -231,6 +283,7 @@ export class MeteoOverlay {
       const times = ((list[0].hourly?.time ?? []) as string[]).map((t) => Date.parse(t.endsWith('Z') ? t : `${t}Z`));
       this.grid = {
         key,
+        fetched: Date.now(),
         bounds: [west, south, east, north],
         times,
         temp: list.map((p) => p.hourly?.temperature_2m ?? []),
@@ -359,6 +412,122 @@ export class MeteoOverlay {
 
     const whenLabel = new Date(g.times[hIdx]).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
     this.onLegend('meteo', meteoLegend(variable, this.model, whenLabel));
+  }
+
+  private async loadClouds3D(): Promise<void> {
+    const b = groundBounds(this.map, 90);
+    if (
+      this.cloudGrid &&
+      Date.now() - this.cloudGrid.fetched < CACHE_TTL_MS &&
+      this.cloudGrid.key.startsWith(`c3d:${this.model}:`) &&
+      coversViewport(this.cloudGrid.bounds, b)
+    ) {
+      this.drawClouds3D();
+      return;
+    }
+    if (Date.now() < this.cooldownUntil) {
+      const secs = Math.ceil((this.cooldownUntil - Date.now()) / 1000);
+      this.onHint(`Open-Meteo rate limit — retrying in ${secs}s`);
+      return;
+    }
+    const padLng = Math.max(0.15, (b.east - b.west) * 0.4);
+    const padLat = Math.max(0.15, (b.north - b.south) * 0.4);
+    const west = b.west - padLng;
+    const east = b.east + padLng;
+    const south = Math.max(-80, b.south - padLat);
+    const north = Math.min(80, b.north + padLat);
+    const key = `c3d:${this.model}:${west.toFixed(1)},${south.toFixed(1)},${east.toFixed(1)},${north.toFixed(1)}`;
+
+    const token = ++this.request;
+    this.abort?.abort();
+    const controller = (this.abort = new AbortController());
+    this.onHint(`Loading 3D ${METEO_MODELS[this.model].name} clouds…`);
+
+    const lats: string[] = [];
+    const lngs: string[] = [];
+    for (let r = 0; r < CLOUD_GRID; r++) {
+      const lat = north - ((north - south) * r) / (CLOUD_GRID - 1);
+      for (let c = 0; c < CLOUD_GRID; c++) {
+        const lng = west + ((east - west) * c) / (CLOUD_GRID - 1);
+        lats.push(lat.toFixed(4));
+        lngs.push(lng.toFixed(4));
+      }
+    }
+
+    const q = new URLSearchParams({
+      latitude: lats.join(','),
+      longitude: lngs.join(','),
+      hourly: CLOUD_HOURLY_FIELDS.join(','),
+      forecast_days: '3',
+      timezone: 'UTC',
+    });
+    if (this.model !== 'best_match') q.set('models', this.model);
+
+    try {
+      const res = await fetch(`${API}?${q}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+      if (res.status === 429) {
+        this.cooldownUntil = Date.now() + 60_000;
+        throw new Error('Open-Meteo rate limit (HTTP 429) — wait ~1 min');
+      }
+      if (!res.ok) throw new Error(`3D Cloud API: HTTP ${res.status}`);
+      const raw = await res.json();
+      if (token !== this.request || this.variable !== 'cloud_cover') return;
+      const list = Array.isArray(raw) ? raw : [raw];
+      if (list.length !== CLOUD_GRID * CLOUD_GRID) throw new Error('Unexpected 3D cloud grid size');
+      const times = ((list[0].hourly?.time ?? []) as string[]).map((t) => Date.parse(t.endsWith('Z') ? t : `${t}Z`));
+      this.cloudGrid = {
+        key,
+        fetched: Date.now(),
+        bounds: [west, south, east, north],
+        times,
+        hourly: list.map((p) => p.hourly ?? {}),
+      };
+      this.onHint(null);
+      this.drawClouds3D();
+    } catch (err) {
+      if (token !== this.request || (err as Error).name === 'AbortError') return;
+      this.onHint(null);
+      this.onError((err as Error).message);
+    }
+  }
+
+  private drawClouds3D(): void {
+    const g = this.cloudGrid;
+    if (!g || !g.times.length) return;
+    const targetMs = Date.now() + this.hourOffset * 3600_000;
+    let hIdx = 0;
+    let bestDiff = Infinity;
+    for (let i = 0; i < g.times.length; i++) {
+      const diff = Math.abs(g.times[i] - targetMs);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        hIdx = i;
+      }
+    }
+
+    const cellCount = CLOUD_GRID * CLOUD_GRID;
+    const levels = CLOUD_LEVELS.map(() => new Float32Array(cellCount));
+    for (let cell = 0; cell < cellCount; cell++) {
+      const profile = resolveCloudProfile(g.hourly[cell], hIdx);
+      for (let lvl = 0; lvl < CLOUD_LEVELS.length; lvl++) {
+        levels[lvl][cell] = profile[lvl];
+      }
+    }
+
+    this.cloud3d.setVolume({ bounds: g.bounds, gridSize: CLOUD_GRID, levels });
+    this.cloud3d.setVisible(true);
+
+    const whenLabel = new Date(g.times[hIdx]).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    this.onLegend('meteo', {
+      title: `3D Clouds (${METEO_MODELS[this.model].name})`,
+      subtitle: `${whenLabel} · 500 m – 9.2 km AMSL`,
+      unit: '%',
+      entries: [
+        { color: 'rgb(148,163,184)', label: 'Low stratus (0.5–2 km)' },
+        { color: 'rgb(203,213,225)', label: 'Mid clouds (3–5.6 km)' },
+        { color: 'rgb(241,245,249)', label: 'High cirrus (7.2–9.2 km)' },
+      ],
+    });
   }
 }
 

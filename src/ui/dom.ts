@@ -36,14 +36,98 @@ export function toast(message: string, kind: 'error' | 'info' = 'error'): void {
   toastTimer = window.setTimeout(() => el.classList.remove('show'), 5000);
 }
 
-/** A small (i) that shows an explanation on hover, focus or tap, instead of text taking up room. */
-export function info(text: string): HTMLElement {
-  const el = h('span', { class: 'info', tabindex: '0', role: 'note', 'aria-label': text, 'data-tip': text }, 'ⓘ');
-  // Inside a label or a section heading a click must not also tick the box or fold the section.
+export interface InfoLink {
+  label: string;
+  href: string;
+}
+
+let activeTip: HTMLElement | null = null;
+let activeAnchor: HTMLElement | null = null;
+let pinned = false;
+let hideTimer: number | undefined;
+
+function closeInfoPop(): void {
+  clearTimeout(hideTimer);
+  activeTip?.remove();
+  activeTip = null;
+  activeAnchor?.classList.remove('open');
+  activeAnchor = null;
+  pinned = false;
+}
+
+function showInfoPop(anchor: HTMLElement, text: string, links: InfoLink[], pin: boolean): void {
+  clearTimeout(hideTimer);
+  if (activeAnchor === anchor && activeTip) {
+    if (pin) pinned = true;
+    return;
+  }
+  closeInfoPop();
+  pinned = pin;
+  activeAnchor = anchor;
+  anchor.classList.add('open');
+
+  const safeLinks = links.filter((l) => /^https?:\/\//i.test(l.href));
+  const pop = h(
+    'div',
+    { class: 'info-pop', role: 'tooltip' },
+    h('div', { class: 'info-pop-text' }, text),
+    safeLinks.length
+      ? h(
+          'div',
+          { class: 'info-pop-links' },
+          ...safeLinks.map((l) => h('a', { href: l.href, target: '_blank', rel: 'noopener' }, `${l.label} ↗`)),
+        )
+      : null,
+  );
+  pop.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+  pop.addEventListener('pointerleave', () => {
+    if (!pinned) hideTimer = window.setTimeout(closeInfoPop, 180);
+  });
+  document.body.append(pop);
+  activeTip = pop;
+
+  // Position beside/below the (i) icon, clamped inside the viewport so it is never clipped.
+  const a = anchor.getBoundingClientRect();
+  const pw = pop.offsetWidth;
+  const ph = pop.offsetHeight;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let left = a.right + 8;
+  if (left + pw > vw - 8) left = Math.max(8, a.left - pw - 8);
+  if (left + pw > vw - 8) left = Math.max(8, vw - pw - 8);
+  let top = a.top - 4;
+  if (top + ph > vh - 8) top = Math.max(8, vh - ph - 8);
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', (e) => {
+    if (!activeTip) return;
+    const t = e.target as Node;
+    if (activeTip.contains(t) || activeAnchor?.contains(t)) return;
+    closeInfoPop();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activeTip) closeInfoPop();
+  });
+}
+
+/** A small (i) that shows an explanation bubble (with optional clickable links) on hover, focus or tap. */
+export function info(text: string, links: InfoLink[] = []): HTMLElement {
+  const el = h('span', { class: 'info', tabindex: '0', role: 'button', 'aria-label': text }, 'ⓘ');
+  el.addEventListener('pointerenter', () => {
+    if (!pinned) showInfoPop(el, text, links, false);
+  });
+  el.addEventListener('pointerleave', () => {
+    if (!pinned) hideTimer = window.setTimeout(closeInfoPop, 200);
+  });
+  el.addEventListener('focus', () => showInfoPop(el, text, links, false));
   el.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    el.focus();
+    if (activeAnchor === el && pinned) closeInfoPop();
+    else showInfoPop(el, text, links, true);
   });
   return el;
 }

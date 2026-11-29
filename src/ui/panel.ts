@@ -1,5 +1,6 @@
 import type * as maplibregl from 'maplibre-gl';
 import { CATALOG, KEY_PROVIDERS, byId, defaultParam, type KeyProvider, type LayerDef } from '../layers/catalog';
+import { layerMeta } from '../layers/layerInfo';
 import type { LayerManager } from '../layers/manager';
 import { SAC_DISCIPLINES, type SacDiscipline, type SacRoutes } from '../layers/sac';
 import type { Skitourenguru } from '../layers/skitourenguru';
@@ -112,6 +113,7 @@ export class Panel {
   private overlayRows = new Map<string, { extra: HTMLElement; checkbox: HTMLInputElement }[]>();
   private sections = new Map<string, HTMLDetailsElement>();
   private baseParamBox = h('div', { class: 'row-extra' });
+  private baseInfoSlot = h('span', {});
   private baseSelect!: HTMLSelectElement;
   private slfBox = h('div');
   private sacBoxes = new Map<SacDiscipline, HTMLInputElement>();
@@ -321,15 +323,41 @@ export class Panel {
       'weather',
       '🌤️ Weather & webcams',
       false,
-      h('label', { class: 'row' }, this.weatherBox, h('span', {}, 'Towns and summits in view'), info('Lowest and highest temperature, weather and strongest wind (km/h, arrow shows where it blows to) for the day chosen at the top of the map. Model forecast from Open-Meteo; in and around Switzerland from the MeteoSwiss ICON model. Summit values are for summit height.')),
-      h('label', { class: 'row' }, this.radarBox, h('span', {}, 'Precipitation radar (RainViewer, global)'), info('Global Doppler radar composite (past ~2 hours + short-term nowcast where available) with timeline scrubber and play loop.')),
+      h(
+        'label',
+        { class: 'row' },
+        this.weatherBox,
+        h('span', {}, 'Towns and summits in view'),
+        info(
+          'Lowest and highest temperature, weather and strongest wind (km/h, arrow shows where it blows to) for the day chosen at the top of the map. Model forecast from Open-Meteo; in and around Switzerland from the MeteoSwiss ICON model. Click any pill for the 72 h vertical cloud meteogram.',
+          [{ label: 'Open-Meteo', href: 'https://open-meteo.com' }, { label: 'MeteoSwiss', href: 'https://www.meteoswiss.admin.ch' }],
+        ),
+      ),
+      h(
+        'label',
+        { class: 'row' },
+        this.radarBox,
+        h('span', {}, 'Precipitation radar (RainViewer, global)'),
+        info('Global Doppler radar composite (past ~2 hours + short-term nowcast where available) with timeline scrubber and play loop.', [
+          { label: 'RainViewer', href: 'https://www.rainviewer.com' },
+        ]),
+      ),
       this.radarExtra,
       h('div', { class: 'group-title' }, 'Meteo map overlay (Windy-style)'),
       varSelect,
       modelSelect,
       meteoExtra,
       this.meteoHint,
-      h('label', { class: 'row' }, this.webcamBox, h('span', {}, 'Webcams'), info('Camera icons where a webcam is known; click one for a link to it. Without setup they come from OpenStreetMap (a stored copy for Switzerland and around; link only). With your own free Windy Webcams API key (Settings) they come from Windy, with a preview picture.')),
+      h(
+        'label',
+        { class: 'row' },
+        this.webcamBox,
+        h('span', {}, 'Webcams'),
+        info(
+          'Camera icons where a webcam is known; click one for a link to it. Without setup they come from OpenStreetMap (a stored copy for Switzerland and around; link only). With your own free Windy Webcams API key (Settings) they come from Windy, with a preview picture.',
+          [{ label: 'Windy Webcams API', href: 'https://api.windy.com' }, { label: 'OpenStreetMap', href: 'https://www.openstreetmap.org' }],
+        ),
+      ),
       this.webcamHint,
     );
   }
@@ -481,9 +509,24 @@ export class Panel {
       false,
       ...this.hutRow(),
       ...this.reportRow(),
-      h('label', { class: 'row' }, this.c2cOutingsBox, h('span', {}, '📝 Camptocamp live outings (FR/CH/IT/ES)'), info('Recent community condition reports from api.camptocamp.org in the current viewport.')),
+      h(
+        'label',
+        { class: 'row' },
+        this.c2cOutingsBox,
+        h('span', {}, '📝 Camptocamp live outings (FR/CH/IT/ES)'),
+        info('Recent community condition reports from api.camptocamp.org in the current viewport.', [{ label: 'Camptocamp.org', href: 'https://www.camptocamp.org' }]),
+      ),
       this.c2cOutingsHint,
-      h('label', { class: 'row' }, this.transitBox, h('span', {}, '🚆 Mountain transit stops (SBB/PostAuto)'), info('Public transport stops near the map centre (from zoom 11) with live departures, SBB timetable links, and one-click route start.')),
+      h(
+        'label',
+        { class: 'row' },
+        this.transitBox,
+        h('span', {}, '🚆 Mountain transit stops (SBB/PostAuto)'),
+        info('Public transport stops near the map centre (from zoom 11) with live departures, SBB timetable links, and one-click route start.', [
+          { label: 'SBB Timetable', href: 'https://www.sbb.ch' },
+          { label: 'transport.opendata.ch', href: 'https://transport.opendata.ch' },
+        ]),
+      ),
       this.transitHint,
     );
   }
@@ -494,7 +537,15 @@ export class Panel {
       '🌍 Global routes (live)',
       false,
       ...this.overlayRowsFor('global'),
-      h('label', { class: 'row' }, this.nzDocBox, h('span', {}, 'New Zealand DOC Tracks (live)'), info('Live hiking tracks from NZ Department of Conservation ArcGIS REST API (CC BY 4.0).')),
+      h(
+        'label',
+        { class: 'row' },
+        this.nzDocBox,
+        h('span', {}, 'New Zealand DOC Tracks (live)'),
+        info('Live hiking tracks from NZ Department of Conservation ArcGIS REST API (CC BY 4.0).', [
+          { label: 'NZ DOC', href: 'https://www.doc.govt.nz' },
+        ]),
+      ),
       this.nzDocHint,
     );
   }
@@ -595,7 +646,16 @@ export class Panel {
       '❄️ Snow & avalanches',
       true,
       this.slfBox,
-      h('label', { class: 'row' }, this.eawsBox, h('span', {}, 'Avalanche bulletin AT/IT (EAWS / Euregio)'), info('Live CAAMLv6 avalanche bulletin for Tyrol, South Tyrol and Trentino from avalanche.report (CC BY 4.0). Also feeds route planner danger colouring.')),
+      h(
+        'label',
+        { class: 'row' },
+        this.eawsBox,
+        h('span', {}, 'Avalanche bulletin AT/IT (EAWS / Euregio)'),
+        info('Live CAAMLv6 avalanche bulletin for Tyrol, South Tyrol and Trentino from avalanche.report (CC BY 4.0). Also feeds route planner danger colouring.', [
+          { label: 'avalanche.report', href: 'https://avalanche.report' },
+          { label: 'EAWS', href: 'https://www.avalanches.org' },
+        ]),
+      ),
       h('div', { class: 'group-title' }, 'Avalanche terrain'),
       ...this.overlayRowsFor('snow'),
     );
@@ -623,9 +683,26 @@ export class Panel {
       'paragliding',
       '🪂 Paragliding & airspace',
       false,
-      h('label', { class: 'row' }, this.airspaceBox, h('span', {}, '3D Airspace (OpenAIP)'), info('3D extruded airspace volumes & vertical stack on click. Requires a free OpenAIP API key under Settings.')),
+      h(
+        'label',
+        { class: 'row' },
+        this.airspaceBox,
+        h('span', {}, '3D Airspace (OpenAIP)'),
+        info('3D extruded airspace volumes & vertical stack on click. Requires a free OpenAIP API key under Settings.', [
+          { label: 'OpenAIP', href: 'https://www.openaip.net' },
+        ]),
+      ),
       this.airspaceHint,
-      h('label', { class: 'row' }, this.pgSitesBox, h('span', {}, 'Take-off & landing sites (OSM)'), info('Paragliding launches and landings from OpenStreetMap (sport=free_flying) with wind directions.')),
+      h(
+        'label',
+        { class: 'row' },
+        this.pgSitesBox,
+        h('span', {}, 'Take-off & landing sites (OSM)'),
+        info('Paragliding launches and landings from OpenStreetMap (sport=free_flying) with wind directions.', [
+          { label: 'OpenStreetMap', href: 'https://www.openstreetmap.org' },
+          { label: 'SHV / FSVL', href: 'https://www.shv-fsvl.ch' },
+        ]),
+      ),
       this.pgSitesHint,
       ...this.overlayRowsFor('paragliding'),
     );
@@ -694,7 +771,18 @@ export class Panel {
     const hint = h('div', { class: 'muted' });
     this.hutBoxes.push(box);
     this.hutHints.push(hint);
-    return [h('label', { class: 'row' }, box, h('span', {}, 'Huts and shelters (refuges.info)'), info('Staffed huts, unstaffed shelters and lodgings from refuges.info (CC BY-SA), asked live for the area in view. Mainly the French and western Alps and the Pyrenees. Click one for details and a link.')), hint];
+    return [
+      h(
+        'label',
+        { class: 'row' },
+        box,
+        h('span', {}, 'Huts and shelters (refuges.info)'),
+        info('Staffed huts, unstaffed shelters and lodgings from refuges.info (CC BY-SA), asked live for the area in view. Mainly the French and western Alps and the Pyrenees. Click one for details and a link.', [
+          { label: 'refuges.info', href: 'https://www.refuges.info' },
+        ]),
+      ),
+      hint,
+    ];
   }
 
   showHuts(on: boolean): void {
@@ -729,7 +817,15 @@ export class Panel {
     this.reportHints.push(hint);
     this.reportExtras.push(extra);
     return [
-      h('label', { class: 'row' }, box, h('span', {}, 'Condition reports (gipfelbuch.ch)'), info('Recent tour reports from gipfelbuch.ch. Pin colour shows the activity (blue snow, green hiking, gray climbing) and fades from vivid to very light with age; the corner dot shows reported conditions. Click a pin for an excerpt and link. The list is a stored copy and only as fresh as its last refresh (shown below when switched on).')),
+      h(
+        'label',
+        { class: 'row' },
+        box,
+        h('span', {}, 'Condition reports (gipfelbuch.ch)'),
+        info('Recent tour reports from gipfelbuch.ch. Pin colour shows the activity (blue snow, green hiking, gray climbing) and fades with age; the corner dot shows reported conditions. Click a pin for an excerpt and link.', [
+          { label: 'gipfelbuch.ch', href: 'https://www.gipfelbuch.ch' },
+        ]),
+      ),
       extra,
     ];
   }
@@ -789,7 +885,14 @@ export class Panel {
           },
         });
         this.sacBoxes.set(id, box);
-        const label = h('label', { class: 'row' }, box, swatch, h('span', {}, `SAC ${discipline.name.toLowerCase()}`), info(SAC_NOTES[id] ?? SAC_NOTE));
+        const label = h(
+          'label',
+          { class: 'row' },
+          box,
+          swatch,
+          h('span', {}, `SAC ${discipline.name.toLowerCase()}`),
+          info(SAC_NOTES[id] ?? SAC_NOTE, [{ label: 'SAC Tourenportal', href: 'https://www.sac-cas.ch/en/huts-and-tours/sac-route-portal/' }]),
+        );
         if (!discipline.scale) return [label];
         const filter = routeFilterUi(discipline.scale, this.sac.filters.get(id) ?? null, 'Height gain measured along the line on the map (takes a moment for many routes)', (value) => {
           this.sac.setFilter(id, value);
@@ -994,7 +1097,7 @@ export class Panel {
       'base',
       '🗺️ Base map & terrain',
       true,
-      select,
+      h('div', { class: 'base-select-row' }, select, this.baseInfoSlot),
       this.baseParamBox,
       h('div', { class: 'group-title' }, 'Terrain'),
       ...this.buildTerrainControls(),
@@ -1013,12 +1116,19 @@ export class Panel {
     this.baseSelect.value = this.layers.baseId ?? '';
     this.applyWater();
     const def = this.layers.baseId ? byId.get(this.layers.baseId) : undefined;
+    if (def) {
+      const meta = layerMeta(def);
+      this.baseInfoSlot.replaceChildren(info(meta.text, meta.links));
+    } else {
+      this.baseInfoSlot.replaceChildren(
+        info('Pure 3D Mapterhorn DEM elevation relief with no raster base map.', [{ label: 'Mapterhorn', href: 'https://mapterhorn.com' }]),
+      );
+    }
     this.baseParamBox.replaceChildren();
     if (def?.param) {
       const control = paramControl(def, this.layers.baseParam, (value) => void this.layers.setBase(def.id, value));
       if (control) this.baseParamBox.append(h('label', {}, 'Date '), control);
     }
-    if (def?.note) this.baseParamBox.append(info(def.note));
   }
 
   // ── Overlays ──
@@ -1039,7 +1149,15 @@ export class Panel {
     const extra = h('div', { class: 'row-extra' });
     if (!this.overlayRows.has(def.id)) this.overlayRows.set(def.id, []);
     this.overlayRows.get(def.id)!.push({ extra, checkbox });
-    const label = h('label', { class: 'row' }, checkbox, h('span', {}, OVERLAY_NAMES[def.id] ?? def.name), OVERLAY_NOTES[def.id] ? info(OVERLAY_NOTES[def.id]) : null, def.needsProxy ? h('span', { class: 'badge', title: 'Needs dev server or CORS proxy' }, 'proxy') : null);
+    const meta = layerMeta(def, OVERLAY_NOTES[def.id]);
+    const label = h(
+      'label',
+      { class: 'row' },
+      checkbox,
+      h('span', {}, OVERLAY_NAMES[def.id] ?? def.name),
+      info(meta.text, meta.links),
+      def.needsProxy ? h('span', { class: 'badge', title: 'Needs dev server or CORS proxy' }, 'proxy') : null,
+    );
     return h('div', {}, label, extra);
   }
 
@@ -1159,13 +1277,44 @@ export class Panel {
 
     stations.classList.add('counted');
     return [
-      h('div', { class: 'group-title' }, 'Snow map (SLF)'),
+      h(
+        'div',
+        { class: 'group-title' },
+        'Snow map (SLF)',
+        info('Interpolated Swiss snow depth, new snow (1d / 3d) and relative snow depth maps from WSL-SLF.', [
+          { label: 'WhiteRisk / SLF', href: 'https://whiterisk.ch' },
+          { label: 'slf.ch', href: 'https://www.slf.ch' },
+        ]),
+      ),
       snowButtons,
       h('div', { class: 'row-extra' }, snowOpacity, snowDate),
-      h('label', { class: 'row' }, bulletin, h('span', {}, 'Avalanche bulletin (danger level)')),
+      h(
+        'label',
+        { class: 'row' },
+        bulletin,
+        h('span', {}, 'Avalanche bulletin (danger level)'),
+        info('Official Swiss daily avalanche bulletin (danger levels 1–5, problem types, critical aspects & elevations). Click any region for details.', [
+          { label: 'WhiteRisk Bulletin', href: 'https://whiterisk.ch/en/conditions' },
+        ]),
+      ),
       h('div', { class: 'row-extra' }, bulletinOpacity),
-      stations,
-      h('label', { class: 'row' }, avalanches, h('span', {}, 'Recent avalanches')),
+      h(
+        'div',
+        { class: 'base-select-row' },
+        stations,
+        info('Automated IMIS & observer snow/wind/temperature stations across the Swiss Alps. Click a station for current readings.', [
+          { label: 'SLF Measurement Data', href: 'https://www.slf.ch/en/avalanche-bulletin-and-snow-situation/measured-values/' },
+        ]),
+      ),
+      h(
+        'label',
+        { class: 'row' },
+        avalanches,
+        h('span', {}, 'Recent avalanches'),
+        info('Observed avalanche occurrences reported to SLF / WhiteRisk. Click a marker for date, size and trigger details.', [
+          { label: 'WhiteRisk', href: 'https://whiterisk.ch' },
+        ]),
+      ),
     ];
   }
 

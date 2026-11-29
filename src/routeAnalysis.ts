@@ -231,21 +231,46 @@ export function analyzeRouteSamples(
   };
 }
 
-/** Check whether a route inside Switzerland intersects any official BAFU winter wildlife quiet zone. */
-export async function checkWildlifeZones(coords: Point[], signal?: AbortSignal): Promise<string[]> {
-  if (!coords.length) return [];
+/** Extract contiguous coordinate runs where `mask[i]` is true (expanding 1 neighbour for single-point hits). */
+export function extractContiguousRuns(coords: Point[], mask: readonly boolean[]): Point[][] {
+  const runs: Point[][] = [];
+  let cur: Point[] = [];
+  for (let i = 0; i < coords.length; i++) {
+    if (mask[i]) {
+      if (!cur.length && i > 0) cur.push(coords[i - 1]);
+      cur.push(coords[i]);
+    } else if (cur.length) {
+      if (cur.length === 1) cur.push(coords[i]);
+      runs.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length >= 2) runs.push(cur);
+  return runs;
+}
+
+export interface WildlifeCheckResult {
+  names: string[];
+  hitIndices: number[];
+}
+
+/** Check whether a route inside Switzerland intersects any official BAFU winter wildlife quiet zone, returning zone names and hit sample indices. */
+export async function checkWildlifeHits(coords: Point[], signal?: AbortSignal): Promise<WildlifeCheckResult> {
+  if (!coords.length) return { names: [], hitIndices: [] };
   // Quick CH bounding box gate.
   const inCh = coords.some(([lng, lat]) => lng >= 5.9 && lng <= 10.6 && lat >= 45.8 && lat <= 47.9);
-  if (!inCh) return [];
+  if (!inCh) return { names: [], hitIndices: [] };
   const step = Math.max(1, Math.floor(coords.length / 8));
-  const samples: Point[] = [];
-  for (let i = 0; i < coords.length; i += step) samples.push(coords[i]);
-  if (samples[samples.length - 1] !== coords[coords.length - 1]) samples.push(coords[coords.length - 1]);
+  const sampleIndices: number[] = [];
+  for (let i = 0; i < coords.length; i += step) sampleIndices.push(i);
+  if (sampleIndices[sampleIndices.length - 1] !== coords.length - 1) sampleIndices.push(coords.length - 1);
 
   const found = new Set<string>();
+  const hitIndices: number[] = [];
   const url = 'https://api3.geo.admin.ch/rest/services/all/MapServer/identify';
   await Promise.all(
-    samples.slice(0, 8).map(async ([lng, lat]) => {
+    sampleIndices.slice(0, 8).map(async (idx) => {
+      const [lng, lat] = coords[idx];
       const box = `${(lng - 0.0005).toFixed(5)},${(lat - 0.0005).toFixed(5)},${(lng + 0.0005).toFixed(5)},${(lat + 0.0005).toFixed(5)}`;
       const q = new URLSearchParams({
         geometryType: 'esriGeometryPoint',
@@ -263,7 +288,9 @@ export async function checkWildlifeZones(coords: Point[], signal?: AbortSignal):
         const res = await fetch(`${url}?${q}`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000) });
         if (!res.ok) return;
         const data = await res.json();
-        for (const r of (data.results ?? []) as any[]) {
+        const results = (data.results ?? []) as any[];
+        if (results.length) hitIndices.push(idx);
+        for (const r of results) {
           const name = r.attributes?.wrz_name || r.properties?.wrz_name || 'Wildlife quiet zone';
           found.add(String(name));
         }
@@ -272,5 +299,11 @@ export async function checkWildlifeZones(coords: Point[], signal?: AbortSignal):
       }
     }),
   );
-  return [...found];
+  hitIndices.sort((a, b) => a - b);
+  return { names: [...found], hitIndices };
+}
+
+/** Check whether a route inside Switzerland intersects any official BAFU winter wildlife quiet zone. */
+export async function checkWildlifeZones(coords: Point[], signal?: AbortSignal): Promise<string[]> {
+  return (await checkWildlifeHits(coords, signal)).names;
 }

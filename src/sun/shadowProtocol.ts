@@ -84,7 +84,7 @@ function ensureWorkers(): void {
       if (message.ok) {
         shadowStats.tiles++;
         shadowStats.totalMs += message.ms;
-        createImageBitmap(new ImageData(message.pixels, SHADOW_TILE_SIZE, SHADOW_TILE_SIZE)).then(entry.resolve, entry.reject);
+        createImageBitmap(new ImageData(message.pixels, SHADOW_TILE_SIZE, SHADOW_TILE_SIZE), { premultiplyAlpha: 'premultiply' }).then(entry.resolve, entry.reject);
       } else {
         const error = new Error(message.aborted ? 'aborted' : (message.error ?? 'shadow tile failed'));
         if (message.aborted) error.name = 'AbortError';

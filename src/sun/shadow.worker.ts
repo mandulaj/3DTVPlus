@@ -380,6 +380,9 @@ async function compute(req: ShadowRequest): Promise<Uint8ClampedArray<ArrayBuffe
         out[q + 2] = (shadowB * dark + sunlitB * warm) / alpha;
         out[q + 3] = alpha * 255;
       } else {
+        out[q] = 0;
+        out[q + 1] = 0;
+        out[q + 2] = 0;
         out[q + 3] = 0;
       }
     }

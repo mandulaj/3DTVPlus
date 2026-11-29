@@ -124,14 +124,14 @@ void main() {
   float litAlpha = mix(0.0, 0.09, u_golden);
 
   if (shadow > 0.01) {
-    fragColor = vec4(shadowCol, shadow);
+    fragColor = vec4(shadowCol * shadow, shadow);
   } else {
     float slopeDark = clamp((0.35 - inc) * 1.1, 0.0, 0.42);
     if (slopeDark > 0.02) {
-      fragColor = vec4(shadowCol, slopeDark);
+      fragColor = vec4(shadowCol * slopeDark, slopeDark);
     } else {
       float glow = clamp(inc, 0.0, 1.0) * litAlpha;
-      fragColor = vec4(litCol, glow);
+      fragColor = vec4(litCol * glow, glow);
     }
   }
 }
@@ -167,7 +167,7 @@ export class GpuShadows {
     this.demCanvas.height = DEM_SIZE;
     this.demCtx = this.demCanvas.getContext('2d')!;
 
-    const gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: false });
+    const gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
     this.supported = Boolean(gl && this.initGl(gl));
   }
 

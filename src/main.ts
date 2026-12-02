@@ -133,7 +133,7 @@ map.once('load', async () => {
   const panel = new Panel(document.getElementById('panel')!, map, layers, slf, guru, sac, ROUTE_SOURCES, slfState, terrain, saveState);
   let onSunChange = () => {};
   const sunControls = new SunControls(document.getElementById('sunbar')!, sun, () => {
-    panel.setReliefScale(sun.enabled ? 0.4 : 1);
+    panel.setReliefScale(sun.enabled ? 0 : 1);
     onSunChange();
     saveState();
   }, map);

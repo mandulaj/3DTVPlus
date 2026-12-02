@@ -29,10 +29,11 @@ export function onShadowRestart(callback: () => void): void {
 
 function restart(reason: string): void {
   const now = performance.now();
+  console.warn(`Shadow workers restarted: ${reason}`);
+  // Always tear down dead/stalled workers so pending tiles never hang forever.
+  releaseShadowWorkers();
   if (now - lastRestart < RESTART_PAUSE_MS) return;
   lastRestart = now;
-  console.warn(`Shadow workers restarted: ${reason}`);
-  releaseShadowWorkers();
   handlers.onRestart();
 }
 
@@ -84,7 +85,12 @@ function ensureWorkers(): void {
       if (message.ok) {
         shadowStats.tiles++;
         shadowStats.totalMs += message.ms;
-        createImageBitmap(new ImageData(message.pixels, SHADOW_TILE_SIZE, SHADOW_TILE_SIZE), { premultiplyAlpha: 'premultiply' }).then(entry.resolve, entry.reject);
+        createImageBitmap(new ImageData(message.pixels, SHADOW_TILE_SIZE, SHADOW_TILE_SIZE), { premultiplyAlpha: 'premultiply' }).then(
+          (bitmap) => {
+            entry.resolve(bitmap);
+          },
+          entry.reject,
+        );
       } else {
         const error = new Error(message.aborted ? 'aborted' : (message.error ?? 'shadow tile failed'));
         if (message.aborted) error.name = 'AbortError';
@@ -99,6 +105,10 @@ function ensureWorkers(): void {
 
 /** Sunlight switched off: give the workers' memory back. They start again on the next shadow tile. */
 export function releaseShadowWorkers(): void {
+  if (watchdog !== undefined) {
+    clearInterval(watchdog);
+    watchdog = undefined;
+  }
   for (const worker of workers) worker.terminate();
   workers = [];
   workerLastReply = [];
@@ -121,10 +131,30 @@ export function registerShadowProtocol(): void {
     const workerIndex = ((x >> 2) * 31 + (y >> 2) * 17) % workers.length;
     const worker = workers[workerIndex];
     return new Promise<{ data: ImageBitmap }>((resolve, reject) => {
-      pending.set(id, { resolve: (bitmap) => resolve({ data: bitmap }), reject, since: performance.now(), workerIndex });
+      pending.set(id, {
+        resolve: (bitmap) => {
+          if (abortController.signal.aborted) {
+            bitmap.close();
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+            return;
+          }
+          resolve({ data: bitmap });
+        },
+        reject,
+        since: performance.now(),
+        workerIndex,
+      });
       watch();
       abortController.signal.addEventListener('abort', () => {
-        if (pending.has(id)) worker.postMessage({ type: 'abort', id });
+        const entry = pending.get(id);
+        if (!entry) return;
+        pending.delete(id);
+        worker.postMessage({ type: 'abort', id });
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        entry.reject(err);
       });
       const request: ShadowRequest = { type: 'tile', id, z, x, y, time, demUrl: DEM_TILES };
       worker.postMessage(request);

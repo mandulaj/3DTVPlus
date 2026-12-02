@@ -645,8 +645,13 @@ export class Cloud3DLayer {
         const prevDepthMask = gl.getParameter(gl.DEPTH_WRITEMASK);
         const prevDepthFunc = gl.getParameter(gl.DEPTH_FUNC);
         const prevBlend = gl.isEnabled(gl.BLEND);
+        const prevSrcRgb = gl.getParameter(gl.BLEND_SRC_RGB);
+        const prevDstRgb = gl.getParameter(gl.BLEND_DST_RGB);
+        const prevSrcA = gl.getParameter(gl.BLEND_SRC_ALPHA);
+        const prevDstA = gl.getParameter(gl.BLEND_DST_ALPHA);
         const prevCull = gl.isEnabled(gl.CULL_FACE);
         const prevVao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+        const prevActiveTex = gl.getParameter(gl.ACTIVE_TEXTURE);
 
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
@@ -802,7 +807,9 @@ export class Cloud3DLayer {
           }
         }
 
+        gl.activeTexture(prevActiveTex);
         gl.bindVertexArray(prevVao);
+        gl.blendFuncSeparate(prevSrcRgb, prevDstRgb, prevSrcA, prevDstA);
         gl.depthMask(prevDepthMask);
         gl.depthFunc(prevDepthFunc);
         if (!prevDepthTest) gl.disable(gl.DEPTH_TEST);
@@ -843,10 +850,14 @@ export class Cloud3DLayer {
       this.sliceDirty = false;
       return;
     }
+    const prevAlign = gl.getParameter(gl.UNPACK_ALIGNMENT);
+    const prevFlip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
     gl.bindTexture(gl.TEXTURE_2D, this.sliceTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cs.width, cs.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, cs.rgba);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, prevAlign);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, prevFlip);
     this.sliceHasTex = true;
     this.sliceDirty = false;
   }
@@ -854,6 +865,8 @@ export class Cloud3DLayer {
   private uploadTextures(gl: WebGLRenderingContext | WebGL2RenderingContext): void {
     const vol = this.volume;
     if (!vol) return;
+    const prevAlign = gl.getParameter(gl.UNPACK_ALIGNMENT);
+    const prevFlip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
     const size = vol.gridSize;
     const rgba = new Uint8Array(size * size * 4);
     for (let i = 0; i < CLOUD_LEVELS.length; i++) {
@@ -872,6 +885,8 @@ export class Cloud3DLayer {
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
     }
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, prevAlign);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, prevFlip);
     this.dirty = false;
   }
 }

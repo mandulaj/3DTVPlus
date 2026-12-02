@@ -27,8 +27,6 @@ const mix = (a: RGB, b: RGB, t: number): string => {
 };
 const SKY = { day: [91, 155, 217] as RGB, dusk: [52, 62, 118] as RGB, night: [8, 12, 30] as RGB };
 const HORIZON = { day: [223, 234, 242] as RGB, dusk: [238, 118, 72] as RGB, night: [20, 26, 54] as RGB };
-const HILLSHADE_HIGHLIGHT = { day: [255, 241, 207] as RGB, dusk: [235, 86, 42] as RGB };
-const HILLSHADE_SHADOW = { day: [27, 34, 51] as RGB, dusk: [28, 24, 66] as RGB };
 
 export class SunController {
   /** Shadow tile count and total compute time, for diagnostics. */
@@ -45,7 +43,10 @@ export class SunController {
   private timer: number | undefined;
   private shownToken = -1;
   private dropped = false;
-  private moveTimer: number | undefined;
+  private scrubbing = false;
+  private settleTimer: number | undefined;
+  private shadowVisible = false;
+  private nightDirty = true;
   private disc: SunDisc;
   private gpu: GpuShadows;
   private applied = { azimuth: NaN, altitude: NaN };
@@ -56,26 +57,18 @@ export class SunController {
     map.on('moveend', () => {
       if (!this.enabled) return;
       this.applyCheap(false);
-      if (this.useGpuPrimary()) {
-        this.gpu.invalidate();
-        if (this.map.getLayer(SHADOW_SOURCE)) this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', 'none');
-        this.gpu.setVisible(true);
-        clearTimeout(this.moveTimer);
-        this.moveTimer = window.setTimeout(() => {
-          if (this.enabled && this.useGpuPrimary()) void this.gpu.updateViewport(this.time);
-        }, 250);
-      } else {
-        this.gpu.setVisible(false);
-        if (this.map.getLayer(SHADOW_SOURCE)) this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', 'visible');
-        if (this.dropped) this.reloadShadows();
-        else this.requestShadows();
-      }
+      if (this.scrubbing && this.useGpuPreview()) void this.gpu.updateViewport(this.time);
     });
     map.on('sourcedata', (e) => {
       if (e.sourceId === SHADOW_SOURCE && map.isSourceLoaded(SHADOW_SOURCE)) {
         if (this.busy) {
           this.busy = false;
           this.pump();
+        }
+        // Once crisp full-horizon tiled shadows have loaded for the settled time, swap off the GPU preview.
+        if (this.enabled && !this.scrubbing && !this.dirty && this.shownToken === this.token()) {
+          this.setShadowLayerVisible(true);
+          this.gpu.setVisible(false);
         }
       }
     });
@@ -89,35 +82,41 @@ export class SunController {
     return { azimuth: pos.azimuth, altitude: pos.altitude, sunrise: times.sunrise, sunset: times.sunset };
   }
 
-  private useGpuPrimary(): boolean {
+  private useGpuPreview(): boolean {
     return this.gpu.supported && this.map.getZoom() >= 8;
+  }
+
+  private setShadowLayerVisible(on: boolean): void {
+    if (this.shadowVisible === on) return;
+    if (!this.map.getLayer(SHADOW_SOURCE)) return;
+    this.shadowVisible = on;
+    this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', on ? 'visible' : 'none');
   }
 
   setEnabled(on: boolean): void {
     this.enabled = on;
-    clearTimeout(this.moveTimer);
+    clearTimeout(this.settleTimer);
+    clearTimeout(this.timer);
+    this.scrubbing = false;
     if (on) this.ensureLayers();
     if (this.map.getLayer(NIGHT_SOURCE)) {
       this.map.setLayoutProperty(NIGHT_SOURCE, 'visibility', on ? 'visible' : 'none');
     }
     if (on) {
-      this.applyCheap();
+      this.nightDirty = true;
+      this.applyCheap(true);
       this.gpu.setOpacity(this.shadowOpacity);
-      if (this.useGpuPrimary()) {
-        if (this.map.getLayer(SHADOW_SOURCE)) this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', 'none');
-        this.gpu.setVisible(true);
-        void this.gpu.updateViewport(this.time);
-      } else {
-        this.gpu.setVisible(false);
-        if (this.map.getLayer(SHADOW_SOURCE)) this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', 'visible');
-        if (this.dropped) this.reloadShadows();
-        else this.requestShadows();
-      }
+      this.gpu.setVisible(false);
+      this.setShadowLayerVisible(true);
+      if (this.dropped) this.reloadShadows();
+      else this.requestShadows();
     } else {
       this.dropped = true;
+      this.busy = false;
+      this.dirty = false;
       this.applied = { azimuth: NaN, altitude: NaN };
       this.gpu.setVisible(false);
-      if (this.map.getLayer(SHADOW_SOURCE)) this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', 'none');
+      this.setShadowLayerVisible(false);
       this.resetRelief();
       this.disc.hide();
       releaseShadowWorkers();
@@ -127,16 +126,31 @@ export class SunController {
   setTime(time: Date): void {
     this.time = time;
     if (!this.enabled) return;
-    this.applyCheap();
-    if (this.useGpuPrimary()) {
+    this.nightDirty = true;
+    this.applyCheap(true);
+    if (this.useGpuPreview()) {
+      // Show instant 60 fps GPU preview while scrubbing, then swap back to full-horizon tiled shadows.
+      this.scrubbing = true;
       this.gpu.setOpacity(this.shadowOpacity);
       this.gpu.setVisible(true);
-      if (this.map.getLayer(SHADOW_SOURCE)) this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', 'none');
+      this.setShadowLayerVisible(false);
       if (this.gpu.hasRegion) this.gpu.render(time);
       else void this.gpu.updateViewport(time);
+
+      clearTimeout(this.settleTimer);
+      this.settleTimer = window.setTimeout(() => {
+        this.scrubbing = false;
+        if (!this.enabled) return;
+        if (this.dropped) this.reloadShadows();
+        else this.requestShadows();
+        if (!this.dirty && !this.busy && this.shownToken === this.token() && this.map.isSourceLoaded(SHADOW_SOURCE)) {
+          this.setShadowLayerVisible(true);
+          this.gpu.setVisible(false);
+        }
+      }, 450);
     } else {
       this.gpu.setVisible(false);
-      if (this.map.getLayer(SHADOW_SOURCE)) this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', 'visible');
+      this.setShadowLayerVisible(true);
       this.requestShadows();
     }
   }
@@ -209,36 +223,27 @@ export class SunController {
     }
   }
 
-  /** Instant updates: relief shading direction, sky colour, night polygon. */
+  /** Instant updates: sky colour, sun disc, night polygon (hillshade is disabled while Sunlight is ON). */
   private applyCheap(timeChanged = true): void {
     const info = this.info();
     const map = this.map;
     this.disc.set(info.azimuth, info.altitude);
-    // The sun's direction also shifts as the map centre moves, but only slowly: skip style
-    // updates (each forces the draped terrain to be redrawn) until it is noticeable.
     const moved = Math.abs(info.azimuth - this.applied.azimuth) > 0.5 || Math.abs(info.altitude - this.applied.altitude) > 0.25;
-    if (!timeChanged && !moved) return;
-    this.applied = { azimuth: info.azimuth, altitude: info.altitude };
-    const a = info.altitude;
-    const golden = Math.min(1, Math.max(0, 1 - a / 14));
-    // Fade out direct hillshade highlight smoothly as the sun drops below the horizon (+1° -> -2.5°),
-    // so terrain never gets a fake orange global-illumination wash after sunset.
-    const sunPresence = Math.min(1, Math.max(0, (a + 2.5) / 3.5));
-    map.setPaintProperty('hillshade', 'hillshade-illumination-direction', info.azimuth);
-    const hlAlpha = (0.14 + 0.24 * golden) * sunPresence;
-    const hlRgb = HILLSHADE_HIGHLIGHT.day.map((v, i) => Math.round(v + (HILLSHADE_HIGHLIGHT.dusk[i] - v) * golden));
-    map.setPaintProperty('hillshade', 'hillshade-highlight-color', `rgba(${hlRgb.join(',')},${hlAlpha.toFixed(2)})`);
-    map.setPaintProperty('hillshade', 'hillshade-shadow-color', mix(HILLSHADE_SHADOW.day, HILLSHADE_SHADOW.dusk, golden));
-
-    // 1 = full day, 0 = sun on horizon, -1 = night (end of civil dusk/dawn ~ -6°)
-    const sky = a >= 0 ? mix(SKY.dusk, SKY.day, a / 12) : mix(SKY.dusk, SKY.night, -a / 6);
-    const horizon = a >= 0 ? mix(HORIZON.dusk, HORIZON.day, a / 12) : mix(HORIZON.dusk, HORIZON.night, -a / 6);
-    map.setSky({ 'sky-color': sky, 'horizon-color': horizon, 'fog-color': horizon });
-
-    if (timeChanged && map.getZoom() <= SHADOW_MIN_ZOOM + 1) {
-      (map.getSource(NIGHT_SOURCE) as GeoJSONSource | undefined)?.setData(nightPolygon(this.time));
+    if (moved || timeChanged) {
+      if (moved) {
+        this.applied = { azimuth: info.azimuth, altitude: info.altitude };
+        const a = info.altitude;
+        // 1 = full day, 0 = sun on horizon, -1 = night (end of civil dusk/dawn ~ -6°)
+        const sky = a >= 0 ? mix(SKY.dusk, SKY.day, a / 12) : mix(SKY.dusk, SKY.night, -a / 6);
+        const horizon = a >= 0 ? mix(HORIZON.dusk, HORIZON.day, a / 12) : mix(HORIZON.dusk, HORIZON.night, -a / 6);
+        map.setSky({ 'sky-color': sky, 'horizon-color': horizon, 'fog-color': horizon });
+      }
+      if (this.nightDirty && map.getZoom() <= SHADOW_MIN_ZOOM + 1) {
+        this.nightDirty = false;
+        (map.getSource(NIGHT_SOURCE) as GeoJSONSource | undefined)?.setData(nightPolygon(this.time));
+      }
+      this.onUpdate(info);
     }
-    this.onUpdate(info);
   }
 
   /** Set by the app: turns the camera in place. */
@@ -251,11 +256,7 @@ export class SunController {
   }
 
   private resetRelief(): void {
-    const map = this.map;
-    map.setPaintProperty('hillshade', 'hillshade-illumination-direction', 315);
-    map.setPaintProperty('hillshade', 'hillshade-highlight-color', '#ffffff');
-    map.setPaintProperty('hillshade', 'hillshade-shadow-color', '#1b2233');
-    map.setSky({ 'sky-color': mix(SKY.day, SKY.day, 0), 'horizon-color': mix(HORIZON.day, HORIZON.day, 0), 'fog-color': mix(HORIZON.day, HORIZON.day, 0) });
+    this.map.setSky({ 'sky-color': mix(SKY.day, SKY.day, 0), 'horizon-color': mix(HORIZON.day, HORIZON.day, 0), 'fog-color': mix(HORIZON.day, HORIZON.day, 0) });
   }
 
   /** Asks for the current shadow tiles afresh (after the workers were replaced). */

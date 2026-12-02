@@ -1184,11 +1184,13 @@ export class Panel {
     this.countActive();
   }
 
-  /** Sunlight mode tones the generic relief shading down so it does not compete with real shadows. */
+  /** Sunlight mode disables the generic hillshade pass so it does not double-shade or compete with cast shadows. */
   setReliefScale(scale: number): void {
     if (scale === this.reliefScale) return;
     this.reliefScale = scale;
-    this.map.setPaintProperty('hillshade', 'hillshade-exaggeration', this.terrain.hillshade * scale);
+    const exag = this.terrain.hillshade * scale;
+    this.map.setLayoutProperty('hillshade', 'visibility', exag > 0 ? 'visible' : 'none');
+    if (exag > 0) this.map.setPaintProperty('hillshade', 'hillshade-exaggeration', exag);
   }
 
   // ── Base map & terrain ──

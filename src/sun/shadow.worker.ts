@@ -47,6 +47,27 @@ interface DemTile {
 
 const cache = new Map<string, Promise<DemTile | null>>();
 
+const DEM_FALLBACK_ZOOM = 12;
+
+function sliceDemFallback(parent: DemTile, shift: number, subX: number, subY: number): DemTile {
+  const scale = 1 << shift;
+  const data = new Float32Array(N * N);
+  const startX = (subX * N) / scale;
+  const startY = (subY * N) / scale;
+  let max = -Infinity;
+  for (let j = 0; j < N; j++) {
+    const py = Math.min(N - 1, Math.floor(startY + j / scale));
+    const row = py * N;
+    for (let i = 0; i < N; i++) {
+      const px = Math.min(N - 1, Math.floor(startX + i / scale));
+      const h = parent.data[row + px];
+      data[j * N + i] = h;
+      if (h > max) max = h;
+    }
+  }
+  return { data, max };
+}
+
 function loadDem(demUrl: string, z: number, x: number, y: number): Promise<DemTile | null> {
   const count = 2 ** z;
   if (y < 0 || y >= count) return Promise.resolve(null);
@@ -58,7 +79,13 @@ function loadDem(demUrl: string, z: number, x: number, y: number): Promise<DemTi
     cache.set(key, hit);
     return hit;
   }
-  const promise = fetchDem(demUrl.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)));
+  const promise = fetchDem(demUrl.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y))).then(async (tile) => {
+    if (tile || z <= DEM_FALLBACK_ZOOM) return tile;
+    // Mapterhorn serves >z12 only regionally; fall back to global z12 instead of flattening to 0 m.
+    const shift = z - DEM_FALLBACK_ZOOM;
+    const parent = await loadDem(demUrl, DEM_FALLBACK_ZOOM, x >> shift, y >> shift);
+    return parent ? sliceDemFallback(parent, shift, x & ((1 << shift) - 1), y & ((1 << shift) - 1)) : null;
+  });
   promise.catch(() => cache.delete(key));
   cache.set(key, promise);
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
@@ -414,29 +441,33 @@ async function compute(req: ShadowRequest): Promise<Uint8ClampedArray<ArrayBuffe
 
 class AbortError extends Error {}
 
-// ── request queue: newest first, aborted requests dropped before any work ──
+// ── request queue: FIFO so visible tiles are never starved, with bounded abort tracking ──
 
 const queue: ShadowRequest[] = [];
 const aborted = new Set<number>();
+let currentId: number | null = null;
 let running = false;
 
 async function pump(): Promise<void> {
   if (running) return;
   running = true;
   while (queue.length) {
-    const req = queue.pop()!;
+    const req = queue.shift()!;
     if (aborted.delete(req.id)) {
       post({ id: req.id, ok: false, aborted: true });
       continue;
     }
+    currentId = req.id;
     const started = performance.now();
     try {
       const pixels = await compute(req);
       post({ id: req.id, ok: true, pixels, ms: performance.now() - started }, [pixels.buffer]);
     } catch (err) {
       post({ id: req.id, ok: false, aborted: err instanceof AbortError, error: String((err as Error).message ?? err) });
+    } finally {
+      aborted.delete(req.id);
+      currentId = null;
     }
-    aborted.delete(req.id);
   }
   running = false;
 }
@@ -452,8 +483,8 @@ self.onmessage = (event: MessageEvent<ShadowRequest | ShadowAbort>) => {
     if (index >= 0) {
       queue.splice(index, 1);
       post({ id: message.id, ok: false, aborted: true });
-    } else {
-      aborted.add(message.id); // may be mid-flight; checked before the heavy loop
+    } else if (currentId === message.id) {
+      aborted.add(message.id); // only track abort for the actively computing tile
     }
     return;
   }

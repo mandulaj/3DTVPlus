@@ -10,8 +10,8 @@ import { groundBounds } from '../viewport';
 
 const SOURCE_ID = 'sun-shadow-gpu';
 const LAYER_ID = 'sun-shadow-gpu';
-const DEM_SIZE = 1024;
-const OUT_SIZE = 1024;
+const DEM_SIZE = 1536; // exact 3×512 px native Terrarium tiles (no RGB downscaling corruption)
+const OUT_SIZE = 1024; // 1024×1024 shadow output for fast ray-march & CanvasSource upload
 const MARGIN_RATIO = 0.28; // outer ridge margin on each side of the viewport
 const UV_MIN = MARGIN_RATIO / (1 + 2 * MARGIN_RATIO);
 const UV_MAX = 1 - UV_MIN;
@@ -108,7 +108,7 @@ void main() {
   float castS = 1.0 - aboveHorizon;
   if (castS < 0.995) {
     float stepUv = texel * 1.15;
-    for (int i = 0; i < 56; i++) {
+    for (int i = 0; i < 64; i++) {
       vec2 p = uv + u_sunDirUv * stepUv;
       if (p.x <= 0.002 || p.x >= 0.998 || p.y <= 0.002 || p.y >= 0.998) break;
       float distM = stepUv * u_metresPerUv;
@@ -119,7 +119,7 @@ void main() {
         castS = max(castS, occ);
         if (castS > 0.995) break;
       }
-      stepUv *= 1.094;
+      stepUv *= 1.095;
     }
   }
   castS = castS * castS * (3.0 - 2.0 * castS);
@@ -234,30 +234,44 @@ export class GpuShadows {
     return true;
   }
 
+  private visible = false;
+  private pauseHandler: (() => void) | null = null;
+
   get hasRegion(): boolean {
     return this.region !== null;
   }
 
-  /** Marks the cached viewport DEM stale after panning/zooming so the next scrub re-stitches. */
+  /** Marks the cached viewport DEM stale so the next update re-stitches. */
   invalidate(): void {
     this.region = null;
   }
 
   setVisible(on: boolean): void {
     if (!this.supported) return;
+    if (this.visible === on && this.map.getLayer(LAYER_ID)) return;
+    this.visible = on;
     if (this.map.getLayer(LAYER_ID)) {
       this.map.setLayoutProperty(LAYER_ID, 'visibility', on ? 'visible' : 'none');
     }
     if (!on) {
-      cancelAnimationFrame(this.pauseRaf);
+      this.cancelPause();
       (this.map.getSource(SOURCE_ID) as CanvasSource | undefined)?.pause();
     }
   }
 
   setOpacity(opacity: number): void {
+    if (this.opacity === opacity) return;
     this.opacity = opacity;
     if (this.map.getLayer(LAYER_ID)) {
       this.map.setPaintProperty(LAYER_ID, 'raster-opacity', opacity);
+    }
+  }
+
+  private cancelPause(): void {
+    cancelAnimationFrame(this.pauseRaf);
+    if (this.pauseHandler) {
+      this.map.off('render', this.pauseHandler);
+      this.pauseHandler = null;
     }
   }
 
@@ -265,7 +279,7 @@ export class GpuShadows {
   async updateViewport(time: Date): Promise<boolean> {
     this.lastTime = time;
     if (!this.supported || !this.gl) return false;
-    const b = groundBounds(this.map, 28);
+    const b = groundBounds(this.map, 45);
     const mx0 = lngToMercX(b.west);
     const mx1 = lngToMercX(b.east);
     const my0 = latToMercY(b.north);
@@ -274,7 +288,8 @@ export class GpuShadows {
     const cx = (mx0 + mx1) * 0.5;
     const cy = (my0 + my1) * 0.5;
     const outerSpan = Math.min(0.22, span * (1 + 2 * MARGIN_RATIO));
-    const demZ = Math.max(8, Math.min(13, Math.floor(Math.log2(3 / outerSpan))));
+    // Cap at z12 where Mapterhorn has 100% global coverage (~19 m/px, zero 404 holes).
+    const demZ = Math.max(8, Math.min(12, Math.floor(Math.log2(3 / outerSpan))));
     // Snap outer bounds to exact tile boundaries so every 512×512 DEM tile is blitted 1:1
     // with zero nearest-neighbor scaling or Terrarium RGB carry-byte corruption.
     const n = 2 ** demZ;
@@ -309,7 +324,7 @@ export class GpuShadows {
     const tilePx = DEM_SIZE / tilesAcross; // exact 512 px
     for (let i = 0; i < tiles.length; i++) {
       const bmp = loaded[i];
-      if (!bmp) continue;
+      if (!bmp || bmp.width === 0) continue;
       ctx.drawImage(bmp, tiles[i].col * tilePx, tiles[i].row * tilePx, tilePx, tilePx);
     }
 
@@ -368,13 +383,18 @@ export class GpuShadows {
     gl.uniform1f(this.uniforms.u_golden, golden);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // Upload the fresh WebGL2 frame to MapLibre's CanvasSource on this frame, then pause to save GPU.
+    // Upload the fresh WebGL2 frame to MapLibre's CanvasSource on MapLibre's actual render pass, then pause.
     const src = this.map.getSource(SOURCE_ID) as CanvasSource | undefined;
     if (src) {
+      this.cancelPause();
       src.play();
+      const onRender = () => {
+        this.pauseHandler = null;
+        src.pause();
+      };
+      this.pauseHandler = onRender;
+      this.map.once('render', onRender);
       this.map.triggerRepaint();
-      cancelAnimationFrame(this.pauseRaf);
-      this.pauseRaf = requestAnimationFrame(() => src.pause());
     }
   }
 
@@ -387,6 +407,7 @@ export class GpuShadows {
         id: LAYER_ID,
         type: 'raster',
         source: SOURCE_ID,
+        layout: { visibility: this.visible ? 'visible' : 'none' },
         paint: { 'raster-opacity': this.opacity, 'raster-fade-duration': 0 },
       },
       SLOT.shadow,
@@ -405,13 +426,16 @@ export class GpuShadows {
     const p = fetch(url, { signal: AbortSignal.timeout(12000) })
       .then((r) => (r.ok ? r.blob() : null))
       .then((blob) => (blob ? createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }) : null))
-      .catch(() => null);
+      .catch(() => null)
+      .then((bmp) => {
+        // Never poison the cache with a transient failure.
+        if (!bmp && this.bitmaps.get(key) === p) this.bitmaps.delete(key);
+        return bmp;
+      });
     this.bitmaps.set(key, p);
     if (this.bitmaps.size > BITMAP_CACHE_LIMIT) {
       const oldestKey = this.bitmaps.keys().next().value!;
-      const oldest = this.bitmaps.get(oldestKey);
       this.bitmaps.delete(oldestKey);
-      void oldest?.then((b) => b?.close());
     }
     return p;
   }

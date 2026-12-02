@@ -43,6 +43,7 @@ export class SunDisc {
 
   private program: WebGLProgram | null = null;
   private buffer: WebGLBuffer | null = null;
+  private vao: WebGLVertexArrayObject | null = null;
   private aPos = -1;
   private uCenter: WebGLUniformLocation | null = null;
   private uRadius: WebGLUniformLocation | null = null;
@@ -84,8 +85,13 @@ export class SunDisc {
         gl.attachShader(program, vs);
         gl.attachShader(program, fs);
         gl.linkProgram(program);
+        const ok = gl.getProgramParameter(program, gl.LINK_STATUS);
         gl.deleteShader(vs);
         gl.deleteShader(fs);
+        if (!ok) {
+          gl.deleteProgram(program);
+          return;
+        }
         this.program = program;
         this.aPos = gl.getAttribLocation(program, 'a_pos');
         this.uCenter = gl.getUniformLocation(program, 'u_center');
@@ -94,9 +100,22 @@ export class SunDisc {
         this.uGlow = gl.getUniformLocation(program, 'u_glow');
         this.uAlpha = gl.getUniformLocation(program, 'u_alpha');
 
+        const isGl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+        const prevVao = isGl2 ? gl.getParameter(gl.VERTEX_ARRAY_BINDING) : null;
+        const prevBuf = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+        if (isGl2) {
+          this.vao = gl.createVertexArray();
+          gl.bindVertexArray(this.vao);
+        }
         this.buffer = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        if (isGl2 && this.aPos >= 0) {
+          gl.enableVertexAttribArray(this.aPos);
+          gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
+        }
+        if (isGl2) gl.bindVertexArray(prevVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, prevBuf);
       },
       render: (gl) => {
         if (!this.active || !this.program || !this.buffer) return;
@@ -139,10 +158,17 @@ export class SunDisc {
         const glowG = (210 - 105 * low) / 255;
         const glowB = (135 - 105 * low) / 255;
 
+        const isGl2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+        const prevVao = isGl2 ? gl.getParameter(gl.VERTEX_ARRAY_BINDING) : null;
+        const prevBuf = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
         const prevDepthTest = gl.isEnabled(gl.DEPTH_TEST);
         const prevDepthMask = gl.getParameter(gl.DEPTH_WRITEMASK);
         const prevDepthFunc = gl.getParameter(gl.DEPTH_FUNC);
         const prevBlend = gl.isEnabled(gl.BLEND);
+        const prevSrcRgb = gl.getParameter(gl.BLEND_SRC_RGB);
+        const prevDstRgb = gl.getParameter(gl.BLEND_DST_RGB);
+        const prevSrcA = gl.getParameter(gl.BLEND_SRC_ALPHA);
+        const prevDstA = gl.getParameter(gl.BLEND_DST_ALPHA);
 
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
@@ -151,9 +177,13 @@ export class SunDisc {
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
         gl.useProgram(this.program);
-        gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-        gl.enableVertexAttribArray(this.aPos);
-        gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
+        if (isGl2 && this.vao) {
+          gl.bindVertexArray(this.vao);
+        } else {
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+          gl.enableVertexAttribArray(this.aPos);
+          gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 0, 0);
+        }
         gl.uniform2f(this.uCenter, ndcX, ndcY);
         gl.uniform2f(this.uRadius, rx, ry);
         gl.uniform3f(this.uCore, coreR, coreG, coreB);
@@ -161,14 +191,21 @@ export class SunDisc {
         gl.uniform1f(this.uAlpha, fade);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
+        if (isGl2) gl.bindVertexArray(prevVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, prevBuf);
+        gl.blendFuncSeparate(prevSrcRgb, prevDstRgb, prevSrcA, prevDstA);
         gl.depthMask(prevDepthMask);
         gl.depthFunc(prevDepthFunc);
         if (!prevDepthTest) gl.disable(gl.DEPTH_TEST);
         if (!prevBlend) gl.disable(gl.BLEND);
       },
       onRemove: (_map, gl) => {
+        if (this.vao && typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+          gl.deleteVertexArray(this.vao);
+        }
         if (this.program) gl.deleteProgram(this.program);
         if (this.buffer) gl.deleteBuffer(this.buffer);
+        this.vao = null;
         this.program = null;
         this.buffer = null;
         this.added = false;

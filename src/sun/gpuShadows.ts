@@ -10,8 +10,8 @@ import { groundBounds } from '../viewport';
 
 const SOURCE_ID = 'sun-shadow-gpu';
 const LAYER_ID = 'sun-shadow-gpu';
-const DEM_SIZE = 1536;
-const OUT_SIZE = 1536;
+const DEM_SIZE = 1024;
+const OUT_SIZE = 1024;
 const MARGIN_RATIO = 0.28; // outer ridge margin on each side of the viewport
 const UV_MIN = MARGIN_RATIO / (1 + 2 * MARGIN_RATIO);
 const UV_MAX = 1 - UV_MIN;
@@ -71,12 +71,17 @@ float sampleH(vec2 uv) {
 }
 
 void main() {
-  if (u_sunAlt < -PENUMBRA) {
-    float altDeg = u_sunAlt * 57.29578;
-    float tw = clamp((altDeg + 6.0) / 6.0, 0.0, 1.0);
-    vec3 twCol = mix(vec3(10.0, 14.0, 44.0), vec3(62.0, 40.0, 86.0), tw) / 255.0;
-    float a = 1.0 - 0.56 * tw * tw;
-    fragColor = vec4(twCol * a, a);
+  float altDeg = u_sunAlt * 57.29578;
+
+  // Shadow colour: cool blue-slate by day, slightly warmer indigo at golden hour / dusk, deep navy at night.
+  float dusk = clamp(-altDeg / 5.0, 0.0, 1.0);
+  vec3 dayShadow = mix(vec3(12.0, 18.0, 44.0), vec3(20.0, 22.0, 58.0), u_golden) / 255.0;
+  vec3 nightShadow = vec3(8.0, 12.0, 32.0) / 255.0;
+  vec3 shadowCol = mix(dayShadow, nightShadow, dusk);
+
+  // Full night (well past civil dusk/dawn): skip ray-march.
+  if (altDeg < -5.5) {
+    fragColor = vec4(shadowCol, 1.0);
     return;
   }
 
@@ -93,54 +98,52 @@ void main() {
   float dzdx = (hE - hW) / (2.0 * cellM);
   float dzdy = (hS - hN) / (2.0 * cellM); // +y is south
 
-  // Ray-march 72 exponentially-spaced steps toward the sun across the stitched DEM (+ margin).
-  float tanLow = tan(u_sunAlt) - PENUMBRA;
-  float shadow = 0.0;
-  float stepUv = texel * 1.15;
-  for (int i = 0; i < 72; i++) {
-    vec2 p = uv + u_sunDirUv * stepUv;
-    if (p.x <= 0.002 || p.x >= 0.998 || p.y <= 0.002 || p.y >= 0.998) break;
-    float distM = stepUv * u_metresPerUv;
-    float hRay = h0 + distM * tanLow + (distM * distM) / (2.0 * EARTH_R);
-    float hs = sampleH(p);
-    if (hs > hRay) {
-      float occ = clamp((hs - hRay) / (2.0 * PENUMBRA * distM + 1.0), 0.0, 1.0);
-      shadow = max(shadow, occ);
-      if (shadow > 0.99) break;
-    }
-    stepUv *= 1.072;
-  }
+  // Geometric horizon dip: 0° at sea level, ~2° at 4000m.
+  // Strictly 0 shadow penalty while sun is above this point's horizon; smooth roll-off once it sets below it.
+  float dip = sqrt(max(0.0, 2.0 * max(h0, 0.0) / EARTH_R));
+  float aboveHorizon = smoothstep(-0.010, 0.002, u_sunAlt + dip);
 
-  // Local slope incidence for smooth self-shadowing & sunlit alpenglow.
+  // Pure ray-marched cast shadows across the stitched DEM (+ margin).
+  float tanLow = tan(u_sunAlt) - PENUMBRA;
+  float castS = 1.0 - aboveHorizon;
+  if (castS < 0.995) {
+    float stepUv = texel * 1.15;
+    for (int i = 0; i < 56; i++) {
+      vec2 p = uv + u_sunDirUv * stepUv;
+      if (p.x <= 0.002 || p.x >= 0.998 || p.y <= 0.002 || p.y >= 0.998) break;
+      float distM = stepUv * u_metresPerUv;
+      float hRay = h0 + distM * tanLow + (distM * distM) / (2.0 * EARTH_R);
+      float hs = sampleH(p);
+      if (hs > hRay) {
+        float occ = clamp((hs - hRay) / (2.0 * PENUMBRA * distM + 1.0), 0.0, 1.0);
+        castS = max(castS, occ);
+        if (castS > 0.995) break;
+      }
+      stepUv *= 1.094;
+    }
+  }
+  castS = castS * castS * (3.0 - 2.0 * castS);
+
+  // Smooth slope self-shading (matches shadow.worker.ts — no hard if/else seams).
   float cosAlt = cos(u_sunAlt);
   vec3 sunVec = vec3(u_sunDirUv.x * cosAlt, u_sunDirUv.y * cosAlt, sin(u_sunAlt));
   vec3 normal = normalize(vec3(-dzdx, -dzdy, 1.0));
   float inc = dot(normal, sunVec);
+  float facing = clamp(inc / 0.38, 0.0, 1.0);
+  facing = facing * facing * (3.0 - 2.0 * facing);
 
-  if (inc <= 0.0) {
-    shadow = 1.0;
-  } else if (inc < 0.14) {
-    shadow = max(shadow, 1.0 - inc / 0.14);
-  }
+  float dark = castS + (1.0 - castS) * (1.0 - facing) * 0.52;
 
-  float altDeg = u_sunAlt * 57.29578;
-  float deepRed = clamp(1.0 - altDeg / 4.5, 0.0, 1.0);
-  vec3 shadowCol = mix(vec3(10.0, 16.0, 48.0), vec3(22.0, 22.0, 68.0), u_golden) / 255.0;
-  vec3 goldCol = mix(vec3(255.0, 224.0, 165.0), vec3(255.0, 142.0, 52.0), u_golden);
-  vec3 litCol = mix(goldCol, vec3(235.0, 72.0, 34.0), deepRed) / 255.0;
-  float litAlpha = mix(0.08, 0.34, u_golden);
+  // Subtle warm alpenglow ONLY on sunlit faces near sunrise/sunset, smoothly fading to 0 once below horizon.
+  float deepRed = clamp(1.0 - max(altDeg, 0.0) / 4.5, 0.0, 1.0);
+  vec3 goldCol = mix(vec3(255.0, 236.0, 198.0), vec3(255.0, 162.0, 74.0), u_golden);
+  vec3 litCol = mix(goldCol, vec3(235.0, 92.0, 48.0), deepRed) / 255.0;
+  float warmth = mix(0.03, 0.20, u_golden) * aboveHorizon;
+  float warm = (1.0 - dark) * warmth * (0.65 + 0.35 * facing);
 
-  if (shadow > 0.01) {
-    fragColor = vec4(shadowCol * shadow, shadow);
-  } else {
-    float slopeDark = clamp((0.35 - inc) * 1.1, 0.0, 0.42);
-    if (slopeDark > 0.02) {
-      fragColor = vec4(shadowCol * slopeDark, slopeDark);
-    } else {
-      float glow = clamp(inc, 0.0, 1.0) * litAlpha;
-      fragColor = vec4(litCol * glow, glow);
-    }
-  }
+  float alpha = clamp(dark + warm, 0.0, 1.0);
+  vec3 col = (shadowCol * dark + litCol * warm);
+  fragColor = vec4(col, alpha);
 }
 `;
 

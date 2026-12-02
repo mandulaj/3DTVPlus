@@ -22,6 +22,8 @@ export class PeakLabels {
   enabled = false;
   private symbols: SymbolPointLayer<Peak>;
   private activeIcons = new Set<string>();
+  private cachedDistances = new Map<string, string>();
+  private lastCamera: { lng: number; lat: number; alt: number } | null = null;
   private timer: number | undefined;
 
   constructor(
@@ -38,10 +40,9 @@ export class PeakLabels {
         this.look.flyTo(peak.lngLat, peak.ele * exaggeration + SUMMIT_EYE_HEIGHT, 82);
       },
     });
-    const later = () => this.schedule();
-    map.on('moveend', later);
+    map.on('moveend', () => this.schedule(250, true));
     map.on('sourcedata', (event) => {
-      if (this.enabled && event.sourceId === SOURCE && event.isSourceLoaded) later();
+      if (this.enabled && event.sourceId === SOURCE && event.isSourceLoaded) this.schedule(300, false);
     });
   }
 
@@ -51,14 +52,19 @@ export class PeakLabels {
       this.map.addLayer({ id: PROBE, type: 'circle', source: SOURCE, 'source-layer': vectorLayers.peak, paint: { 'circle-radius': 1, 'circle-opacity': 0 } });
     }
     if (this.map.getLayer(PROBE)) this.map.setLayoutProperty(PROBE, 'visibility', on ? 'visible' : 'none');
-    if (on) this.schedule(0);
-    else this.clear();
+    if (on) {
+      this.lastCamera = null;
+      this.cachedDistances.clear();
+      this.schedule(0, true);
+    } else {
+      this.clear();
+    }
   }
 
-  private schedule(delay = 200): void {
+  private schedule(delay = 250, checkCameraMoved = false): void {
     if (!this.enabled) return;
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.update(), delay);
+    this.timer = window.setTimeout(() => this.update(checkCameraMoved), delay);
   }
 
   private clear(): void {
@@ -67,13 +73,28 @@ export class PeakLabels {
       if (this.map.hasImage(id)) this.map.removeImage(id);
     }
     this.activeIcons.clear();
+    this.cachedDistances.clear();
+    this.lastCamera = null;
   }
 
-  private update(): void {
+  private cameraMoved(camera: { lngLat: maplibregl.LngLat; altitude: number }): boolean {
+    if (!this.lastCamera) return true;
+    const dLat = (camera.lngLat.lat - this.lastCamera.lat) * 111_320;
+    const dLng = (camera.lngLat.lng - this.lastCamera.lng) * 111_320 * Math.cos(camera.lngLat.lat * RAD);
+    const dAlt = Math.abs(camera.altitude - this.lastCamera.alt);
+    return Math.hypot(dLat, dLng) > 25 || dAlt > 15;
+  }
+
+  private update(checkCameraMoved = false): void {
     if (!this.enabled) return;
     const map = this.map;
     const { clientWidth: width, clientHeight: height } = map.getCanvas();
     const camera = this.look.position();
+
+    if (checkCameraMoved && this.cameraMoved(camera)) {
+      this.cachedDistances.clear();
+      this.lastCamera = { lng: camera.lngLat.lng, lat: camera.lngLat.lat, alt: camera.altitude };
+    }
 
     // Peaks in view, highest first; the same peak arrives once per tile it was loaded in.
     const found = new Map<string, Peak & { x: number; y: number }>();
@@ -96,7 +117,11 @@ export class PeakLabels {
     const nextIcons = new Set<string>();
     const items: SymbolPointItem<Peak>[] = [];
     for (const peak of kept) {
-      const distText = formatDistance(distance(camera, peak));
+      let distText = this.cachedDistances.get(peak.key);
+      if (distText === undefined) {
+        distText = formatDistance(distance(camera, peak));
+        this.cachedDistances.set(peak.key, distText);
+      }
       const iconId = `peak:${peak.key}:${distText}`;
       ensurePeakSprite(map, { id: iconId, name: peak.name, ele: peak.ele, distance: distText });
       nextIcons.add(iconId);
@@ -126,5 +151,7 @@ function distance(camera: { lngLat: maplibregl.LngLat; altitude: number }, peak:
 }
 
 function formatDistance(metres: number): string {
-  return metres < 1000 ? ` · ${Math.round(metres / 10) * 10} m` : ` · ${(metres / 1000).toFixed(metres < 20000 ? 1 : 0)} km`;
+  if (metres < 1000) return ` · ${Math.round(metres / 50) * 50} m`;
+  if (metres < 10000) return ` · ${(Math.round(metres / 200) * 0.2).toFixed(1)} km`;
+  return ` · ${Math.round(metres / 1000)} km`;
 }

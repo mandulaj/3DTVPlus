@@ -193,8 +193,15 @@ export function createMap(container: string): maplibregl.Map {
     maxPitch: 78,
     hash: 'map',
     attributionControl: { compact: true },
-    canvasContextAttributes: { antialias: true },
-    maxTileCacheZoomLevels: 3,
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+    fadeDuration: 0,
+    canvasContextAttributes: { antialias: false },
+    maxTileCacheZoomLevels: 6,
+  });
+
+  map.once('style.load', () => {
+    // Let distant horizon DEM tiles fall off slightly faster at steep pitch without softening foreground ridges.
+    map.setSourceTileLodParams(11, 2, 'dem');
   });
 
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');

@@ -1,13 +1,13 @@
-// Peak labels: a thin vertical marker over each summit in view with name, altitude and distance
+// Peak labels: WebGL symbol markers over each summit in view with name, altitude and distance
 // from the camera. Click one to stand on that summit and look around (Shift+drag).
 import * as maplibregl from 'maplibre-gl';
-import { interaction } from './interaction';
 import { vectorLayers } from './map';
+import { ensurePeakSprite, SymbolPointLayer, type SymbolPointItem } from './layers/symbolLayer';
 import type { LookAround } from './lookAround';
 
 const SOURCE = 'water'; // OpenFreeMap vector tiles (map.ts): they also carry OpenStreetMap peaks
 const PROBE = 'peaks-probe'; // invisible layer: keeps the peak data loaded
-const MAX_LABELS = 36;
+const MAX_LABELS = 48;
 const SUMMIT_EYE_HEIGHT = 25; // metres above the summit: clear of the terrain mesh
 const RAD = Math.PI / 180;
 
@@ -20,13 +20,24 @@ interface Peak {
 
 export class PeakLabels {
   enabled = false;
-  private markers = new Map<string, { marker: maplibregl.Marker; distance: HTMLElement }>();
+  private symbols: SymbolPointLayer<Peak>;
+  private activeIcons = new Set<string>();
   private timer: number | undefined;
 
   constructor(
     private map: maplibregl.Map,
     private look: LookAround,
   ) {
+    this.symbols = new SymbolPointLayer<Peak>(map, {
+      id: 'peaks-symbols',
+      anchor: 'bottom',
+      allowOverlap: false,
+      padding: 4,
+      onClick: (peak) => {
+        const exaggeration = this.map.getTerrain()?.exaggeration ?? 1;
+        this.look.flyTo(peak.lngLat, peak.ele * exaggeration + SUMMIT_EYE_HEIGHT, 82);
+      },
+    });
     const later = () => this.schedule();
     map.on('moveend', later);
     map.on('sourcedata', (event) => {
@@ -51,8 +62,11 @@ export class PeakLabels {
   }
 
   private clear(): void {
-    for (const { marker } of this.markers.values()) marker.remove();
-    this.markers.clear();
+    this.symbols.clear();
+    for (const id of this.activeIcons) {
+      if (this.map.hasImage(id)) this.map.removeImage(id);
+    }
+    this.activeIcons.clear();
   }
 
   private update(): void {
@@ -75,74 +89,31 @@ export class PeakLabels {
       if (x < 0 || y < 0 || x > width || y > height) continue;
       found.set(key, { key, name, ele, lngLat, x, y });
     }
-    // Keep the highest, and drop labels that would sit on top of a higher neighbour.
-    const kept: (Peak & { x: number; y: number })[] = [];
-    for (const peak of [...found.values()].sort((a, b) => b.ele - a.ele)) {
-      if (kept.length >= MAX_LABELS) break;
-      if (kept.some((other) => Math.abs(other.x - peak.x) < 90 && Math.abs(other.y - peak.y) < 26)) continue;
-      kept.push(peak);
-    }
 
-    const wanted = new Set(kept.map((p) => p.key));
-    for (const [key, entry] of this.markers) {
-      if (!wanted.has(key)) {
-        entry.marker.remove();
-        this.markers.delete(key);
-      }
-    }
+    // Keep the highest peaks; MapLibre handles exact WebGL label collision via allowOverlap: false.
+    const kept = [...found.values()].sort((a, b) => b.ele - a.ele).slice(0, MAX_LABELS);
+
+    const nextIcons = new Set<string>();
+    const items: SymbolPointItem<Peak>[] = [];
     for (const peak of kept) {
-      let entry = this.markers.get(peak.key);
-      if (!entry) entry = this.create(peak);
-      entry.distance.textContent = formatDistance(distance(camera, peak));
+      const distText = formatDistance(distance(camera, peak));
+      const iconId = `peak:${peak.key}:${distText}`;
+      ensurePeakSprite(map, { id: iconId, name: peak.name, ele: peak.ele, distance: distText });
+      nextIcons.add(iconId);
+      items.push({
+        id: peak.key,
+        at: peak.lngLat,
+        icon: iconId,
+        sortKey: -peak.ele,
+        data: peak,
+      });
     }
-    // The pre-selection above works with ground positions; the labels sit higher, at their summits.
-    // Once they are placed, hide any that still overlap a higher peak's label.
-    const order = kept.map((peak) => peak.key);
-    requestAnimationFrame(() => {
-      // Batch DOM writes → reads → writes to avoid up to 36 synchronous layout reflows per frame.
-      const candidates: { element: HTMLElement; label: Element }[] = [];
-      for (const key of order) {
-        const element = this.markers.get(key)?.marker.getElement();
-        const label = element?.querySelector('.peak-label');
-        if (!element || !label) continue;
-        element.classList.remove('crowded');
-        if (element.style.opacity !== '0') candidates.push({ element, label });
-      }
-      const boxes = candidates.map(({ label }) => label.getBoundingClientRect());
-      const taken: DOMRect[] = [];
-      const crowded: HTMLElement[] = [];
-      for (let i = 0; i < candidates.length; i++) {
-        const box = boxes[i];
-        const clash = taken.some((other) => box.left < other.right + 4 && box.right > other.left - 4 && box.top < other.bottom + 2 && box.bottom > other.top - 2);
-        if (clash) crowded.push(candidates[i].element);
-        else taken.push(box);
-      }
-      for (const element of crowded) element.classList.add('crowded');
-    });
-  }
 
-  private create(peak: Peak): { marker: maplibregl.Marker; distance: HTMLElement } {
-    const distanceLabel = document.createElement('span');
-    distanceLabel.className = 'peak-distance';
-    const label = document.createElement('div');
-    label.className = 'peak-label';
-    const name = document.createElement('b');
-    name.textContent = peak.name;
-    label.append(name, ` ${Math.round(peak.ele)} m`, distanceLabel);
-    const element = document.createElement('div');
-    element.className = 'peak';
-    element.title = `View from ${peak.name}`;
-    element.append(label, Object.assign(document.createElement('div'), { className: 'peak-stem' }));
-    element.addEventListener('click', (event) => {
-      if (interaction.drawing) return;
-      event.stopPropagation();
-      const exaggeration = this.map.getTerrain()?.exaggeration ?? 1;
-      this.look.flyTo(peak.lngLat, peak.ele * exaggeration + SUMMIT_EYE_HEIGHT, 82);
-    });
-    const marker = new maplibregl.Marker({ element, anchor: 'bottom', opacityWhenCovered: '0' }).setLngLat(peak.lngLat).addTo(this.map);
-    const entry = { marker, distance: distanceLabel };
-    this.markers.set(peak.key, entry);
-    return entry;
+    this.symbols.setItems(items);
+    for (const oldId of this.activeIcons) {
+      if (!nextIcons.has(oldId) && map.hasImage(oldId)) map.removeImage(oldId);
+    }
+    this.activeIcons = nextIcons;
   }
 }
 

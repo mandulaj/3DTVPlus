@@ -108,7 +108,7 @@ export interface TrackList {
   onShare: (name: string, coords: Point[]) => void;
   /** Called when a track is clicked in the list: show its profile and statistics. */
   onView: (id: string, name: string, coords: Point[], recorded: Recorded | null) => void;
-  /** Called when a dropped/selected file is a custom map layer (.geojson, .json, .kml). */
+  /** Called when a dropped/selected file is a custom map layer (.geojson, .json, .kml, .kmz, .tif, .tiff). */
   onCustomLayer: (file: File) => void;
 }
 
@@ -150,7 +150,7 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
       return true;
     },
     chooseFiles() {
-      const input = h('input', { type: 'file', accept: '.gpx,.tcx,.fit,.geojson,.json,.kml,application/gpx+xml', multiple: true });
+      const input = h('input', { type: 'file', accept: '.gpx,.tcx,.fit,.geojson,.json,.kml,.kmz,.tif,.tiff,.geotiff,application/gpx+xml', multiple: true });
       input.addEventListener('change', () => void addFiles([...(input.files ?? [])]));
       input.click();
     },

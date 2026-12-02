@@ -1,9 +1,9 @@
-// User-imported custom map layers (GeoJSON, KML, georeferenced rasters) stored in browser IndexedDB.
+// User-imported custom map layers (GeoJSON, KML, KMZ, GeoTIFF, georeferenced rasters) stored in browser IndexedDB.
 import * as maplibregl from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { idbDelete, idbGetAll, idbPut } from '../storage';
-import { parseCustomLayer, type BBox } from './customLayerFiles';
+import { parseCustomLayerFile, type BBox } from './customLayerFiles';
 
 export interface CustomLayerRecord {
   id: string;
@@ -52,7 +52,8 @@ export class CustomLayers {
 
   async importFile(file: File): Promise<CustomLayerRecord | null> {
     try {
-      const parsed = parseCustomLayer(file.name, await file.text());
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const parsed = await parseCustomLayerFile(file.name, bytes);
       const colour = PALETTE[this.layers.length % PALETTE.length];
       const rec: CustomLayerRecord =
         parsed.kind === 'vector'

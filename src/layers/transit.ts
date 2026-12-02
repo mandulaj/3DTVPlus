@@ -1,7 +1,7 @@
 // Public transport trailhead stops (Swiss transport.opendata.ch) with live departures, SBB timetable links, and route snapping.
 import * as maplibregl from 'maplibre-gl';
-import { interaction } from '../interaction';
 import { h } from '../ui/dom';
+import { ensurePinSprite, SymbolPointLayer } from './symbolLayer';
 
 const MIN_ZOOM = 11;
 const API = 'https://transport.opendata.ch/v1';
@@ -21,7 +21,7 @@ export class TransitStops {
   onError: (message: string) => void = () => {};
   onHint: (hint: string | null) => void = () => {};
   onStartRoute: (at: [number, number]) => void = () => {};
-  private markers = new Map<string, maplibregl.Marker>();
+  private symbols: SymbolPointLayer<Station>;
   private timer: number | undefined;
   private request = 0;
   private controller: AbortController | null = null;
@@ -30,6 +30,12 @@ export class TransitStops {
     private map: maplibregl.Map,
     private popup: maplibregl.Popup,
   ) {
+    this.symbols = new SymbolPointLayer<Station>(map, {
+      id: 'transit-symbols',
+      anchor: 'center',
+      allowOverlap: true,
+      onClick: (station) => void this.openPopup(station),
+    });
     map.on('moveend', () => {
       if (this.enabled) this.schedule();
     });
@@ -48,8 +54,7 @@ export class TransitStops {
   }
 
   private clearMarkers(): void {
-    for (const m of this.markers.values()) m.remove();
-    this.markers.clear();
+    this.symbols.clear();
   }
 
   private schedule(delay = 350): void {
@@ -89,23 +94,8 @@ export class TransitStops {
   }
 
   private render(stations: Station[]): void {
-    const keep = new Set(stations.map((s) => s.id));
-    for (const [id, marker] of this.markers) {
-      if (!keep.has(id)) {
-        marker.remove();
-        this.markers.delete(id);
-      }
-    }
-    for (const s of stations) {
-      if (this.markers.has(s.id)) continue;
-      const el = h('div', { class: 'transit-pin', title: s.name }, '🚆');
-      el.addEventListener('click', (ev) => {
-        if (interaction.drawing) return;
-        ev.stopPropagation();
-        void this.openPopup(s);
-      });
-      this.markers.set(s.id, new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(this.map));
-    }
+    const icon = ensurePinSprite(this.map, { id: 'transit:pin', bg: '#dc2626', label: '🚆', size: 26 });
+    this.symbols.setItems(stations.map((s) => ({ id: s.id, at: [s.lng, s.lat], icon, data: s })));
   }
 
   private async openPopup(station: Station): Promise<void> {

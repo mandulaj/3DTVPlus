@@ -1,16 +1,15 @@
 // Mountain huts and shelters from refuges.info (CC BY-SA), asked live for the area in view.
 // Mostly the French and western Alps and the Pyrenees.
 import * as maplibregl from 'maplibre-gl';
-import { interaction } from '../interaction';
 import { groundBounds } from '../viewport';
-import { h } from '../ui/dom';
+import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 
 const API = 'https://www.refuges.info/api/bbox';
 const KINDS = 'cabane,refuge,gite'; // unstaffed shelter, staffed hut, lodging
 const MIN_ZOOM = 9;
 const CELL = 0.5; // degrees: asked once per cell
 const MAX_CELLS_PER_VIEW = 9;
-const MAX_SHOWN = 120;
+const MAX_SHOWN = 300;
 
 interface Hut {
   id: string;
@@ -36,7 +35,7 @@ export class Huts {
   onError: (message: string) => void = () => {};
   onHint: (hint: string | null) => void = () => {};
   private cells = new Map<string, Hut[] | Promise<Hut[]>>();
-  private markers = new Map<string, maplibregl.Marker>();
+  private symbols: SymbolPointLayer<Hut>;
   private timer: number | undefined;
   private request = 0;
   private complained = false;
@@ -45,6 +44,19 @@ export class Huts {
     private map: maplibregl.Map,
     private popup: maplibregl.Popup,
   ) {
+    this.symbols = new SymbolPointLayer<Hut>(map, {
+      id: 'huts-symbols',
+      anchor: 'bottom',
+      allowOverlap: true,
+      onClick: (hut) => {
+        const kind = KIND_NAMES.find(([pattern]) => pattern.test(hut.kind));
+        const facts = [kind?.[1] ?? hut.kind, hut.altitude && `${Math.round(hut.altitude)} m`, hut.beds && `${hut.beds} places to sleep`].filter(Boolean).join(' · ');
+        this.popup
+          .setLngLat(hut.at)
+          .setHTML(`<div class="popup"><h3>${escapeHtml(hut.name)}</h3><div>${escapeHtml(facts)}</div><div class="popup-links"><a class="button" href="${escapeHtml(hut.link)}" target="_blank" rel="noopener">Open on refuges.info</a></div><div class="muted">Source: refuges.info, CC BY-SA</div></div>`)
+          .addTo(this.map);
+      },
+    });
     map.on('moveend', () => this.schedule());
   }
 
@@ -126,27 +138,12 @@ export class Huts {
   }
 
   private show(huts: Hut[]): void {
-    const wanted = new Set(huts.map((hut) => hut.id));
-    for (const [id, marker] of this.markers) {
-      if (!wanted.has(id)) {
-        marker.remove();
-        this.markers.delete(id);
-      }
-    }
-    for (const hut of huts) {
-      if (this.markers.has(hut.id)) continue;
-      const kind = KIND_NAMES.find(([pattern]) => pattern.test(hut.kind));
-      const element = h('button', { type: 'button', class: `hut ${kind?.[2] ?? ''}`, title: `${hut.name}${hut.altitude ? `, ${Math.round(hut.altitude)} m` : ''}`, 'aria-label': `Hut: ${hut.name}` }, '⌂');
-      element.addEventListener('click', (event) => {
-        if (interaction.drawing) return;
-        event.stopPropagation();
-        const facts = [kind?.[1] ?? hut.kind, hut.altitude && `${Math.round(hut.altitude)} m`, hut.beds && `${hut.beds} places to sleep`].filter(Boolean).join(' · ');
-        this.popup
-          .setLngLat(hut.at)
-          .setHTML(`<div class="popup"><h3>${escapeHtml(hut.name)}</h3><div>${escapeHtml(facts)}</div><div class="popup-links"><a class="button" href="${escapeHtml(hut.link)}" target="_blank" rel="noopener">Open on refuges.info</a></div><div class="muted">Source: refuges.info, CC BY-SA</div></div>`)
-          .addTo(this.map);
-      });
-      this.markers.set(hut.id, new maplibregl.Marker({ element, anchor: 'bottom', opacityWhenCovered: '0.3' }).setLngLat(hut.at).addTo(this.map));
-    }
+    const COLOURS: Record<string, string> = { staffed: '#b45309', shelter: '#475569', lodging: '#0f766e', default: '#7c2d12' };
+    const items: SymbolPointItem<Hut>[] = huts.map((hut) => {
+      const kindKey = KIND_NAMES.find(([pattern]) => pattern.test(hut.kind))?.[2] ?? 'default';
+      const icon = ensurePinSprite(this.map, { id: `hut:${kindKey}`, bg: COLOURS[kindKey] ?? COLOURS.default, label: '⌂', size: 26, stem: true });
+      return { id: hut.id, at: hut.at, icon, data: hut };
+    });
+    this.symbols.setItems(items);
   }
 }

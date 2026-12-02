@@ -6,8 +6,8 @@ import type { GeoJSONSource } from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
-import { h } from '../ui/dom';
 import { formatLastUpdate } from './gipfelbuch';
+import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 
 const escapeHtml = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -125,11 +125,19 @@ const fromMerc = ([x, y]: [number, number]): [number, number] => [
   (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * (180 / Math.PI),
 ];
 
+interface OutingItem {
+  id: number;
+  title: string;
+  date: string;
+  cond: string;
+  at: [number, number];
+}
+
 export class CamptocampOutings {
   enabled = false;
   onError: (message: string) => void = () => {};
   onHint: (hint: string | null) => void = () => {};
-  private markers = new Map<number, maplibregl.Marker>();
+  private symbols: SymbolPointLayer<OutingItem>;
   private timer: number | undefined;
   private request = 0;
   private abort: AbortController | null = null;
@@ -138,6 +146,19 @@ export class CamptocampOutings {
     private map: maplibregl.Map,
     private popup: maplibregl.Popup,
   ) {
+    this.symbols = new SymbolPointLayer<OutingItem>(map, {
+      id: 'c2c-outings-symbols',
+      anchor: 'center',
+      allowOverlap: true,
+      onClick: (o) => {
+        this.popup
+          .setLngLat(o.at)
+          .setHTML(
+            `<div class="popup"><h3>${escapeHtml(o.title)}</h3><div class="muted">${escapeHtml(o.date)}${o.cond ? ` · conditions: ${escapeHtml(o.cond)}` : ''}</div><div class="popup-links"><a class="button" href="https://www.camptocamp.org/outings/${o.id}" target="_blank" rel="noopener">Open outing on Camptocamp</a></div><div class="muted">Source: Camptocamp (CC BY-SA)</div></div>`,
+          )
+          .addTo(this.map);
+      },
+    });
     map.on('moveend', () => {
       if (this.enabled) this.schedule();
     });
@@ -148,8 +169,7 @@ export class CamptocampOutings {
     if (!on) {
       clearTimeout(this.timer);
       this.abort?.abort();
-      for (const m of this.markers.values()) m.remove();
-      this.markers.clear();
+      this.symbols.clear();
       this.onHint(null);
       return;
     }
@@ -181,41 +201,24 @@ export class CamptocampOutings {
       const data = await res.json();
       if (token !== this.request || !this.enabled) return;
       const docs = (data.documents ?? []) as any[];
-      const keep = new Set<number>();
+      const icon = ensurePinSprite(this.map, { id: 'c2c:outing', bg: '#ea580c', label: 'C', size: 24 });
+      const items: SymbolPointItem<OutingItem>[] = [];
       for (const d of docs) {
         if (!d.geometry?.geom) continue;
         const parsed = JSON.parse(d.geometry.geom);
         if (!Array.isArray(parsed?.coordinates)) continue;
         const [lng, lat] = fromMerc(parsed.coordinates);
         const id = Number(d.document_id);
-        keep.add(id);
-        if (this.markers.has(id)) continue;
         const title = d.locales?.[0]?.title ?? 'Outing';
         const date = String(d.date_end ?? d.date_start ?? '');
         const cond = String(d.condition_rating ?? '');
-        const el = h('div', { class: 'c2c-outing-pin', title: `${title} (${date})` }, 'C');
-        el.addEventListener('click', (ev) => {
-          if (interaction.drawing) return;
-          ev.stopPropagation();
-          this.popup
-            .setLngLat([lng, lat])
-            .setHTML(
-              `<div class="popup"><h3>${escapeHtml(title)}</h3><div class="muted">${escapeHtml(date)}${cond ? ` · conditions: ${escapeHtml(cond)}` : ''}</div><div class="popup-links"><a class="button" href="https://www.camptocamp.org/outings/${id}" target="_blank" rel="noopener">Open outing on Camptocamp</a></div><div class="muted">Source: Camptocamp (CC BY-SA)</div></div>`,
-            )
-            .addTo(this.map);
-        });
-        this.markers.set(id, new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(this.map));
+        items.push({ id: String(id), at: [lng, lat], icon, data: { id, title, date, cond, at: [lng, lat] } });
       }
-      for (const [id, marker] of this.markers) {
-        if (!keep.has(id)) {
-          marker.remove();
-          this.markers.delete(id);
-        }
-      }
+      this.symbols.setItems(items);
       const stamp = formatLastUpdate(Date.now());
       this.onHint(
-        keep.size
-          ? `${keep.size} Camptocamp outing${keep.size === 1 ? '' : 's'} in view · last update ${stamp}`
+        items.length
+          ? `${items.length} Camptocamp outing${items.length === 1 ? '' : 's'} in view · last update ${stamp}`
           : `No recent Camptocamp outings in view · last update ${stamp}`,
       );
     } catch (err) {

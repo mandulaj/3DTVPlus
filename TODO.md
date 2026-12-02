@@ -47,8 +47,8 @@ A prioritized roadmap for improving stability, performance, modularity, and outd
 - [x] **Avalanche `TerrainCheck` & `Planner` performance**:
   - Transfer typed arrays (`Transferable[]`) to `CheckWorker`, enlarge runout margin (`200 m` → `450 m`), and release retained `heights` buffers after compute.
   - Upgrade `Network.route()` from uninformed Dijkstra to A* with a detour budget and $O(L)$ path reconstruction.
-- [x] **Peak & marker DOM optimizations**:
-  - Batch `PeakLabels` DOM reads/writes (eliminating 36 synchronous layout reflows/frame) and viewport-cull `Gipfelbuch` pins (`MAX_SHOWN = 120` prioritized by recency). *(Full migration of markers to WebGL symbol layers can follow inside Phase 3's `LayerPlugin` architecture.)*
+- [x] **Peak & marker WebGL symbol migration**:
+  - Migrated `PeakLabels`, `Gipfelbuch`, `Huts`, `Webcams`, `ParaglidingSites`, `TransitStops`, `CamptocampOutings`, `FieldConditions`, `SkitourReports`, and `AlpineStations` from DOM markers to GPU-accelerated MapLibre WebGL `symbol` layers (`src/layers/symbolLayer.ts`) with HiDPI canvas sprites and native collision detection.
 
 ---
 
@@ -73,8 +73,8 @@ A prioritized roadmap for improving stability, performance, modularity, and outd
 - [x] **Unified drag-and-drop & Import pipeline** (`src/layers/customLayerFiles.ts`, `src/layers/customLayers.ts`, `src/tracks.ts`):
   - Auto-detects file types when dropped onto the map or selected via **Import**:
     - **Tracks** (`GPX`, `TCX`, `FIT`) → open in track viewer / add to track list.
-    - **Vector map layers** (`GeoJSON`, `KML`) → add as a toggleable custom WebGL layer with feature click popups.
-    - **Georeferenced raster layers** (`raster-overlay` JSON with image URL/dataUrl + `[west, south, east, north]` bounds) → drape directly onto 3D terrain via MapLibre `ImageSource`. *(Optional `KMZ` / `GeoTIFF` can be added incrementally.)*
+    - **Vector map layers** (`GeoJSON`, `KML`, `KMZ`) → add as a toggleable custom WebGL layer with feature click popups.
+    - **Georeferenced raster layers** (`GeoTIFF` `.tif`/`.tiff`/`.geotiff`, `KMZ` `<GroundOverlay>`, and `raster-overlay` JSON) → drape directly onto 3D terrain via MapLibre `ImageSource` (with automatic `EPSG:4326`, `EPSG:3857`, and Swiss `LV95`/`LV03` coordinate conversion).
 - [x] **Custom Layers UI & styling** (`src/ui/panel.ts`, `src/ui/style.css`):
   - Added **📂 Custom layers** section in the sidebar with **+ Import layer**, per-layer toggle, **color picker**, opacity slider, line-width slider, zoom-to-fit (`⌖`), and delete (`×`), persisted in browser **IndexedDB**.
 - [x] **Strava history converter script (`scripts/strava-to-layer.mjs`)**:

@@ -2,14 +2,13 @@
 // Data is refreshed via scripts/fetch-skitour.mjs (GitHub Action snapshot, CC BY-SA 4.0 / CC BY-NC-ND 4.0)
 // and every pin links directly back to skitour.fr.
 import * as maplibregl from 'maplibre-gl';
-import { interaction } from '../interaction';
 import { groundBounds } from '../viewport';
-import { h } from '../ui/dom';
 import { ageInDays, formatLastUpdate, pinForeground } from './gipfelbuch';
+import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 import type { Legend } from './slf';
 
 const DATA = './data/skitour.json';
-const MAX_SHOWN = 120;
+const MAX_SHOWN = 400;
 
 export interface SkitourOuting {
   id: number;
@@ -88,13 +87,19 @@ export class SkitourReports {
 
   private outings: SkitourOuting[] | null = null;
   private updated = '';
-  private markers = new Map<string, maplibregl.Marker>();
+  private symbols: SymbolPointLayer<SkitourOuting[]>;
   private loading: Promise<void> | null = null;
 
   constructor(
     private map: maplibregl.Map,
     private popup: maplibregl.Popup,
   ) {
+    this.symbols = new SymbolPointLayer<SkitourOuting[]>(map, {
+      id: 'skitour-symbols',
+      anchor: 'bottom',
+      allowOverlap: true,
+      onClick: (items) => this.openPopup(items),
+    });
     map.on('moveend', () => {
       if (this.enabled && this.outings) this.render();
     });
@@ -123,8 +128,7 @@ export class SkitourReports {
   }
 
   private clear(): void {
-    for (const m of this.markers.values()) m.remove();
-    this.markers.clear();
+    this.symbols.clear();
   }
 
   private async ensureLoaded(): Promise<void> {
@@ -171,36 +175,30 @@ export class SkitourReports {
       .sort((a, b2) => (b2[1][0].date > a[1][0].date ? 1 : -1))
       .slice(0, MAX_SHOWN);
 
+    const symbolItems: SymbolPointItem<SkitourOuting[]>[] = [];
     for (const [key, items] of sortedGroups) {
       items.sort((a, b2) => (b2.date > a.date ? 1 : -1));
       const latest = items[0];
       const age = ageInDays(latest.date);
       const steep = items.some((x) => isSteepToponeige(x.ski));
-      const btn = h(
-        'button',
-        {
-          type: 'button',
-          class: steep ? 'report-pin skitour-pin steep' : 'report-pin skitour-pin',
-          title: `Skitour.fr: ${latest.title}${latest.ski ? ` (${latest.ski})` : ''} · ${latest.date}`,
-          onclick: (e: Event) => {
-            e.stopPropagation();
-            if (interaction.drawing) return;
-            this.openPopup(items);
-          },
-        },
-        '🎿',
-      );
-      btn.style.setProperty('--pin-bg', skitourPinColour(age, steep));
-      btn.style.setProperty('--pin-fg', pinForeground(age));
+      const bg = skitourPinColour(age, steep);
+      const fg = pinForeground(age);
       const dot = latest.skiability ? SKIABILITY_DOTS[Math.round(latest.skiability)] : undefined;
-      if (dot) {
-        const badge = h('span', { class: 'report-verdict', title: `Skiability ${dot.label}` });
-        badge.style.background = dot.colour;
-        btn.append(badge);
-      }
-      if (items.length > 1) btn.append(h('span', { class: 'report-count' }, String(items.length)));
-      this.markers.set(key, new maplibregl.Marker({ element: btn }).setLngLat(latest.at).addTo(this.map));
+      const count = items.length > 1 ? items.length : 0;
+      const spriteId = `skitour:${bg}:${fg}:${steep ? 's' : 'n'}:${dot?.colour ?? ''}:${count}`;
+      ensurePinSprite(this.map, {
+        id: spriteId,
+        bg,
+        fg,
+        label: '🎿',
+        border: steep ? '#fbbf24' : '#ffffff',
+        stem: true,
+        dot: dot?.colour,
+        count,
+      });
+      symbolItems.push({ id: key, at: latest.at, icon: spriteId, sortKey: -age, data: items });
     }
+    this.symbols.setItems(symbolItems);
 
     const stamp = this.updated ? formatLastUpdate(this.updated) : '';
     this.onHint(`${filtered.length} Skitour.fr outing${filtered.length === 1 ? '' : 's'} in view${stamp ? ` · last update ${stamp}` : ''}`);

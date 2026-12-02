@@ -4,15 +4,14 @@
 // permission), so the list is a copy stored with the site (scripts/fetch-gipfelbuch.mjs) and is
 // as fresh as its last refresh.
 import * as maplibregl from 'maplibre-gl';
-import { interaction } from '../interaction';
 import { groundBounds } from '../viewport';
-import { h } from '../ui/dom';
+import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 import type { Legend } from './slf';
 
 const DATA = './data/gipfelbuch.json';
 const SITE = 'https://www.gipfelbuch.ch/verhaeltnisse/';
 const DAY = 86400000;
-const MAX_SHOWN = 120;
+const MAX_SHOWN = 400;
 
 export interface Report {
   id: number;
@@ -148,7 +147,7 @@ export class Gipfelbuch {
   days = 7;
   onError: (message: string) => void = () => {};
   onHint: (hint: string | null) => void = () => {};
-  private markers: maplibregl.Marker[] = [];
+  private symbols: SymbolPointLayer<Report[]>;
   private stored: Promise<{ updated: string; reports: Report[] }> | null = null;
   private request = 0;
   private timer: number | undefined;
@@ -157,6 +156,12 @@ export class Gipfelbuch {
     private map: maplibregl.Map,
     private popup: maplibregl.Popup,
   ) {
+    this.symbols = new SymbolPointLayer<Report[]>(map, {
+      id: 'gipfelbuch-symbols',
+      anchor: 'bottom',
+      allowOverlap: true,
+      onClick: (reports) => this.open(reports),
+    });
     map.on('moveend', () => {
       if (!this.enabled) return;
       clearTimeout(this.timer);
@@ -185,9 +190,8 @@ export class Gipfelbuch {
 
   private async update(): Promise<void> {
     const token = ++this.request;
-    for (const marker of this.markers) marker.remove();
-    this.markers = [];
     if (!this.enabled) {
+      this.symbols.clear();
       this.onHint(null);
       return;
     }
@@ -208,28 +212,23 @@ export class Gipfelbuch {
       const key = `${report.at[0].toFixed(3)},${report.at[1].toFixed(3)}`;
       places.set(key, [...(places.get(key) ?? []), report]);
     }
-    // Keep freshest up to MAX_SHOWN, then draw oldest first so freshest pins end up on top.
-    const groups = [...places.values()]
-      .sort((a, b) => (a[0].date > b[0].date ? -1 : 1))
-      .slice(0, MAX_SHOWN)
-      .reverse();
-    for (const reports of groups) {
-      const newest = reports[0]; // the list is stored newest first
+    // Keep freshest up to MAX_SHOWN; sortKey puts freshest pins on top in WebGL.
+    const groups = [...places.entries()]
+      .sort((a, b) => (a[1][0].date > b[1][0].date ? -1 : 1))
+      .slice(0, MAX_SHOWN);
+    const items: SymbolPointItem<Report[]>[] = groups.map(([key, reports], idx) => {
+      const newest = reports[0];
       const age = ageInDays(newest.date);
       const verdict = verdictInfo(newest.verdict);
-      const summary = [newest.name, ageText(age), verdict ? `conditions: ${verdict.label}` : null].filter(Boolean).join(' · ');
-      const element = h('button', { type: 'button', class: 'report-pin', title: summary, 'aria-label': `Condition report: ${summary}` }, ICONS[newest.sym] ?? '📝');
-      element.style.setProperty('--pin-bg', pinColour(newest.sym, age));
-      element.style.setProperty('--pin-fg', pinForeground(age));
-      if (verdict) element.append(h('span', { class: 'report-verdict', style: `background:${verdict.colour}` }));
-      if (reports.length > 1) element.append(h('span', { class: 'report-count' }, String(reports.length)));
-      element.addEventListener('click', (event) => {
-        if (interaction.drawing) return;
-        event.stopPropagation();
-        this.open(reports);
-      });
-      this.markers.push(new maplibregl.Marker({ element, anchor: 'bottom', opacityWhenCovered: '0.35' }).setLngLat(newest.at).addTo(this.map));
-    }
+      const bg = pinColour(newest.sym, age);
+      const fg = pinForeground(age);
+      const label = ICONS[newest.sym] ?? '📝';
+      const count = reports.length > 1 ? reports.length : 0;
+      const spriteId = `gb:${bg}:${fg}:${label}:${verdict?.colour ?? ''}:${count}`;
+      ensurePinSprite(this.map, { id: spriteId, bg, fg, label, stem: true, dot: verdict?.colour, count });
+      return { id: key, at: newest.at, icon: spriteId, sortKey: groups.length - idx, data: reports };
+    });
+    this.symbols.setItems(items);
     const stamp = formatLastUpdate(data.updated);
     this.onHint(`${shown.length} report${shown.length === 1 ? '' : 's'}${stamp ? ` · last update ${stamp}` : ''}`);
   }

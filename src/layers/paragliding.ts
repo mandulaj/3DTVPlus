@@ -1,8 +1,7 @@
 // Paragliding take-off & landing sites from OpenStreetMap (sport=free_flying).
 import * as maplibregl from 'maplibre-gl';
-import { interaction } from '../interaction';
 import { groundBounds } from '../viewport';
-import { h } from '../ui/dom';
+import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 
 const MIN_ZOOM = 10;
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
@@ -24,7 +23,7 @@ export class ParaglidingSites {
   enabled = false;
   onError: (message: string) => void = () => {};
   onHint: (hint: string | null) => void = () => {};
-  private markers = new Map<number, maplibregl.Marker>();
+  private symbols: SymbolPointLayer<Site>;
   private cache = new Map<string, Site[]>();
   private timer: number | undefined;
   private request = 0;
@@ -34,6 +33,25 @@ export class ParaglidingSites {
     private map: maplibregl.Map,
     private popup: maplibregl.Popup,
   ) {
+    this.symbols = new SymbolPointLayer<Site>(map, {
+      id: 'paragliding-symbols',
+      anchor: 'center',
+      allowOverlap: true,
+      onClick: (s) => {
+        const rows = [
+          ['Type', s.kind === 'takeoff' ? 'Take-off' : 'Landing'],
+          ['Elevation', s.ele ? `${s.ele} m` : ''],
+          ['Wind directions', s.orientations ?? ''],
+        ]
+          .filter(([, v]) => v)
+          .map(([k, v]) => `<tr><td class="muted">${k}</td><td>${escapeHtml(v)}</td></tr>`)
+          .join('');
+        this.popup
+          .setLngLat([s.lng, s.lat])
+          .setHTML(`<div class="popup"><h3>${escapeHtml(s.name)}</h3><table>${rows}</table><div class="muted">Source: OpenStreetMap</div></div>`)
+          .addTo(this.map);
+      },
+    });
     map.on('moveend', () => {
       if (this.enabled) this.schedule();
     });
@@ -52,8 +70,7 @@ export class ParaglidingSites {
   }
 
   private clearMarkers(): void {
-    for (const m of this.markers.values()) m.remove();
-    this.markers.clear();
+    this.symbols.clear();
   }
 
   private schedule(delay = 350): void {
@@ -114,33 +131,14 @@ export class ParaglidingSites {
   }
 
   private render(sites: Site[]): void {
-    const keep = new Set(sites.map((s) => s.id));
-    for (const [id, marker] of this.markers) {
-      if (!keep.has(id)) {
-        marker.remove();
-        this.markers.delete(id);
-      }
-    }
-    for (const s of sites) {
-      if (this.markers.has(s.id)) continue;
-      const el = h('div', { class: `pg-pin ${s.kind}`, title: `${s.name} (${s.kind})` }, s.kind === 'takeoff' ? '🪂' : 'L');
-      el.addEventListener('click', (ev) => {
-        if (interaction.drawing) return;
-        ev.stopPropagation();
-        const rows = [
-          ['Type', s.kind === 'takeoff' ? 'Take-off' : 'Landing'],
-          ['Elevation', s.ele ? `${s.ele} m` : ''],
-          ['Wind directions', s.orientations ?? ''],
-        ]
-          .filter(([, v]) => v)
-          .map(([k, v]) => `<tr><td class="muted">${k}</td><td>${escapeHtml(v)}</td></tr>`)
-          .join('');
-        this.popup
-          .setLngLat([s.lng, s.lat])
-          .setHTML(`<div class="popup"><h3>${escapeHtml(s.name)}</h3><table>${rows}</table><div class="muted">Source: OpenStreetMap</div></div>`)
-          .addTo(this.map);
-      });
-      this.markers.set(s.id, new maplibregl.Marker({ element: el }).setLngLat([s.lng, s.lat]).addTo(this.map));
-    }
+    const takeoffIcon = ensurePinSprite(this.map, { id: 'pg:takeoff', bg: '#0284c7', label: '🪂', size: 26 });
+    const landingIcon = ensurePinSprite(this.map, { id: 'pg:landing', bg: '#16a34a', label: 'L', size: 24 });
+    const items: SymbolPointItem<Site>[] = sites.map((s) => ({
+      id: String(s.id),
+      at: [s.lng, s.lat],
+      icon: s.kind === 'takeoff' ? takeoffIcon : landingIcon,
+      data: s,
+    }));
+    this.symbols.setItems(items);
   }
 }

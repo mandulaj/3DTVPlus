@@ -2,15 +2,14 @@
 // - Austria: GeoSphere Austria TAWES (dataset.api.hub.geosphere.at, CC BY 4.0)
 // - South Tyrol / Dolomites: Open Data Hub (tourism.api.opendatahub.com, CC0)
 import * as maplibregl from 'maplibre-gl';
-import { interaction } from '../interaction';
 import { groundBounds } from '../viewport';
-import { h } from '../ui/dom';
+import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 
 const TAWES_META = 'https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min/metadata';
 const TAWES_DATA = 'https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min?parameters=TL,FF,FFX,DD,SCHNEE&output_format=geojson';
 const ODH_WEATHER = 'https://tourism.api.opendatahub.com/v1/Weather?language=en';
 const MIN_ZOOM = 8;
-const MAX_PINS = 90;
+const MAX_PINS = 250;
 
 export interface AlpineStation {
   id: string;
@@ -94,7 +93,7 @@ export class AlpineStations {
 
   private cache: AlpineStation[] | null = null;
   private fetched = 0;
-  private markers = new Map<string, maplibregl.Marker>();
+  private symbols: SymbolPointLayer<AlpineStation>;
   private timer: number | undefined;
   private request = 0;
 
@@ -102,6 +101,27 @@ export class AlpineStations {
     private map: maplibregl.Map,
     private popup: maplibregl.Popup,
   ) {
+    this.symbols = new SymbolPointLayer<AlpineStation>(map, {
+      id: 'alpine-stations-symbols',
+      anchor: 'center',
+      allowOverlap: true,
+      onClick: (st) => {
+        const rows: string[] = [];
+        if (st.tempC !== null) rows.push(`<div>Temperature: <b>${st.tempC.toFixed(1)} °C</b></div>`);
+        if (st.windKmh !== null) rows.push(`<div>Wind: <b>${st.windKmh}${st.gustKmh !== null ? `–${st.gustKmh}` : ''} km/h</b></div>`);
+        if (st.snowCm !== null) rows.push(`<div>Snow depth: <b>${Math.round(st.snowCm)} cm</b></div>`);
+        const credit = st.source === 'geosphere' ? 'GeoSphere Austria (CC BY 4.0)' : 'South Tyrol Open Data Hub (CC0)';
+        this.popup
+          .setLngLat(st.at)
+          .setHTML(
+            `<div class="popup"><h3>${escapeHtml(st.name)}</h3>` +
+              `<div class="muted">${st.eleM !== null ? `${Math.round(st.eleM)} m · ` : ''}${credit}</div>` +
+              `${rows.join('')}` +
+              `<div style="margin-top:4px"><a href="${escapeHtml(st.href)}" target="_blank" rel="noopener">Source portal ↗</a></div></div>`,
+          )
+          .addTo(this.map);
+      },
+    });
     map.on('moveend', () => {
       if (this.enabled) this.schedule();
     });
@@ -125,8 +145,7 @@ export class AlpineStations {
   }
 
   private clear(): void {
-    for (const m of this.markers.values()) m.remove();
-    this.markers.clear();
+    this.symbols.clear();
   }
 
   private async ensureCache(): Promise<AlpineStation[]> {
@@ -167,38 +186,13 @@ export class AlpineStations {
         .filter((s) => s.at[0] >= b.west && s.at[0] <= b.east && s.at[1] >= b.south && s.at[1] <= b.north)
         .sort((a, b2) => (b2.eleM ?? 0) - (a.eleM ?? 0))
         .slice(0, MAX_PINS);
-      this.clear();
-      for (const st of visible) {
+      const items: SymbolPointItem<AlpineStation>[] = visible.map((st) => {
         const label = st.snowCm !== null && st.snowCm >= 1 ? `${Math.round(st.snowCm)}cm` : st.tempC !== null ? `${Math.round(st.tempC)}°` : '•';
-        const pill = h(
-          'button',
-          {
-            type: 'button',
-            class: 'alpine-station-pill',
-            title: `${st.name}${st.eleM ? ` (${Math.round(st.eleM)} m)` : ''}`,
-            onclick: (e: Event) => {
-              e.stopPropagation();
-              if (interaction.drawing) return;
-              const rows: string[] = [];
-              if (st.tempC !== null) rows.push(`<div>Temperature: <b>${st.tempC.toFixed(1)} °C</b></div>`);
-              if (st.windKmh !== null) rows.push(`<div>Wind: <b>${st.windKmh}${st.gustKmh !== null ? `–${st.gustKmh}` : ''} km/h</b></div>`);
-              if (st.snowCm !== null) rows.push(`<div>Snow depth: <b>${Math.round(st.snowCm)} cm</b></div>`);
-              const credit = st.source === 'geosphere' ? 'GeoSphere Austria (CC BY 4.0)' : 'South Tyrol Open Data Hub (CC0)';
-              this.popup
-                .setLngLat(st.at)
-                .setHTML(
-                  `<div class="popup"><h3>${escapeHtml(st.name)}</h3>` +
-                    `<div class="muted">${st.eleM !== null ? `${Math.round(st.eleM)} m · ` : ''}${credit}</div>` +
-                    `${rows.join('')}` +
-                    `<div style="margin-top:4px"><a href="${escapeHtml(st.href)}" target="_blank" rel="noopener">Source portal ↗</a></div></div>`,
-                )
-                .addTo(this.map);
-            },
-          },
-          label,
-        );
-        this.markers.set(st.id, new maplibregl.Marker({ element: pill }).setLngLat(st.at).addTo(this.map));
-      }
+        const bg = st.snowCm !== null && st.snowCm >= 1 ? '#0369a1' : '#334155';
+        const icon = ensurePinSprite(this.map, { id: `st:${bg}:${label}`, bg, label, shape: 'pill' });
+        return { id: st.id, at: st.at, icon, sortKey: st.eleM ?? 0, data: st };
+      });
+      this.symbols.setItems(items);
       this.onHint(visible.length ? `${visible.length} live AT/IT stations` : 'No AT/South Tyrol stations in view.');
     } catch (err) {
       if (tok === this.request) this.onError((err as Error).message);

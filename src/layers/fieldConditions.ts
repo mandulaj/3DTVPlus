@@ -2,14 +2,13 @@
 // - Norway / Global: Varsom / Regobs v5 (api.regobs.no/v5, NLOD / CC BY 3.0)
 // - Canada: Avalanche Canada Mountain Information Network (avcan-services-api.prod.avalanche.ca)
 import * as maplibregl from 'maplibre-gl';
-import { interaction } from '../interaction';
 import { groundBounds } from '../viewport';
-import { h } from '../ui/dom';
+import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 
 const REGOBS_API = 'https://api.regobs.no/v5/Search';
 const AVCAN_MIN_API = 'https://avcan-services-api.prod.avalanche.ca/min/en/submissions';
 const MIN_ZOOM = 7;
-const MAX_PINS = 90;
+const MAX_PINS = 250;
 
 export interface FieldObs {
   id: string;
@@ -84,7 +83,7 @@ export class FieldConditions {
   onError: (msg: string) => void = () => {};
   onHint: (hint: string | null) => void = () => {};
 
-  private markers = new Map<string, maplibregl.Marker>();
+  private symbols: SymbolPointLayer<FieldObs>;
   private timer: number | undefined;
   private request = 0;
   private abort: AbortController | null = null;
@@ -93,6 +92,23 @@ export class FieldConditions {
     private map: maplibregl.Map,
     private popup: maplibregl.Popup,
   ) {
+    this.symbols = new SymbolPointLayer<FieldObs>(map, {
+      id: 'field-conditions-symbols',
+      anchor: 'center',
+      allowOverlap: true,
+      onClick: (o) => {
+        const credit = o.source === 'regobs' ? 'Varsom / Regobs' : 'Avalanche Canada MIN';
+        this.popup
+          .setLngLat(o.at)
+          .setHTML(
+            `<div class="popup"><h3>${escapeHtml(o.title)}</h3>` +
+              `<div class="muted">${escapeHtml(o.date)} · ${escapeHtml(credit)}</div>` +
+              `<div class="report-text">${escapeHtml(o.summary)}</div>` +
+              `<a href="${escapeHtml(o.href)}" target="_blank" rel="noopener">Open full observation ↗</a></div>`,
+          )
+          .addTo(this.map);
+      },
+    });
     map.on('moveend', () => {
       if (this.enabled) this.schedule();
     });
@@ -117,8 +133,7 @@ export class FieldConditions {
   }
 
   private clear(): void {
-    for (const m of this.markers.values()) m.remove();
-    this.markers.clear();
+    this.symbols.clear();
   }
 
   private async load(): Promise<void> {
@@ -173,34 +188,15 @@ export class FieldConditions {
     const settled = await Promise.all(tasks);
     if (token !== this.request || !this.enabled) return;
     const obs = settled.flat().slice(0, MAX_PINS);
-    this.clear();
-    for (const o of obs) {
-      const btn = h(
-        'button',
-        {
-          type: 'button',
-          class: 'report-pin',
-          title: `${o.title} (${o.date})`,
-          onclick: (e: Event) => {
-            e.stopPropagation();
-            if (interaction.drawing) return;
-            const credit = o.source === 'regobs' ? 'Varsom / Regobs' : 'Avalanche Canada MIN';
-            this.popup
-              .setLngLat(o.at)
-              .setHTML(
-                `<div class="popup"><h3>${escapeHtml(o.title)}</h3>` +
-                  `<div class="muted">${escapeHtml(o.date)} · ${escapeHtml(credit)}</div>` +
-                  `<div class="report-text">${escapeHtml(o.summary)}</div>` +
-                  `<a href="${escapeHtml(o.href)}" target="_blank" rel="noopener">Open full observation ↗</a></div>`,
-              )
-              .addTo(this.map);
-          },
-        },
-        o.dangerSign ? '⚠' : '❄️',
-      );
-      btn.style.setProperty('--pin-bg', o.dangerSign ? '#d97706' : '#0284c7');
-      this.markers.set(o.id, new maplibregl.Marker({ element: btn }).setLngLat(o.at).addTo(this.map));
-    }
+    const dangerIcon = ensurePinSprite(this.map, { id: 'field:danger', bg: '#d97706', label: '⚠', size: 26 });
+    const snowIcon = ensurePinSprite(this.map, { id: 'field:snow', bg: '#0284c7', label: '❄️', size: 26 });
+    const items: SymbolPointItem<FieldObs>[] = obs.map((o) => ({
+      id: o.id,
+      at: o.at,
+      icon: o.dangerSign ? dangerIcon : snowIcon,
+      data: o,
+    }));
+    this.symbols.setItems(items);
     this.onHint(obs.length ? `${obs.length} field observations (last 14 d)` : 'No Regobs / MIN observations in view (last 14 d).');
   }
 }

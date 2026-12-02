@@ -1,4 +1,5 @@
-// Pure parsers for user-imported custom map layers: GeoJSON, KML, and georeferenced raster overlays.
+// Pure parsers for user-imported custom map layers: GeoJSON, KML, KMZ, GeoTIFF, and georeferenced raster overlays.
+import { bytesToBase64, extractZipEntries, guessImageMime, parseGeoTiff } from './kmzTiff';
 
 export type BBox = [west: number, south: number, east: number, north: number];
 
@@ -19,10 +20,10 @@ export type ParsedCustomLayer =
     };
 
 export function isCustomLayerFile(filename: string): boolean {
-  return /\.(geojson|json|kml)$/i.test(filename);
+  return /\.(geojson|json|kml|kmz|tif|tiff|geotiff)$/i.test(filename);
 }
 
-const stripExt = (name: string) => name.replace(/\.(geojson|json|kml)$/i, '').trim() || 'Custom layer';
+const stripExt = (name: string) => name.replace(/\.(geojson|json|kml|kmz|tif|tiff|geotiff)$/i, '').trim() || 'Custom layer';
 
 function extendCoords(coords: unknown, box: [number, number, number, number]): void {
   if (!Array.isArray(coords) || !coords.length) return;
@@ -149,7 +150,7 @@ function parseKmlGeometries(container: Element): GeoJSON.Geometry[] {
   return geoms;
 }
 
-function parseKml(filename: string, text: string): ParsedCustomLayer {
+function parseKml(filename: string, text: string, resolveAsset?: (href: string) => string | null): ParsedCustomLayer {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length) throw new Error('not valid KML');
   const features: GeoJSON.Feature[] = [];
@@ -163,16 +164,60 @@ function parseKml(filename: string, text: string): ParsedCustomLayer {
       features.push({ type: 'Feature', properties, geometry });
     }
   }
-  const data: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features };
-  const bounds = geoJsonBounds(data);
-  if (!bounds || !features.length) throw new Error('no KML placemarks found');
   const docName = kmlElements(doc, 'Document')[0];
   const title = (docName && kmlDirectText(docName, 'name')) || stripExt(filename);
-  return { kind: 'vector', name: title, data, bounds, featureCount: features.length };
+
+  if (features.length) {
+    const data: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features };
+    const bounds = geoJsonBounds(data);
+    if (bounds) return { kind: 'vector', name: title, data, bounds, featureCount: features.length };
+  }
+
+  // Fallback: KML/KMZ <GroundOverlay> with <LatLonBox> + <Icon><href>
+  for (const overlay of kmlElements(doc, 'GroundOverlay')) {
+    const box = kmlElements(overlay, 'LatLonBox')[0];
+    const icon = kmlElements(overlay, 'Icon')[0];
+    const href = icon ? kmlDirectText(icon, 'href') : '';
+    if (!box || !href) continue;
+    const north = Number(kmlDirectText(box, 'north'));
+    const south = Number(kmlDirectText(box, 'south'));
+    const east = Number(kmlDirectText(box, 'east'));
+    const west = Number(kmlDirectText(box, 'west'));
+    if (![west, south, east, north].every(Number.isFinite) || west >= east || south >= north) continue;
+    const imageUrl = /^(https?:\/\/|data:image\/)/i.test(href) ? href : resolveAsset?.(href) ?? null;
+    if (!imageUrl) continue;
+    const overlayName = kmlDirectText(overlay, 'name') || title;
+    return { kind: 'raster', name: overlayName, imageUrl, bounds: [west, south, east, north] };
+  }
+
+  throw new Error('no KML placemarks or ground overlays found');
 }
 
-/** Parses a dropped/imported custom layer file (.geojson, .json, or .kml). */
+async function parseKmz(filename: string, bytes: Uint8Array): Promise<ParsedCustomLayer> {
+  const entries = await extractZipEntries(bytes);
+  const kmlKey =
+    [...entries.keys()].find((k) => /(^|\/)doc\.kml$/i.test(k)) ??
+    [...entries.keys()].find((k) => /\.kml$/i.test(k));
+  if (!kmlKey) throw new Error('KMZ archive does not contain a .kml file');
+  const kmlText = new TextDecoder().decode(entries.get(kmlKey)!);
+  const kmlDir = kmlKey.includes('/') ? kmlKey.slice(0, kmlKey.lastIndexOf('/') + 1) : '';
+  return parseKml(filename, kmlText, (href) => {
+    const clean = href.replace(/^\.?\//, '');
+    const asset = entries.get(clean) ?? entries.get(`${kmlDir}${clean}`);
+    if (!asset) return null;
+    return `data:${guessImageMime(clean)};base64,${bytesToBase64(asset)}`;
+  });
+}
+
+/** Parses a text custom layer file (.geojson, .json, or .kml). */
 export function parseCustomLayer(filename: string, text: string): ParsedCustomLayer {
   if (/\.kml$/i.test(filename)) return parseKml(filename, text);
   return parseGeoJsonOrRaster(filename, text);
+}
+
+/** Parses any supported custom layer file (.geojson, .json, .kml, .kmz, .tif, .tiff, .geotiff). */
+export async function parseCustomLayerFile(filename: string, bytes: Uint8Array): Promise<ParsedCustomLayer> {
+  if (/\.kmz$/i.test(filename)) return parseKmz(filename, bytes);
+  if (/\.(tif|tiff|geotiff)$/i.test(filename)) return parseGeoTiff(filename, bytes);
+  return parseCustomLayer(filename, new TextDecoder().decode(bytes));
 }

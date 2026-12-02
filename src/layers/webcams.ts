@@ -2,15 +2,14 @@
 // webcam address: a link, no picture), as a copy stored with the site. With the user's own Windy Webcams API key (Settings) they
 // come from Windy instead, with a preview picture.
 import * as maplibregl from 'maplibre-gl';
-import { interaction } from '../interaction';
 import { groundBounds } from '../viewport';
-import { h } from '../ui/dom';
+import { ensurePinSprite, SymbolPointLayer } from './symbolLayer';
 
 const DATA = './data/webcams.json';
 const WINDY = 'https://api.windy.com/webcams/api/v3/webcams';
 const ODH_WEBCAMS = 'https://tourism.api.opendatahub.com/v1/WebcamInfo?pagesize=150&active=true';
 const MIN_ZOOM = 9;
-const MAX_SHOWN = 80;
+const MAX_SHOWN = 200;
 
 interface Cam {
   id: string;
@@ -38,7 +37,7 @@ export class Webcams {
   onError: (message: string) => void = () => {};
   /** Told when webcams cannot be shown at the current zoom, or can again (null). */
   onHint: (hint: string | null) => void = () => {};
-  private markers = new Map<string, maplibregl.Marker>();
+  private symbols: SymbolPointLayer<Cam>;
   private timer: number | undefined;
   private request = 0;
   private complained = false;
@@ -49,6 +48,12 @@ export class Webcams {
     /** The user's Windy key, or '' for OpenStreetMap. */
     private windyKey: () => string,
   ) {
+    this.symbols = new SymbolPointLayer<Cam>(map, {
+      id: 'webcams-symbols',
+      anchor: 'bottom',
+      allowOverlap: true,
+      onClick: (cam) => this.open(cam),
+    });
     map.on('moveend', () => this.schedule());
   }
 
@@ -160,23 +165,8 @@ export class Webcams {
   }
 
   private show(cams: Cam[]): void {
-    const wanted = new Set(cams.map((cam) => cam.id));
-    for (const [id, marker] of this.markers) {
-      if (!wanted.has(id)) {
-        marker.remove();
-        this.markers.delete(id);
-      }
-    }
-    for (const cam of cams) {
-      if (this.markers.has(cam.id)) continue;
-      const element = h('button', { type: 'button', class: 'webcam', title: cam.name, 'aria-label': `Webcam: ${cam.name}` }, '📷');
-      element.addEventListener('click', (event) => {
-        if (interaction.drawing) return;
-        event.stopPropagation();
-        this.open(cam);
-      });
-      this.markers.set(cam.id, new maplibregl.Marker({ element, anchor: 'bottom', opacityWhenCovered: '0.3' }).setLngLat(cam.at).addTo(this.map));
-    }
+    const icon = ensurePinSprite(this.map, { id: 'webcam:pin', bg: '#0f172a', label: '📷', size: 26, stem: true });
+    this.symbols.setItems(cams.map((cam) => ({ id: cam.id, at: cam.at, icon, data: cam })));
   }
 
   private open(cam: Cam): void {

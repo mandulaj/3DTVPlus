@@ -649,7 +649,7 @@ export class Panel {
 
   private buildCustomLayers(): HTMLElement {
     const choose = () => {
-      const input = h('input', { type: 'file', accept: '.geojson,.json,.kml', multiple: true });
+      const input = h('input', { type: 'file', accept: '.geojson,.json,.kml,.kmz,.tif,.tiff,.geotiff', multiple: true });
       input.addEventListener('change', () => {
         for (const file of [...(input.files ?? [])]) void this.customLayersRef?.importFile(file);
       });
@@ -673,7 +673,7 @@ export class Panel {
     const custom = this.customLayersRef;
     this.customLayersList.replaceChildren();
     if (!custom || !custom.layers.length) {
-      this.customLayersList.append(h('div', { class: 'muted' }, 'Drop a .geojson or .kml file on the map to add a custom layer.'));
+      this.customLayersList.append(h('div', { class: 'muted' }, 'Drop a .geojson, .kml, .kmz or GeoTIFF (.tif) file on the map to add a custom layer.'));
       this.countActive();
       return;
     }

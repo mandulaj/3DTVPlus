@@ -46,6 +46,7 @@ import { CloudSliceController } from './layers/cloudSlice';
 import { RadarOverlay } from './layers/radarOverlay';
 import { registerOfflineSw, downloadAreaForOffline, clearOfflineCache } from './offline';
 import { ASPECT_LEGEND, registerTopoProtocol, SLOPE_LEGEND } from './layers/topoOverlays';
+import { formatGeologyHtml, geologyAt, GeologyAgeLayer, geologyLegend } from './layers/geology';
 import { decodeFilter, encodeFilter, type SacColourMode } from './layers/routeFilter';
 import { SAC_DISCIPLINES, SacRoutes, type SacDiscipline } from './layers/sac';
 
@@ -366,6 +367,13 @@ map.once('load', async () => {
     look,
     (spot) => weatherCard.open(spot),
     async (lng, lat) => (await slf.bulletinSummaryAt(lng, lat).catch(() => null)) ?? eaws.bulletinSummaryAt(lng, lat),
+    async (lng, lat, signal) => {
+      const ch = layers.overlays.has('ch-geology');
+      const global = layers.overlays.has('global-geology');
+      if (!ch && !global) return null;
+      const info = await geologyAt(lng, lat, { ch, global }, map.getZoom(), signal);
+      return info ? formatGeologyHtml(info) : null;
+    },
   );
   enableSearch(map);
   Object.assign(window, { planner });
@@ -447,15 +455,35 @@ map.once('load', async () => {
   document.body.append(mapyLogo);
   const showMapyLogo = () => (mapyLogo.hidden = !layers.baseId?.startsWith('mapy-'));
   showMapyLogo();
+  const geologyAge = new GeologyAgeLayer(map);
+  const syncOverlayLegends = () => {
+    panel.setLegend('topo-slope', layers.overlays.has('topo-slope') ? SLOPE_LEGEND : null);
+    panel.setLegend('topo-aspect', layers.overlays.has('topo-aspect') ? ASPECT_LEGEND : null);
+    const globalGeo = layers.overlays.get('global-geology');
+    const ageOn = Boolean(globalGeo && panel.geologyByAge);
+    geologyAge.setEnabled(ageOn, globalGeo?.opacity ?? 0.7);
+    if (map.getLayer('ov:global-geology')) {
+      map.setLayoutProperty('ov:global-geology', 'visibility', ageOn ? 'none' : 'visible');
+    }
+    panel.setLegend(
+      'geology',
+      ageOn
+        ? geologyLegend('age')
+        : layers.overlays.has('ch-geology')
+          ? geologyLegend('ch')
+          : globalGeo
+            ? geologyLegend('global')
+            : null,
+    );
+  };
+  panel.onGeologyByAge = () => syncOverlayLegends();
   layers.onChange = () => {
     showMapyLogo();
     panel.syncBase();
-    panel.setLegend('topo-slope', layers.overlays.has('topo-slope') ? SLOPE_LEGEND : null);
-    panel.setLegend('topo-aspect', layers.overlays.has('topo-aspect') ? ASPECT_LEGEND : null);
+    syncOverlayLegends();
     saveState();
   };
-  panel.setLegend('topo-slope', layers.overlays.has('topo-slope') ? SLOPE_LEGEND : null);
-  panel.setLegend('topo-aspect', layers.overlays.has('topo-aspect') ? ASPECT_LEGEND : null);
+  syncOverlayLegends();
   saveState();
 });
 

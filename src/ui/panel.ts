@@ -214,6 +214,8 @@ export class Panel {
 
   onPlan: () => void = () => {};
   onImport: () => void = () => {};
+  onGeologyByAge: (on: boolean) => void = () => {};
+  geologyByAge = false;
 
   constructor(
     private root: HTMLElement,
@@ -1295,6 +1297,24 @@ export class Panel {
     row.extra.append(slider(state.opacity, 0, 1, 0.05, (v) => this.layers.setOverlayOpacity(id, v), 'Opacity'));
     const control = paramControl(def, state.param, (value) => void this.layers.setOverlayParam(id, value));
     if (control) row.extra.append(control);
+    if (id === 'global-geology') {
+      const box = h('input', {
+        type: 'checkbox',
+        checked: this.geologyByAge,
+        onchange: () => {
+          this.geologyByAge = box.checked;
+          this.onGeologyByAge(box.checked);
+        },
+      });
+      row.extra.append(
+        h(
+          'label',
+          { class: 'row sub-option', title: 'Colour every rock polygon continuously by geological age in millions of years (Ma)' },
+          box,
+          h('span', {}, 'Colour rocks by age (Ma)'),
+        ),
+      );
+    }
     if (id === GURU_PARENT && unofficial.enabled) {
       const s = this.slfState;
       const box = h('input', {

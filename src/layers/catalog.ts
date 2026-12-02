@@ -157,7 +157,17 @@ export const CATALOG: LayerDef[] = [
   overlay({ id: 'ch-wildlife', group: 'Protected areas (CH)', name: 'Wildlife quiet zones', tiles: swiss('ch.bafu.wrz-wildruhezonen_portal', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU' }),
   overlay({ id: 'ch-huntingban', group: 'Protected areas (CH)', name: 'Hunting ban areas', tiles: swiss('ch.bafu.wrz-jagdbanngebiete_select', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU' }),
 
-  overlay({ id: 'ch-geology', group: 'Thematic (CH)', name: 'Geology (GeoCover)', tiles: swiss('ch.swisstopo.geologie-geocover', 'png'), maxzoom: 16, opacity: 0.7, attribution: SWISSTOPO }),
+  overlay({ id: 'ch-geology', group: 'Thematic (CH)', name: 'Geology (GeoCover CH)', tiles: swiss('ch.swisstopo.geologie-geocover', 'png'), maxzoom: 16, opacity: 0.7, attribution: SWISSTOPO }),
+  overlay({
+    id: 'global-geology',
+    group: 'Thematic (CH)',
+    name: 'Geology — World & US (Macrostrat)',
+    tiles: 'https://tiles.macrostrat.org/carto/{z}/{x}/{y}.png',
+    maxzoom: 14,
+    opacity: 0.7,
+    attribution: '© <a href="https://macrostrat.org" target="_blank">Macrostrat</a> / USGS (CC BY 4.0)',
+    note: 'Global geological map (full USGS coverage in the US, Europe & worldwide). Right-click any point for exact rock type, formation and age.',
+  }),
   overlay({
     id: 'ch-photos', group: 'Thematic (CH)', name: 'Historic aerial photos (year)',
     // "blankless" (map.ts) drops the empty white tiles served where a year has no photos, so the map shows through.

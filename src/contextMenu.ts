@@ -19,10 +19,12 @@ export function enableContextMenu(
   look: LookAround,
   onWeather: (spot: { key: string; name: string; at: [number, number] }) => void = () => {},
   bulletinSummaryAt: (lng: number, lat: number) => Promise<string | null> = async () => null,
+  geologyHtmlAt: (lng: number, lat: number, signal: AbortSignal) => Promise<string | null> = async () => null,
 ): void {
   let here: { lng: number; lat: number; height: number | null } | null = null;
   let request = 0;
   let weatherAbort: AbortController | null = null;
+  let geoAbort: AbortController | null = null;
 
   // A right press and release on the same spot. (The browser's own menu event comes at different
   // moments on different systems, and the right button also rotates the map when dragged.)
@@ -111,6 +113,7 @@ export function enableContextMenu(
           `<tr><td class="muted">WGS84</td><td>${lat.toFixed(5)}, ${lng.toFixed(5)}</td></tr>${swiss}` +
           `<tr data-field="peak-row" hidden><td class="muted">Near</td><td data-field="peak"></td></tr></table>` +
           `<div class="context-avy" data-field="avalanche" hidden></div>` +
+          `<div class="context-avy" data-field="geology" hidden></div>` +
           `<div class="popup-links">` +
           `<button type="button" data-context="route">${planner.isOpen && planner.hasRoute ? '➕ Add to route' : '📍 Start route here'}</button>` +
           `<button type="button" data-context="view">👁️ View from here</button>` +
@@ -156,6 +159,21 @@ export function enableContextMenu(
       })
       .catch(() => {
         /* bulletin unavailable here */
+      });
+
+    // Geology info (only fetched when a geology overlay is enabled).
+    geoAbort?.abort();
+    const gCtrl = (geoAbort = new AbortController());
+    void geologyHtmlAt(lng, lat, gCtrl.signal)
+      .then((html) => {
+        if (token !== request || !html) return;
+        const box = field('geology');
+        if (!box) return;
+        box.innerHTML = html;
+        box.hidden = false;
+      })
+      .catch(() => {
+        /* geology unavailable here */
       });
 
     void elevations([[lng, lat]])

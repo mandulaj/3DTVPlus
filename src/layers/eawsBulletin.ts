@@ -1,8 +1,6 @@
 // Generic CAAMLv6 / EAWS Avalanche Bulletin provider (e.g. Tyrol / South Tyrol / Trentino via lawinen.report).
 // Renders colour-coded danger polygons, click popups, and provides a DangerSampler for ConditionsRegistry.
 import type * as maplibregl from 'maplibre-gl';
-import type { MapGeoJSONFeature } from 'maplibre-gl';
-import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { aspectRoseSvg, type DangerSampler, type Legend } from './slf';
 
@@ -33,6 +31,7 @@ export interface EawsRegion {
   name: string;
   bands: { from: number; to: number }[];
   core: { aspects: number; above: number };
+  problems?: { type: string; aspects: string[]; lower?: number; upper?: number }[];
 }
 
 /** Extract max danger rating key ('low'..'very_high') from CAAMLv6 feature properties. */
@@ -77,7 +76,13 @@ export function parseEawsRegions(data: { features?: any[] }): EawsRegion[] {
     const sectors = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     const listed = ((main?.aspects ?? []) as string[]).reduce((bits, s) => bits | (sectors.includes(s) ? 1 << sectors.indexOf(s) : 0), 0);
     const lower = Number(main?.elevation?.lowerBound);
-    out.push({ box, rings, maxValue, name, bands, core: { aspects: listed || 255, above: Number.isFinite(lower) ? lower : -1 } });
+    const problemSummaries = problems.map((a) => ({
+      type: String(a.problemType ?? ''),
+      aspects: Array.isArray(a.aspects) ? (a.aspects as string[]) : [],
+      lower: Number.isFinite(Number(a.elevation?.lowerBound)) ? Number(a.elevation.lowerBound) : undefined,
+      upper: Number.isFinite(Number(a.elevation?.upperBound)) ? Number(a.elevation.upperBound) : undefined,
+    }));
+    out.push({ box, rings, maxValue, name, bands, core: { aspects: listed || 255, above: Number.isFinite(lower) ? lower : -1 }, problems: problemSummaries });
   }
   return out;
 }
@@ -107,12 +112,34 @@ export class EawsBulletin {
   private regions: EawsRegion[] | null = null;
   private token = 0;
   private abort: AbortController | null = null;
-  private bound = false;
 
   constructor(
     private map: maplibregl.Map,
-    private popup: maplibregl.Popup,
+    _popup?: maplibregl.Popup,
   ) {}
+
+  /** Compact EAWS avalanche overview for the right-click location dialogue (if loaded and covering point). */
+  bulletinSummaryAt(lng: number, lat: number): string | null {
+    const region = this.regions?.find((r) => insideRegion(r, lng, lat));
+    if (!region) return null;
+    const d = DANGER[region.maxValue];
+    const chip = d ? `<span class="danger-chip" style="background:${d.color}">${d.level} ${escapeHtml(pretty(region.maxValue))}</span>` : '<span class="muted">No rating</span>';
+    const problems = (region.problems ?? [])
+      .map((a) => {
+        const elev = [a.lower && `above ${a.lower} m`, a.upper && `below ${a.upper} m`].filter(Boolean).join(', ');
+        const rose = a.aspects.length ? aspectRoseSvg(a.aspects) : '';
+        return `<div class="problem-head">${rose}<div class="problem-info"><b>${escapeHtml(pretty(a.type))}</b>${elev ? `<div class="muted">${escapeHtml(elev)}</div>` : ''}</div></div>`;
+      })
+      .join('');
+    return (
+      `<div class="context-avy-head"><span class="muted">Avalanche bulletin · ${escapeHtml(region.name)}</span></div>` +
+      `<div class="context-avy-ratings">${chip}</div>` +
+      (problems ? `<div class="context-avy-problems">${problems}</div>` : '') +
+      `<details class="context-avy-details"><summary>Full bulletin details</summary>` +
+      `<div class="popup-links" style="margin-top:6px"><a class="button" href="https://avalanche.report/bulletin/latest" target="_blank" rel="noopener">Avalanche.report ↗</a></div>` +
+      `<div class="muted">Source: EAWS / Avalanche.report (CC BY 4.0)</div></details>`
+    );
+  }
 
   dangerSampler(): DangerSampler | null {
     const regions = this.regions;
@@ -170,7 +197,6 @@ export class EawsBulletin {
         { id: LINE, type: 'line', source: SOURCE, paint: { 'line-color': '#333', 'line-width': 0.7, 'line-opacity': 0.6 } },
         SLOT.area,
       );
-      this.bind();
       this.onLegend('eaws', {
         title: 'EAWS Avalanche danger (AT/IT)',
         entries: Object.entries(DANGER).map(([name, d]) => ({ color: d.color, label: `${d.level} ${pretty(name)}` })),
@@ -179,49 +205,5 @@ export class EawsBulletin {
       if (tok !== this.token || (err as Error).name === 'AbortError') return;
       this.onError((err as Error).message);
     }
-  }
-
-  private bind(): void {
-    if (this.bound) return;
-    this.bound = true;
-    this.map.on('click', FILL, (e) => {
-      const feature = e.features?.[0] as MapGeoJSONFeature | undefined;
-      if (!feature || interaction.drawing) return;
-      const p: Record<string, any> = {};
-      for (const [k, v] of Object.entries(feature.properties ?? {})) {
-        if (typeof v === 'string' && /^[[{]/.test(v)) {
-          try {
-            p[k] = JSON.parse(v);
-            continue;
-          } catch {
-            /* plain */
-          }
-        }
-        p[k] = v;
-      }
-      const region = ((p.regions ?? []) as any[]).map((r) => r.name).filter(Boolean).join(', ') || 'EAWS region';
-      const val = maxDangerValue(p);
-      const d = val ? DANGER[val] : undefined;
-      const chip = d ? `<span class="danger-chip" style="background:${d.color}">${d.level} ${escapeHtml(pretty(val))}</span>` : '<i>No rating</i>';
-      const problems = ((p.avalancheProblems ?? []) as any[])
-        .map((a) => {
-          const elev = a.elevation
-            ? [a.elevation.lowerBound && `above ${escapeHtml(a.elevation.lowerBound)} m`, a.elevation.upperBound && `below ${escapeHtml(a.elevation.upperBound)} m`]
-                .filter(Boolean)
-                .join(', ')
-            : '';
-          const rose = a.aspects?.length ? aspectRoseSvg(a.aspects as string[]) : '';
-          return `<div class="problem"><div class="problem-head">${rose}<div class="problem-info"><b>${escapeHtml(pretty(a.problemType))}</b>${elev ? `<div class="muted">${elev}</div>` : ''}</div></div></div>`;
-        })
-        .join('');
-      this.popup
-        .setLngLat(e.lngLat)
-        .setHTML(
-          `<div class="popup"><h3>${escapeHtml(region)}</h3>${chip}${problems}<div class="popup-links"><a class="button" href="https://avalanche.report/bulletin/latest" target="_blank" rel="noopener">Full Euregio bulletin</a></div><div class="muted">Source: EAWS / Avalanche.report</div></div>`,
-        )
-        .addTo(this.map);
-    });
-    this.map.on('mouseenter', FILL, () => interaction.setHover(this.map, FILL, true));
-    this.map.on('mouseleave', FILL, () => interaction.setHover(this.map, FILL, false));
   }
 }

@@ -1,8 +1,5 @@
-// 3D Route Flyover & Live GPS Breadcrumb tracker.
-import * as maplibregl from 'maplibre-gl';
-import type { GeoJSONSource } from 'maplibre-gl';
-import { SLOT } from './map';
-import { h, toast } from './ui/dom';
+// 3D Route Flyover camera controller.
+import type * as maplibregl from 'maplibre-gl';
 
 type Point = [lng: number, lat: number];
 const RAD = Math.PI / 180;
@@ -129,98 +126,5 @@ export class FlyoverController {
       return;
     }
     this.raf = requestAnimationFrame((next) => this.tick(next));
-  }
-}
-
-const GPS_SOURCE = 'live-gps';
-const GPS_LINE = 'live-gps-line';
-
-export class LiveGps {
-  private watchId: number | null = null;
-  private breadcrumb: Point[] = [];
-  private marker: maplibregl.Marker | null = null;
-  private pill = h('div', { class: 'gps-pill', hidden: true });
-  readonly button: HTMLButtonElement;
-
-  constructor(
-    private map: maplibregl.Map,
-    private getRoute: () => Point[],
-  ) {
-    this.button = h(
-      'button',
-      {
-        type: 'button',
-        class: 'gps-toggle',
-        title: 'Live GPS position & breadcrumb trail',
-        onclick: () => (this.watchId === null ? this.start() : this.stop()),
-      },
-      '📍',
-    );
-    document.body.append(this.button, this.pill);
-  }
-
-  private start(): void {
-    if (!('geolocation' in navigator)) return toast('Geolocation is not supported in this browser.');
-    this.button.classList.add('on');
-    this.pill.hidden = false;
-    this.pill.textContent = 'GPS: locating…';
-    let centered = false;
-    this.watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const pt: Point = [pos.coords.longitude, pos.coords.latitude];
-        if (!this.marker) {
-          this.marker = new maplibregl.Marker({ element: h('div', { class: 'gps-dot' }) }).setLngLat(pt).addTo(this.map);
-        } else {
-          this.marker.setLngLat(pt);
-        }
-        if (!centered) {
-          centered = true;
-          this.map.easeTo({ center: pt, zoom: Math.max(14, this.map.getZoom()), duration: 700 });
-        }
-        const prev = this.breadcrumb[this.breadcrumb.length - 1];
-        if (!prev || Math.hypot((pt[0] - prev[0]) * 76000, (pt[1] - prev[1]) * 111320) >= 8) {
-          this.breadcrumb.push(pt);
-          this.updateLine();
-        }
-        const alt = pos.coords.altitude != null ? `${Math.round(pos.coords.altitude)} m` : '';
-        const acc = `±${Math.round(pos.coords.accuracy)} m`;
-        const route = this.getRoute();
-        let remText = '';
-        if (route.length >= 2) {
-          const end = route[route.length - 1];
-          const kmToEnd = Math.hypot((end[0] - pt[0]) * 76, (end[1] - pt[1]) * 111.32);
-          remText = ` · ${kmToEnd.toFixed(1)} km to finish`;
-        }
-        this.pill.textContent = `GPS ${alt ? `${alt} · ` : ''}${acc}${remText}`;
-      },
-      (err) => {
-        toast(`GPS unavailable: ${err.message}`);
-        this.stop();
-      },
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
-    );
-  }
-
-  private updateLine(): void {
-    const data: GeoJSON.Feature = { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: this.breadcrumb } };
-    const src = this.map.getSource(GPS_SOURCE) as GeoJSONSource | undefined;
-    if (src) {
-      src.setData(data);
-      return;
-    }
-    this.map.addSource(GPS_SOURCE, { type: 'geojson', data });
-    this.map.addLayer(
-      { id: GPS_LINE, type: 'line', source: GPS_SOURCE, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2563eb', 'line-width': 3.5, 'line-opacity': 0.85 } },
-      SLOT.line,
-    );
-  }
-
-  stop(): void {
-    if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
-    this.watchId = null;
-    this.button.classList.remove('on');
-    this.pill.hidden = true;
-    this.marker?.remove();
-    this.marker = null;
   }
 }

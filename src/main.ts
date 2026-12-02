@@ -44,7 +44,6 @@ import { CamptocampOutings, NzDocTracks } from './layers/globalRoutes';
 import { MeteoOverlay } from './layers/meteoOverlay';
 import { CloudSliceController } from './layers/cloudSlice';
 import { RadarOverlay } from './layers/radarOverlay';
-import { LiveGps } from './flyover';
 import { registerOfflineSw, downloadAreaForOffline, clearOfflineCache } from './offline';
 import { ASPECT_LEGEND, registerTopoProtocol, SLOPE_LEGEND } from './layers/topoOverlays';
 import { decodeFilter, encodeFilter, type SacColourMode } from './layers/routeFilter';
@@ -342,7 +341,6 @@ map.once('load', async () => {
     panel.transitBox.checked = true;
     transit.setEnabled(true);
   }
-  new LiveGps(map, () => planner.line);
   registerOfflineSw();
   panel.onOfflineDownload = (onProgress) => downloadAreaForOffline(map, layers, onProgress);
   panel.onOfflineClear = () => clearOfflineCache();
@@ -355,7 +353,14 @@ map.once('load', async () => {
   slf.onBulletinChange = () => planner.refresh();
   eaws.onChange = () => planner.refresh();
   onSunChange = () => planner.refresh();
-  enableContextMenu(map, slf.popup, planner, look, (spot) => weatherCard.open(spot));
+  enableContextMenu(
+    map,
+    slf.popup,
+    planner,
+    look,
+    (spot) => weatherCard.open(spot),
+    async (lng, lat) => (await slf.bulletinSummaryAt(lng, lat).catch(() => null)) ?? eaws.bulletinSummaryAt(lng, lat),
+  );
   enableSearch(map);
   Object.assign(window, { planner });
   panel.onImport = () => tracks.chooseFiles();

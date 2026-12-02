@@ -1108,9 +1108,6 @@ body.planner-open #panel {
   font-size: 11px;
 }
 .plan-hazards[hidden],
-.gps-pill[hidden] {
-  display: none;
-}
 .plan-badge {
   padding: 1px 7px;
   border-radius: 999px;
@@ -1166,50 +1163,6 @@ body.planner-open #panel {
   color: var(--fg);
   font-weight: 500;
 }
-.gps-toggle {
-  position: fixed;
-  right: 10px;
-  bottom: 146px;
-  z-index: 6;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--fg);
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-}
-.gps-toggle.on {
-  background: #2563eb;
-  border-color: #2563eb;
-  color: #fff;
-}
-.gps-pill {
-  position: fixed;
-  right: 48px;
-  bottom: 148px;
-  z-index: 6;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--bg);
-  color: var(--fg);
-  border: 1px solid var(--border);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-}
-.gps-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #2563eb;
-  border: 2.5px solid #fff;
-  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.28);
-}
-
 /* ── Category tri-state mute/restore checkbox ── */
 .section-toggle {
   flex: none;
@@ -1760,3 +1713,15 @@ body.weather-on .search {
   .cloud-slice-card { bottom: 8px; padding: 7px 9px; }
   .cloud-slice-controls { grid-template-columns: 1fr; gap: 4px; }
 }
+
+/* Unified right-click location popup: live weather pill + compact avalanche overview */
+.context-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 18px 6px 0; }
+.context-head h3 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-weather-pill { flex: 0 0 auto; border: 1px solid #93c5fd; background: #e8f1fd; color: #1c2330; border-radius: 999px; padding: 2px 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.context-weather-pill:hover { background: #d4e6fc; border-color: #1f6feb; color: #0f172a; }
+.context-avy { margin: 7px 0 4px; padding: 6px 8px; border-radius: 6px; border: 1px solid #d9dee6; background: #f5f7fa; color: #1c2330; }
+.context-avy-head { font-size: 11px; margin-bottom: 4px; }
+.context-avy-ratings { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.context-avy-problems { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.context-avy-details { margin-top: 5px; font-size: 12px; }
+.context-avy-details > summary { cursor: pointer; color: #1f6feb; font-size: 11.5px; user-select: none; }

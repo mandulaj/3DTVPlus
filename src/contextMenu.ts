@@ -9,11 +9,20 @@ import { toLv95 } from './swissGrid';
 import type { LookAround } from './lookAround';
 import { placeName } from './places';
 import type { Planner } from './planner';
+import { symbol as weatherSymbol } from './weather';
 
 const RAD = Math.PI / 180;
-export function enableContextMenu(map: maplibregl.Map, popup: maplibregl.Popup, planner: Planner, look: LookAround, onWeather: (spot: { key: string; name: string; at: [number, number] }) => void = () => {}): void {
+export function enableContextMenu(
+  map: maplibregl.Map,
+  popup: maplibregl.Popup,
+  planner: Planner,
+  look: LookAround,
+  onWeather: (spot: { key: string; name: string; at: [number, number] }) => void = () => {},
+  bulletinSummaryAt: (lng: number, lat: number) => Promise<string | null> = async () => null,
+): void {
   let here: { lng: number; lat: number; height: number | null } | null = null;
   let request = 0;
+  let weatherAbort: AbortController | null = null;
 
   // A right press and release on the same spot. (The browser's own menu event comes at different
   // moments on different systems, and the right button also rotates the map when dragged.)
@@ -96,22 +105,58 @@ export function enableContextMenu(map: maplibregl.Map, popup: maplibregl.Popup, 
     popup
       .setLngLat(lngLat)
       .setHTML(
-        `<div class="popup context"><h3 data-field="place">Location</h3>` +
+        `<div class="popup context"><div class="context-head"><h3 data-field="place">Location</h3>` +
+          `<button type="button" class="context-weather-pill" data-context="weather" data-field="weather-pill" title="Open full meteo forecast">🌤️ Forecast ↗</button></div>` +
           `<table><tr><td class="muted">Height</td><td data-field="height">…</td></tr>` +
           `<tr><td class="muted">WGS84</td><td>${lat.toFixed(5)}, ${lng.toFixed(5)}</td></tr>${swiss}` +
           `<tr data-field="peak-row" hidden><td class="muted">Near</td><td data-field="peak"></td></tr></table>` +
+          `<div class="context-avy" data-field="avalanche" hidden></div>` +
           `<div class="popup-links">` +
           `<button type="button" data-context="route">${planner.isOpen && planner.hasRoute ? '➕ Add to route' : '📍 Start route here'}</button>` +
           `<button type="button" data-context="view">👁️ View from here</button>` +
-          `<button type="button" data-context="weather">🌤️ Weather here</button>` +
-          `<a class="button" href="${googleMapsDirectionsUrl(lat, lng)}" target="_blank" rel="noopener">🧭 Directions (Google Maps)</a>` +
-          `<button type="button" data-context="earth">🌍 View in Google Earth</button>` +
-          `<button type="button" data-context="copy">📋 Copy coordinates</button></div>` +
+          `<a class="button" href="${googleMapsDirectionsUrl(lat, lng)}" target="_blank" rel="noopener">🧭 Directions</a>` +
+          `<button type="button" data-context="earth">🌍 Google Earth</button>` +
+          `<button type="button" data-context="copy">📋 Copy coords</button></div>` +
           `<div data-field="cond-links" hidden></div></div>`,
       )
       .addTo(map);
     const field = (name: string) => popup.getElement()?.querySelector<HTMLElement>(`[data-field="${name}"]`) ?? null;
     renderCondLinks();
+
+    // Compact live weather pill (icon + temp + wind) linking to the full meteo forecast card.
+    weatherAbort?.abort();
+    const wCtrl = (weatherAbort = new AbortController());
+    void fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=temperature_2m,weather_code,wind_speed_10m&forecast_days=1`,
+      { signal: AbortSignal.any([wCtrl.signal, AbortSignal.timeout(6000)]) },
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (token !== request || !data?.current) return;
+        const pill = field('weather-pill');
+        if (!pill) return;
+        const [icon, words] = weatherSymbol(Number(data.current.weather_code ?? 0));
+        const temp = Number.isFinite(Number(data.current.temperature_2m)) ? `${Math.round(Number(data.current.temperature_2m))}°C` : '';
+        const wind = Number.isFinite(Number(data.current.wind_speed_10m)) ? ` · ${Math.round(Number(data.current.wind_speed_10m))} km/h` : '';
+        pill.textContent = `${icon} ${temp}${wind} ↗`;
+        pill.title = `${words} — open full meteo forecast`;
+      })
+      .catch(() => {
+        /* keep default Forecast button */
+      });
+
+    // Avalanche bulletin overview (danger level, exposure/aspects, primary problem) with full details collapsed.
+    void bulletinSummaryAt(lng, lat)
+      .then((html) => {
+        if (token !== request || !html) return;
+        const box = field('avalanche');
+        if (!box) return;
+        box.innerHTML = html;
+        box.hidden = false;
+      })
+      .catch(() => {
+        /* bulletin unavailable here */
+      });
 
     void elevations([[lng, lat]])
       .then(([height]) => {

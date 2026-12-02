@@ -401,7 +401,7 @@ export class SlfLayers {
    */
   async bulletinAt(lng: number, lat: number): Promise<string | null> {
     if (!this.bulletinRegions) {
-      this.bulletinLoad ??= fetch('https://aws.slf.ch/api/bulletin/caaml/en/geojson')
+      this.bulletinLoad ??= fetch('https://aws.slf.ch/api/bulletin/caaml/en/geojson', { signal: AbortSignal.timeout(15000) })
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
         .then((data) => {
           this.bulletinRegions ??= regionsOf(data);
@@ -412,6 +412,22 @@ export class SlfLayers {
     }
     const region = (this.bulletinRegions ?? []).find((r) => regionHolds(r, lng, lat));
     return region ? this.bulletinHtml(region.properties) : null;
+  }
+
+  /** Compact avalanche overview (danger level, exposure/aspects, summary) with full details collapsed by default. */
+  async bulletinSummaryAt(lng: number, lat: number): Promise<string | null> {
+    if (!this.bulletinRegions) {
+      this.bulletinLoad ??= fetch('https://aws.slf.ch/api/bulletin/caaml/en/geojson', { signal: AbortSignal.timeout(15000) })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+        .then((data) => {
+          this.bulletinRegions ??= regionsOf(data);
+          this.onBulletinChange();
+        })
+        .finally(() => (this.bulletinLoad = null));
+      await this.bulletinLoad;
+    }
+    const region = (this.bulletinRegions ?? []).find((r) => regionHolds(r, lng, lat));
+    return region ? this.bulletinSummaryHtml(region.properties) : null;
   }
   private bulletinLoad: Promise<void> | null = null;
 
@@ -471,7 +487,6 @@ export class SlfLayers {
         { id: 'slf-bulletin-line', type: 'line', source: 'slf-bulletin', paint: { 'line-color': '#333', 'line-width': 0.7, 'line-opacity': 0.6 } },
         SLOT.area,
       );
-      this.bindPopup('slf-bulletin', (f) => this.bulletinHtml(parseProps(f)));
       const valid = withRating?.properties.validTime;
       this.onLegend('bulletin', {
         title: 'Avalanche danger',
@@ -544,6 +559,71 @@ export class SlfLayers {
       `<div class="popup"><h3>${escapeHtml(region)}</h3>${ratingHtml}${valid}` +
       (evolution ? `<div class="evolution">${evolution}</div>` : '') +
       `${problems}${more}${links}<div class="muted">Source: SLF avalanche bulletin</div></div>`
+    );
+  }
+
+  private bulletinSummaryHtml(p: Record<string, any>): string {
+    const region = (p.regions ?? []).map((r: any) => r.name).join(', ');
+    const regionId = p.regions?.[0]?.regionID as string | undefined;
+    const ratings = (p.dangerRatings ?? []) as any[];
+    const ratingHtml = ratings.length
+      ? ratings
+          .map((r) => {
+            const d = DANGER[r.mainValue];
+            const sub = SUBDIVISION[r.customData?.CH?.subdivision] ?? '';
+            const period = r.validTimePeriod && r.validTimePeriod !== 'all_day' ? ` (${pretty(r.validTimePeriod)})` : '';
+            return `<span class="danger-chip" style="background:${d?.color ?? '#ccc'}">${d?.level ?? '?'}${sub} ${escapeHtml(pretty(r.mainValue))}${escapeHtml(period)}</span>`;
+          })
+          .join(' ')
+      : '<span class="muted">No danger rating issued</span>';
+
+    const problems = (p.avalancheProblems ?? []) as any[];
+    const overviewProblems = problems
+      .map((a) => {
+        const elevation = a.elevation
+          ? [a.elevation.lowerBound && `above ${escapeHtml(a.elevation.lowerBound)} m`, a.elevation.upperBound && `below ${escapeHtml(a.elevation.upperBound)} m`]
+              .filter(Boolean)
+              .join(', ')
+          : '';
+        const list = (a.aspects ?? []) as string[];
+        const rose = list.length ? aspectRoseSvg(list) : '';
+        return `<div class="problem-head">${rose}<div class="problem-info"><b>${escapeHtml(pretty(a.problemType))}</b>${elevation ? `<div class="muted">${elevation}</div>` : ''}</div></div>`;
+      })
+      .join('');
+
+    const comments = problems
+      .filter((a) => a.comment)
+      .map((a) => `<div class="problem-comment"><b>${escapeHtml(pretty(a.problemType))}:</b> ${richText(a.comment)}</div>`)
+      .join('');
+    const valid = p.validTime ? `<div class="muted">${fmtTime(p.validTime.startTime)} → ${fmtTime(p.validTime.endTime)}</div>` : '';
+    const today = new Date().toISOString().slice(0, 10);
+    const evolution = ((p.customData?.CH?.dangerRatingEvolution ?? []) as any[])
+      .filter((e) => e.date >= today)
+      .sort((a, b) => String(a.date).localeCompare(String(b.date)))
+      .map((e) => {
+        const d = DANGER[e.dangerRating?.mainValue];
+        const day = new Date(`${e.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' });
+        return `<span class="evolution-day" title="${escapeHtml(e.date)}: ${escapeHtml(pretty(e.dangerRating?.mainValue))}"><i style="background:${d?.color ?? '#ccc'}">${d?.level ?? '?'}</i>${escapeHtml(day)}</span>`;
+      })
+      .join('');
+    const fold = (title: string, body: string) => (body ? `<details><summary>${title}</summary>${body}</details>` : '');
+    const tendency = ((p.tendency ?? []) as any[]).map((t) => safeHtml(t.comment)).join('');
+    const more =
+      fold('Snowpack', safeHtml(p.snowpackStructure?.comment)) +
+      fold('Weather forecast', safeHtml(p.weatherForecast?.comment)) +
+      fold('Tendency', tendency);
+    const whiteRisk = `${BULLETIN_LINKS.whiteRisk}${regionId ? `?regionId=${encodeURIComponent(regionId)}` : ''}`;
+
+    return (
+      `<div class="context-avy-head"><span class="muted">Avalanche bulletin${region ? ` · ${escapeHtml(region)}` : ''}</span></div>` +
+      `<div class="context-avy-ratings">${ratingHtml}</div>` +
+      (evolution ? `<div class="evolution">${evolution}</div>` : '') +
+      (overviewProblems ? `<div class="context-avy-problems">${overviewProblems}</div>` : '') +
+      `<details class="context-avy-details"><summary>Full bulletin details</summary>` +
+      `${valid}${comments}${more}` +
+      `<div class="popup-links" style="margin-top:6px"><a class="button" href="${whiteRisk}" target="_blank" rel="noopener">White Risk ↗</a>` +
+      `<a href="${BULLETIN_LINKS.slf}" target="_blank" rel="noopener">SLF</a></div>` +
+      `<div class="muted">Source: SLF (CC BY 4.0)</div></details>`
     );
   }
 

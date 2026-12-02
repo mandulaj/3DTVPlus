@@ -112,9 +112,11 @@ export function enableLookAround(map: maplibregl.Map): LookAround {
     let target: maplibregl.CameraOptions | null = null;
     if (onTerrain) {
       const ground = map.unproject([middle.x, middle.y]);
+      const groundEle = map.queryTerrainElevation(ground) ?? 0;
       const east = (ground.lng - from.position.lng) * METRES_PER_DEGREE * Math.cos(ground.lat * RAD);
       const north = (ground.lat - from.position.lat) * METRES_PER_DEGREE;
-      const distance = Math.hypot(east, north) / Math.max(Math.sin(map.getPitch() * RAD), 0.05);
+      // 3D Euclidean distance avoids distance -> 0 zoom-slam when looking nearly straight down (pitch ~ 0).
+      const distance = Math.max(30, Math.hypot(east, north, from.altitude - groundEle));
       const zoom = Math.log2((focalLength() * EARTH_CIRCUMFERENCE * Math.cos(ground.lat * RAD)) / (512 * distance));
       if (Number.isFinite(zoom)) target = { center: ground, zoom: Math.min(map.getMaxZoom(), Math.max(map.getMinZoom(), zoom)) };
     } else {
@@ -309,7 +311,13 @@ export function enableLookAround(map: maplibregl.Map): LookAround {
     }
   };
   for (const type of ['wheel', 'mousedown', 'touchstart', 'dblclick']) canvas.addEventListener(type, settle, true);
-  map.getContainer().addEventListener('keydown', settle, true);
+  window.addEventListener('keydown', settle, true);
+  window.addEventListener('blur', () => {
+    if (drag) {
+      drag = null;
+      anchor();
+    }
+  });
   // Buttons (zoom, compass, geolocate) and programmatic moves: settle as soon as one starts.
   map.on('movestart', () => {
     if (eye && !drag && !turning) anchor(true);
@@ -356,6 +364,7 @@ export function enableLookAround(map: maplibregl.Map): LookAround {
         };
         turn(eye, startBearing + turnBy * swing * swing * (3 - 2 * swing), startPitch + (pitch - startPitch) * k);
         if (t < 1) requestAnimationFrame(frame);
+        else anchor();
       };
       requestAnimationFrame(frame);
     },

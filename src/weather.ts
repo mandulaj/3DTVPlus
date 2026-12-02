@@ -111,6 +111,7 @@ export class Weather {
   private markers = new Map<string, maplibregl.Marker>();
   private timer: number | undefined;
   private request = 0;
+  private abort: AbortController | null = null;
 
   constructor(private map: maplibregl.Map) {
     document.body.append(this.bar);
@@ -132,6 +133,7 @@ export class Weather {
     document.body.classList.toggle('weather-on', on);
     if (on) this.schedule(0);
     else {
+      this.abort?.abort();
       for (const marker of this.markers.values()) marker.remove();
       this.markers.clear();
     }
@@ -195,6 +197,8 @@ export class Weather {
   private async update(): Promise<void> {
     if (!this.enabled) return;
     const token = ++this.request;
+    this.abort?.abort();
+    const controller = (this.abort = new AbortController());
     const spots = this.spots();
     const stale = (spot: Spot) => {
       const hit = this.cache.get(spot.key);
@@ -213,7 +217,7 @@ export class Weather {
             forecast_days: String(DAYS),
           });
           if (group[0].ele !== undefined) query.set('elevation', group.map((s) => Math.round(s.ele!)).join(','));
-          const response = await fetch(`${API}?${query}`, { signal: AbortSignal.timeout(12000) });
+          const response = await fetch(`${API}?${query}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]) });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const data = await response.json();
           (Array.isArray(data) ? data : [data]).forEach((entry: any, i: number) => {

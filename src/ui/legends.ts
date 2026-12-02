@@ -42,12 +42,12 @@ export function renderLegendBox(
   const win = h(
     'details',
     {
-      class: 'legend-window',
+      class: 'section',
       open,
       ontoggle: (e: Event) => onToggle((e.target as HTMLDetailsElement).open),
     },
-    h('summary', { class: 'legend-window-header' }, 'Legend'),
-    h('div', { class: 'legend-window-body' }, ...items),
+    h('summary', { 'data-on': String(legends.size) }, h('span', { class: 'section-icon', 'aria-hidden': 'true' }, '🏷️'), 'Legend'),
+    h('div', { class: 'section-body legend-window-body' }, ...items),
   );
   box.append(win);
 }

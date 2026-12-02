@@ -133,6 +133,12 @@ function saveState(): void {
 }
 
 map.once('load', async () => {
+  // Kick off base map & overlay tile loading immediately in parallel with panel/controller setup.
+  const baseParam = hash.get('base') ?? DEFAULT_BASE;
+  const [baseId, baseValue] = baseParam.split('~');
+  const baseReady = layers.setBase(baseId === 'none' ? null : byId.has(baseId) ? baseId : DEFAULT_BASE, baseValue);
+  const overlaysReady = layers.restoreOverlays(hash.get('ov') ?? '');
+
   const panel = new Panel(document.getElementById('panel')!, map, layers, slf, guru, sac, ROUTE_SOURCES, slfState, terrain, saveState);
   let onSunChange = () => {};
   const sunControls = new SunControls(document.getElementById('sunbar')!, sun, () => {
@@ -221,7 +227,7 @@ map.once('load', async () => {
     },
   });
 
-  const tracks = enableTrackDrop(map, document.getElementById('panel')!);
+  const tracks = enableTrackDrop(map, panel.tracksContainer);
   tracks.onCustomLayer = (file) => {
     void customLayers.importFile(file).then((added) => {
       if (added) panel.openSection('custom');
@@ -370,11 +376,9 @@ map.once('load', async () => {
   Object.assign(window, { playground });
   panel.onPlan = () => (planner.isOpen ? planner.close() : planner.open());
 
-  const baseParam = hash.get('base') ?? DEFAULT_BASE;
-  const [baseId, baseValue] = baseParam.split('~');
-  await layers.setBase(baseId === 'none' ? null : byId.has(baseId) ? baseId : DEFAULT_BASE, baseValue);
+  await baseReady;
   panel.syncBase();
-  await layers.restoreOverlays(hash.get('ov') ?? '');
+  await overlaysReady;
   panel.syncAllOverlays();
 
   if (slfState.snow) void slf.setSnowMap(slfState.snow, slfState.snowDate || undefined, slfState.snowOpacity);

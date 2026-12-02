@@ -41,6 +41,7 @@ export class Webcams {
   private timer: number | undefined;
   private request = 0;
   private complained = false;
+  private windyAbort: AbortController | null = null;
 
   constructor(
     private map: maplibregl.Map,
@@ -62,6 +63,7 @@ export class Webcams {
     if (on) this.schedule(0);
     else {
       this.request++;
+      this.windyAbort?.abort();
       this.show([]);
       this.onHint(null);
     }
@@ -149,8 +151,13 @@ export class Webcams {
 
   /** Windy's list for the view; asked again on every move, since its picture addresses expire. */
   private async fromWindy(view: { west: number; south: number; east: number; north: number }): Promise<Cam[]> {
+    this.windyAbort?.abort();
+    const controller = (this.windyAbort = new AbortController());
     const query = new URLSearchParams({ bbox: [view.north, view.east, view.south, view.west].map((v) => v.toFixed(4)).join(','), include: 'images,location,urls', limit: '50', lang: 'en' });
-    const response = await fetch(`${WINDY}?${query}`, { headers: { 'x-windy-api-key': this.windyKey() } });
+    const response = await fetch(`${WINDY}?${query}`, {
+      headers: { 'x-windy-api-key': this.windyKey() },
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+    });
     if (response.status === 401 || response.status === 403) throw new Error('Windy did not accept the API key (check it under Settings)');
     if (!response.ok) throw new Error(`Windy: HTTP ${response.status}`);
     const cams: Cam[] = [];

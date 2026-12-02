@@ -1973,19 +1973,19 @@ export class Planner {
     return { left, right, top, bottom, width, height };
   }
 
-  private isInVisibleRect(coord: Point, margin = 32): boolean {
-    const rect = this.mapVisibleRect(margin);
+  private isInVisibleRect(coord: Point, margin = 32, rect = this.mapVisibleRect(margin)): boolean {
     const pt = this.map.project(coord);
     return Number.isFinite(pt.x) && Number.isFinite(pt.y) && pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom;
   }
 
   private isWholeTrackVisible(coords: Point[]): boolean {
     if (!coords.length) return true;
+    const rect = this.mapVisibleRect(24);
     const step = Math.max(1, Math.floor(coords.length / 30));
     for (let i = 0; i < coords.length; i += step) {
-      if (!this.isInVisibleRect(coords[i], 24)) return false;
+      if (!this.isInVisibleRect(coords[i], 24, rect)) return false;
     }
-    return this.isInVisibleRect(coords[coords.length - 1], 24);
+    return this.isInVisibleRect(coords[coords.length - 1], 24, rect);
   }
 
   /** Gently pan to follow a hovered profile point when it lies outside the visible map area. */

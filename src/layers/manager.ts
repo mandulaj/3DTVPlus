@@ -225,10 +225,15 @@ export class LayerManager {
   }
 
   async restoreOverlays(text: string): Promise<void> {
-    for (const entry of text.split(',').filter(Boolean)) {
-      const [id, opacity, param] = entry.split('~');
-      const value = Number(opacity);
-      await this.setOverlay(id, true, { opacity: Number.isFinite(value) ? value / 100 : undefined, param: param || undefined });
-    }
+    await Promise.all(
+      text
+        .split(',')
+        .filter(Boolean)
+        .map((entry) => {
+          const [id, opacity, param] = entry.split('~');
+          const value = Number(opacity);
+          return this.setOverlay(id, true, { opacity: Number.isFinite(value) ? value / 100 : undefined, param: param || undefined });
+        }),
+    );
   }
 }

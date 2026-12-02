@@ -110,7 +110,8 @@ const GURU_PARENT = 'ch-skitouren';
 
 export class Panel {
   private legends = new Map<string, Legend>();
-  private legendBox = h('div', { class: 'legends' });
+  private legendBox = h('div', { class: 'panel-legends-slot' });
+  readonly tracksContainer = h('div', { class: 'panel-tracks-slot' });
   private overlayRows = new Map<string, { extra: HTMLElement; checkbox: HTMLInputElement }[]>();
   private sections = new Map<string, HTMLDetailsElement>();
   private baseParamBox = h('div', { class: 'row-extra' });
@@ -256,7 +257,8 @@ export class Panel {
     this.renderSac();
     this.syncSlf();
     this.legendBox.hidden = true;
-    this.root.append(toggle, body, this.legendBox);
+    const footer = h('div', { class: 'panel-footer' }, this.tracksContainer, this.legendBox);
+    this.root.append(toggle, body, footer);
     // Each section's header shows how many things are switched on inside it.
     body.addEventListener('change', () => window.setTimeout(() => this.countActive(), 0));
     body.addEventListener('click', () => window.setTimeout(() => this.countActive(), 0));

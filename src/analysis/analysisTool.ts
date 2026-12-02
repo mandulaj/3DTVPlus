@@ -161,8 +161,19 @@ export class TerrainCheck {
 
   clear(): void {
     this.runToken++;
+    this.paintToken++;
+    if (this.paintUrl) {
+      URL.revokeObjectURL(this.paintUrl);
+      this.paintUrl = null;
+    }
     this.worker?.terminate();
     this.worker = null;
+    if (this.workerReject) {
+      const err = new Error('cancelled');
+      err.name = 'AbortError';
+      this.workerReject(err);
+      this.workerReject = null;
+    }
     this.busy = false;
     this.finishDrawing(false);
     this.run = null;
@@ -249,19 +260,29 @@ export class TerrainCheck {
       this.status.textContent = 'Checking terrain…';
       const result = await new Promise<Result>((resolve, reject) => {
         const worker = (this.worker = new CheckWorker());
+        this.workerReject = reject;
         worker.onmessage = (event: MessageEvent<Result>) => {
           worker.terminate();
-          if (this.worker === worker) this.worker = null;
+          if (this.worker === worker) {
+            this.worker = null;
+            this.workerReject = null;
+          }
           resolve(event.data);
         };
         worker.onerror = (event) => {
           worker.terminate();
-          if (this.worker === worker) this.worker = null;
+          if (this.worker === worker) {
+            this.worker = null;
+            this.workerReject = null;
+          }
           reject(new Error(event.message || 'the check failed'));
         };
         worker.onmessageerror = () => {
           worker.terminate();
-          if (this.worker === worker) this.worker = null;
+          if (this.worker === worker) {
+            this.worker = null;
+            this.workerReject = null;
+          }
           reject(new Error('worker message error'));
         };
         const request: CheckRequest = { grid, conditions, mask };
@@ -328,39 +349,68 @@ export class TerrainCheck {
     return conditions;
   }
 
-  /** Draws the result in the colours of the chosen view. */
+  private workerReject: ((err: Error) => void) | null = null;
+  private paintUrl: string | null = null;
+  private paintToken = 0;
+
+  /** Draws the result in the colours of the chosen view using async PNG encoding to avoid main-thread stalls. */
   private paint(): void {
     const run = this.run;
     if (!run) return;
+    const token = ++this.paintToken;
     const { width, height } = run.grid;
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext('2d')!;
     const image = context.createImageData(width, height);
+    const px = image.data;
     const mode = this.view.value;
     const { risk, steepness, slope } = run.result;
+    const isRisk = mode === 'risk';
+    const useSteep = mode === 'steep';
     for (let i = 0; i < risk.length; i++) {
       const cls = risk[i] & 3;
       if (!cls) continue; // outside the area
       let colour: readonly number[] | null = null;
-      if (mode === 'risk') colour = cls === RISK.HIGH ? COLOURS.high : cls === RISK.ELEVATED ? COLOURS.elevated : risk[i] & RUNOUT ? COLOURS.reach : COLOURS.low;
-      else {
-        const angle = mode === 'steep' ? steepness[i] : slope[i];
-        colour = STEEP.find(([from]) => angle >= from)?.[1] ?? null;
+      if (isRisk) {
+        colour = cls === RISK.HIGH ? COLOURS.high : cls === RISK.ELEVATED ? COLOURS.elevated : risk[i] & RUNOUT ? COLOURS.reach : COLOURS.low;
+      } else {
+        const angle = useSteep ? steepness[i] : slope[i];
+        for (let s = 0; s < STEEP.length; s++) {
+          if (angle >= STEEP[s][0]) {
+            colour = STEEP[s][1];
+            break;
+          }
+        }
       }
       if (!colour) continue;
-      image.data.set(colour, i * 4);
+      const o = i * 4;
+      px[o] = colour[0];
+      px[o + 1] = colour[1];
+      px[o + 2] = colour[2];
+      px[o + 3] = colour[3];
     }
     context.putImageData(image, 0, 0);
-    const url = canvas.toDataURL('image/png');
     const coordinates: [[number, number], [number, number], [number, number], [number, number]] = [[run.west, run.north], [run.east, run.north], [run.east, run.south], [run.west, run.south]];
-    const source = this.map.getSource(SOURCE) as ImageSource | undefined;
-    if (source) source.updateImage({ url, coordinates });
-    else {
-      this.map.addSource(SOURCE, { type: 'image', url, coordinates });
-      this.map.addLayer({ id: SOURCE, type: 'raster', source: SOURCE, paint: { 'raster-opacity': 0.8, 'raster-fade-duration': 0, 'raster-resampling': 'nearest' } }, SLOT.area);
-    }
+    const applyUrl = (url: string, isBlob: boolean) => {
+      if (token !== this.paintToken || !this.run) {
+        if (isBlob) URL.revokeObjectURL(url);
+        return;
+      }
+      if (this.paintUrl) URL.revokeObjectURL(this.paintUrl);
+      this.paintUrl = isBlob ? url : null;
+      const source = this.map.getSource(SOURCE) as ImageSource | undefined;
+      if (source) source.updateImage({ url, coordinates });
+      else {
+        this.map.addSource(SOURCE, { type: 'image', url, coordinates });
+        this.map.addLayer({ id: SOURCE, type: 'raster', source: SOURCE, paint: { 'raster-opacity': 0.8, 'raster-fade-duration': 0, 'raster-resampling': 'nearest' } }, SLOT.area);
+      }
+    };
+    canvas.toBlob((blob) => {
+      if (blob) applyUrl(URL.createObjectURL(blob), true);
+      else applyUrl(canvas.toDataURL('image/png'), false);
+    }, 'image/png');
     const swatch = (colour: readonly number[], label: string) => {
       const box = h('i', { class: 'swatch' });
       box.style.background = `rgba(${colour[0]},${colour[1]},${colour[2]},${Math.max(0.5, colour[3] / 255)})`;

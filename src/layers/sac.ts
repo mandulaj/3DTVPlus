@@ -333,7 +333,12 @@ export class SacRoutes {
     const viewKey = view.map(([x, y]) => `${x},${y}`).join('|');
     if (viewKey === this.drawnViewKey) return;
     const token = ++this.request;
-    const loaded = await Promise.all(view.map(([x, y]) => this.cell(x, y).catch(() => null)));
+    const loaded: (Cell | null)[] = [];
+    for (let i = 0; i < view.length; i += 6) {
+      if (token !== this.request) return;
+      const chunk = await Promise.all(view.slice(i, i + 6).map(([x, y]) => this.cell(x, y).catch(() => null)));
+      loaded.push(...chunk);
+    }
     if (token !== this.request) return;
     if (loaded.some((c) => c === null)) this.onError('Some SAC routes could not be loaded.');
     else this.drawnViewKey = viewKey;
@@ -356,7 +361,7 @@ export class SacRoutes {
     }
     const bbox = [x * CELL, y * CELL, (x + 1) * CELL, (y + 1) * CELL].join(',');
     const get = (path: string) =>
-      fetch(`${API}/${path}/layer?bbox=${bbox}`).then((r) => {
+      fetch(`${API}/${path}/layer?bbox=${bbox}`, { signal: AbortSignal.timeout(15000) }).then((r) => {
         if (!r.ok) throw new Error(`SAC ${r.status}`);
         return r.json() as Promise<GeoJSON.FeatureCollection>;
       });

@@ -4,6 +4,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 // The MapLibre worker is a self-contained module; inlining it as text lets the
 // whole app ship as one HTML file.
 import workerSource from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw';
+import BlanklessWorker from './blankless.worker?worker&inline';
+import type { BlanklessRequest, BlanklessResponse } from './blankless.worker';
 
 export const DEM_TILES = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
 export const DEM_MAXZOOM = 17;
@@ -37,57 +39,59 @@ const COLOR_RELIEF = [
 ];
 
 /**
- * `blankless://host/path` fetches `https://host/path` and makes the blank parts of a tile transparent.
- * swisstopo's historic photo layer is white wherever a year has no imagery: whole tiles, or the
- * part of a tile beyond the edge of the photo mosaic. White that touches the tile border is removed;
- * bright spots inside a photo (snow, roofs) stay.
+ * `blankless://host/path` fetches `https://host/path` and makes the blank parts of a tile transparent
+ * on a dedicated Web Worker (avoiding main-thread GPU->CPU readbacks and flood-fill stalls).
  */
-const BLANK_TILE_BYTES = 1200; // an all-white JPEG tile
-const WHITE = 244;
-
 function registerBlanklessProtocol(): void {
-  maplibregl.addProtocol('blankless', async (params, abortController) => {
-    const response = await fetch(params.url.replace('blankless://', 'https://'), { signal: abortController.signal });
-    if (!response.ok) throw new Error(`Tile ${response.status}`);
-    const blob = await response.blob();
-    if (blob.size < BLANK_TILE_BYTES) return { data: await createImageBitmap(new ImageData(1, 1)) };
+  let worker: Worker | null = null;
+  let nextId = 1;
+  const pending = new Map<number, { resolve: (r: { data: ImageBitmap }) => void; reject: (e: Error) => void; aborted: () => boolean }>();
 
-    const bitmap = await createImageBitmap(blob);
-    const { width, height } = bitmap;
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext('2d', { willReadFrequently: true })!;
-    context.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    const image = context.getImageData(0, 0, width, height);
-    const px = image.data;
-    const isWhite = (i: number) => px[i * 4 + 3] !== 0 && px[i * 4] >= WHITE && px[i * 4 + 1] >= WHITE && px[i * 4 + 2] >= WHITE;
-
-    // Flood fill inward from every white border pixel.
-    const stack: number[] = [];
-    const visit = (i: number) => {
-      if (isWhite(i)) {
-        px[i * 4 + 3] = 0;
-        stack.push(i);
+  const getWorker = (): Worker => {
+    if (worker) return worker;
+    worker = new BlanklessWorker();
+    worker.onmessage = (event: MessageEvent<BlanklessResponse>) => {
+      const msg = event.data;
+      const entry = pending.get(msg.id);
+      if (!entry) {
+        msg.bitmap?.close();
+        return;
+      }
+      pending.delete(msg.id);
+      if (msg.ok && msg.bitmap) {
+        if (entry.aborted()) {
+          msg.bitmap.close();
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          entry.reject(err);
+        } else {
+          entry.resolve({ data: msg.bitmap });
+        }
+      } else {
+        const err = new Error(msg.aborted ? 'aborted' : (msg.error ?? 'blankless tile failed'));
+        if (msg.aborted) err.name = 'AbortError';
+        entry.reject(err);
       }
     };
-    for (let x = 0; x < width; x++) {
-      visit(x);
-      visit((height - 1) * width + x);
-    }
-    for (let y = 0; y < height; y++) {
-      visit(y * width);
-      visit(y * width + width - 1);
-    }
-    if (!stack.length) return { data: await createImageBitmap(blob) }; // fully covered: nothing to cut
-    while (stack.length) {
-      const i = stack.pop()!;
-      const x = i % width;
-      if (x > 0) visit(i - 1);
-      if (x < width - 1) visit(i + 1);
-      if (i >= width) visit(i - width);
-      if (i < (height - 1) * width) visit(i + width);
-    }
-    return { data: await createImageBitmap(image) };
+    return worker;
+  };
+
+  maplibregl.addProtocol('blankless', (params, abortController) => {
+    const id = nextId++;
+    const w = getWorker();
+    return new Promise<{ data: ImageBitmap }>((resolve, reject) => {
+      pending.set(id, { resolve, reject, aborted: () => abortController.signal.aborted });
+      abortController.signal.addEventListener('abort', () => {
+        const entry = pending.get(id);
+        if (!entry) return;
+        pending.delete(id);
+        w.postMessage({ type: 'abort', id } satisfies BlanklessRequest);
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        entry.reject(err);
+      });
+      w.postMessage({ type: 'tile', id, url: params.url.replace('blankless://', 'https://') } satisfies BlanklessRequest);
+    });
   });
 }
 

@@ -161,10 +161,11 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
   };
   const tracks: Track[] = [];
   let counter = 0;
-  const list = h('div', { class: 'legend tracks' });
-  list.style.display = 'none';
+  let open = true;
+  const list = h('div', { class: 'tracks-slot' });
+  list.hidden = true;
   listParent.append(list);
-  const hint = h('div', { class: 'drop-hint' }, 'Drop GPX, TCX, FIT tracks or GeoJSON / KML custom layers');
+  const hint = h('div', { class: 'drop-hint' }, 'Drop GPX, TCX, FIT tracks or GeoJSON / KML / KMZ / GeoTIFF layers');
   document.body.append(hint);
 
   const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
@@ -308,34 +309,47 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
   }
 
   function render(): void {
-    list.style.display = tracks.length ? '' : 'none';
-    list.replaceChildren(
-      h('div', { class: 'legend-title' }, 'Tracks'),
-      ...tracks.map((track) => {
-        const swatch = h('i');
-        swatch.style.background = track.colour;
-        return h(
-          'div',
-          { class: 'track-row' },
-          swatch,
-          h(
-            'span',
-            {
-              class: 'track-name',
-              title: `${track.name} — click to zoom to it and see its profile`,
-              onclick: () => {
-                map.fitBounds(track.bounds, { padding: { top: 80, bottom: 300, left: 340, right: 80 }, maxZoom: 15 });
-                api.onView(track.id, track.name, track.segments.flat(), track.recorded);
-              },
+    list.hidden = tracks.length === 0;
+    if (!tracks.length) {
+      list.replaceChildren();
+      return;
+    }
+    const rows = tracks.map((track) => {
+      const swatch = h('i');
+      swatch.style.background = track.colour;
+      return h(
+        'div',
+        { class: 'track-row' },
+        swatch,
+        h(
+          'span',
+          {
+            class: 'track-name',
+            title: `${track.name} — click to zoom to it and see its profile`,
+            onclick: () => {
+              map.fitBounds(track.bounds, { padding: { top: 80, bottom: 300, left: 340, right: 80 }, maxZoom: 15 });
+              api.onView(track.id, track.name, track.segments.flat(), track.recorded);
             },
-            track.name,
-          ),
-          h('span', { class: 'muted' }, `${track.km.toFixed(1)} km`),
-          h('button', { title: 'Copy a link that shows this track to others', onclick: () => api.onShare(track.name, track.segments.flat()) }, '🔗'),
-          h('button', { title: 'Edit in the route planner: move, add and remove points', onclick: () => api.onEdit(track.id, track.name, track.segments.flat()) }, '✎'),
-          h('button', { title: 'Remove track', onclick: () => remove(track) }, '✕'),
-        );
-      }),
+          },
+          track.name,
+        ),
+        h('span', { class: 'muted' }, `${track.km.toFixed(1)} km`),
+        h('button', { title: 'Copy a link that shows this track to others', onclick: () => api.onShare(track.name, track.segments.flat()) }, '🔗'),
+        h('button', { title: 'Edit in the route planner: move, add and remove points', onclick: () => api.onEdit(track.id, track.name, track.segments.flat()) }, '✎'),
+        h('button', { title: 'Remove track', onclick: () => remove(track) }, '✕'),
+      );
+    });
+    list.replaceChildren(
+      h(
+        'details',
+        {
+          class: 'section',
+          open,
+          ontoggle: (e: Event) => (open = (e.target as HTMLDetailsElement).open),
+        },
+        h('summary', { 'data-on': String(tracks.length) }, h('span', { class: 'section-icon', 'aria-hidden': 'true' }, '〰️'), 'Tracks'),
+        h('div', { class: 'section-body tracks' }, ...rows),
+      ),
     );
   }
 

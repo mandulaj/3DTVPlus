@@ -171,12 +171,17 @@ export class StoredRoutes {
       return;
     }
     const view = groundBounds(this.map, 65);
-    // About the same ground per view whatever the cell size.
-    const most = Math.round(3 / this.index.size ** 2);
+    // About the same ground per view whatever the cell size, capped to prevent request floods.
+    const most = Math.min(16, Math.round(3 / this.index.size ** 2));
     const names = cellsInView(view, this.index.cells, most, this.index.size);
     const all = cellsInView(view, this.index.cells, Infinity, this.index.size).length;
     const token = ++this.request;
-    const loaded = await Promise.all(names.map((cell) => this.cell(cell).catch(() => null)));
+    const loaded: (GeoJSON.Feature[] | null)[] = [];
+    for (let i = 0; i < names.length; i += 6) {
+      if (token !== this.request) return;
+      const chunk = await Promise.all(names.slice(i, i + 6).map((cell) => this.cell(cell).catch(() => null)));
+      loaded.push(...chunk);
+    }
     if (token !== this.request) return;
     if (loaded.some((cell) => cell === null)) this.onError(`Some of ${name} could not be loaded.`);
     // No hint where a collection simply has nothing: with several switched on, most views are outside some of them.
@@ -232,7 +237,7 @@ export class StoredRoutes {
       this.cells.set(name, hit);
       return Promise.resolve(hit);
     }
-    const promise = fetch(`${this.spec.cellPath}/${name}.json`).then(async (response) => {
+    const promise = fetch(`${this.spec.cellPath}/${name}.json`, { signal: AbortSignal.timeout(15000) }).then(async (response) => {
       if (!response.ok) throw new Error(String(response.status));
       const features = ((await response.json()) as GeoJSON.FeatureCollection).features;
       this.cells.set(name, features);

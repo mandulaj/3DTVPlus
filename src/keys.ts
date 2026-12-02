@@ -19,7 +19,7 @@ export function enableKeys(map: maplibregl.Map, actions: { toggleLookMode: () =>
       running = false;
       return;
     }
-    const dt = Math.min(0.05, (now - last) / 1000) * (fast ? 3 : 1);
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)) * (fast ? 3 : 1);
     last = now;
     const axis = (plus: string, minus: string) => Number(down.has(plus)) - Number(down.has(minus));
     const forward = axis('KeyW', 'KeyS');
@@ -27,7 +27,12 @@ export function enableKeys(map: maplibregl.Map, actions: { toggleLookMode: () =>
     const { clientWidth: width, clientHeight: height } = map.getCanvas();
     const options: maplibregl.JumpToOptions = {};
     // The point that should come to the screen centre. Steeply tilted, "up the screen" is far away: go gently.
-    if (forward || right) options.center = map.unproject([width / 2 + right * MOVE * dt, height / 2 - forward * MOVE * dt * Math.cos((map.getPitch() * Math.PI) / 180) ** 0.5]);
+    if (forward || right) {
+      const next = map.unproject([width / 2 + right * MOVE * dt, height / 2 - forward * MOVE * dt * Math.cos((map.getPitch() * Math.PI) / 180) ** 0.5]);
+      const cur = map.getCenter();
+      // Guard against sky/horizon unproject teleports at steep pitch.
+      if (Math.hypot(next.lng - cur.lng, next.lat - cur.lat) < 2) options.center = next;
+    }
     const turn = axis('KeyE', 'KeyQ');
     if (turn) options.bearing = map.getBearing() + turn * TURN * dt;
     const tilt = axis('KeyF', 'KeyR');
@@ -59,5 +64,8 @@ export function enableKeys(map: maplibregl.Map, actions: { toggleLookMode: () =>
     down.delete(event.code);
   });
   // Keys released while the window is elsewhere never report it.
-  window.addEventListener('blur', () => down.clear());
+  window.addEventListener('blur', () => {
+    down.clear();
+    fast = false;
+  });
 }

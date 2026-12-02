@@ -29,7 +29,20 @@ export class CustomLayers {
   readonly layers: CustomLayerRecord[] = [];
   onChange: () => void = () => {};
   onError: (message: string) => void = () => {};
-  private boundLayers = new Set<string>();
+  private boundLayers = new Map<string, { click: (e: maplibregl.MapLayerMouseEvent) => void; enter: () => void; leave: () => void }>();
+  private persistTimers = new Map<string, number>();
+
+  private persistSoon(rec: CustomLayerRecord): void {
+    const prev = this.persistTimers.get(rec.id);
+    if (prev !== undefined) clearTimeout(prev);
+    this.persistTimers.set(
+      rec.id,
+      window.setTimeout(() => {
+        this.persistTimers.delete(rec.id);
+        void idbPut('customLayers', rec.id, rec);
+      }, 350),
+    );
+  }
 
   constructor(
     private map: maplibregl.Map,
@@ -112,7 +125,7 @@ export class CustomLayers {
       if (this.map.getLayer(`${id}-line`)) this.map.setPaintProperty(`${id}-line`, 'line-color', colour);
       if (this.map.getLayer(`${id}-point`)) this.map.setPaintProperty(`${id}-point`, 'circle-color', colour);
     }
-    void idbPut('customLayers', rec.id, rec);
+    this.persistSoon(rec);
   }
 
   setOpacity(id: string, opacity: number): void {
@@ -129,7 +142,7 @@ export class CustomLayers {
       if (this.map.getLayer(`${id}-line`)) this.map.setPaintProperty(`${id}-line`, 'line-opacity', opacity);
       if (this.map.getLayer(`${id}-point`)) this.map.setPaintProperty(`${id}-point`, 'circle-opacity', opacity);
     }
-    void idbPut('customLayers', rec.id, rec);
+    this.persistSoon(rec);
   }
 
   setWidth(id: string, width: number): void {
@@ -142,12 +155,17 @@ export class CustomLayers {
     } else if (this.map.getLayer(`${id}-line`)) {
       this.map.setPaintProperty(`${id}-line`, 'line-width', width);
     }
-    void idbPut('customLayers', rec.id, rec);
+    this.persistSoon(rec);
   }
 
   remove(id: string): void {
     const idx = this.layers.findIndex((l) => l.id === id);
     if (idx < 0) return;
+    const prev = this.persistTimers.get(id);
+    if (prev !== undefined) {
+      clearTimeout(prev);
+      this.persistTimers.delete(id);
+    }
     const [rec] = this.layers.splice(idx, 1);
     this.unmount(rec);
     void idbDelete('customLayers', id);
@@ -270,6 +288,14 @@ export class CustomLayers {
 
   private unmount(rec: CustomLayerRecord): void {
     for (const layerId of [`${rec.id}-point`, `${rec.id}-line`, `${rec.id}-glow`, `${rec.id}-fill`, rec.id]) {
+      const bound = this.boundLayers.get(layerId);
+      if (bound) {
+        this.map.off('click', layerId, bound.click);
+        this.map.off('mouseenter', layerId, bound.enter);
+        this.map.off('mouseleave', layerId, bound.leave);
+        this.boundLayers.delete(layerId);
+        interaction.setHover(this.map, layerId, false);
+      }
       if (this.map.getLayer(layerId)) this.map.removeLayer(layerId);
     }
     if (this.map.getSource(rec.id)) this.map.removeSource(rec.id);
@@ -277,8 +303,7 @@ export class CustomLayers {
 
   private bindPopup(layerId: string, layerName: string): void {
     if (this.boundLayers.has(layerId)) return;
-    this.boundLayers.add(layerId);
-    this.map.on('click', layerId, (event) => {
+    const click = (event: maplibregl.MapLayerMouseEvent) => {
       const feature = event.features?.[0];
       if (!feature || interaction.drawing) return;
       const props = feature.properties ?? {};
@@ -292,8 +317,12 @@ export class CustomLayers {
         .setLngLat(event.lngLat)
         .setHTML(`<div class="popup"><h3>${escapeHtml(title)}</h3>${rows ? `<table>${rows}</table>` : ''}<div class="muted">Custom layer: ${escapeHtml(layerName)}</div></div>`)
         .addTo(this.map);
-    });
-    this.map.on('mouseenter', layerId, () => interaction.setHover(this.map, layerId, true));
-    this.map.on('mouseleave', layerId, () => interaction.setHover(this.map, layerId, false));
+    };
+    const enter = () => interaction.setHover(this.map, layerId, true);
+    const leave = () => interaction.setHover(this.map, layerId, false);
+    this.boundLayers.set(layerId, { click, enter, leave });
+    this.map.on('click', layerId, click);
+    this.map.on('mouseenter', layerId, enter);
+    this.map.on('mouseleave', layerId, leave);
   }
 }

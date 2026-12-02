@@ -1317,7 +1317,12 @@ export class Panel {
   }
 
   syncAllOverlays(): void {
-    for (const id of this.overlayRows.keys()) this.syncOverlay(id);
+    for (const [id, rows] of this.overlayRows) {
+      const def = byId.get(id);
+      if (!def) continue;
+      for (const row of rows) this.syncOverlayRow(id, def, row);
+    }
+    this.countActive();
   }
 
   // ── SLF snow & avalanche ──
@@ -1472,7 +1477,9 @@ export class Panel {
       h('label', { class: 'row' }, h('span', {}, 'Relief shading')),
       slider(t.hillshade, 0, 1, 0.05, (v) => {
         t.hillshade = v;
-        this.applyTerrain();
+        const exag = v * this.reliefScale;
+        this.map.setLayoutProperty('hillshade', 'visibility', exag > 0 ? 'visible' : 'none');
+        if (exag > 0) this.map.setPaintProperty('hillshade', 'hillshade-exaggeration', exag);
         this.onStateChange();
       }),
       h('label', { class: 'row' }, this.colorReliefBox, h('span', {}, 'Elevation colours')),

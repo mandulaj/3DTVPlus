@@ -105,6 +105,7 @@ export class AlpineStations {
       id: 'alpine-stations-symbols',
       anchor: 'center',
       allowOverlap: true,
+      pruneUnusedImages: true,
       onClick: (st) => {
         const rows: string[] = [];
         if (st.tempC !== null) rows.push(`<div>Temperature: <b>${st.tempC.toFixed(1)} °C</b></div>`);

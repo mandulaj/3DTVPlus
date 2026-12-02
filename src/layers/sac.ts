@@ -251,6 +251,7 @@ export class SacRoutes {
 
   private schedule(delay = 250): void {
     clearTimeout(this.timer);
+    if (!this.enabled.size) return;
     this.timer = window.setTimeout(() => void this.refresh(), delay);
   }
 

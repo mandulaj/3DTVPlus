@@ -248,8 +248,8 @@ export class MeteoOverlay {
     }
     const padLng = Math.max(0.12, (b.east - b.west) * 0.35);
     const padLat = Math.max(0.12, (b.north - b.south) * 0.35);
-    const west = b.west - padLng;
-    const east = b.east + padLng;
+    const west = Math.max(-180, b.west - padLng);
+    const east = Math.min(180, b.east + padLng);
     const south = Math.max(-80, b.south - padLat);
     const north = Math.min(80, b.north + padLat);
     const key = `${this.model}:${west.toFixed(1)},${south.toFixed(1)},${east.toFixed(1)},${north.toFixed(1)}`;
@@ -414,10 +414,10 @@ export class MeteoOverlay {
     }
     const src = this.map.getSource(SOURCE_ID) as CanvasSource | undefined;
     if (src) {
-      src.play();
-      this.map.triggerRepaint();
       cancelAnimationFrame(this.pauseRaf);
-      this.pauseRaf = requestAnimationFrame(() => src.pause());
+      src.play();
+      this.map.once('render', () => src.pause());
+      this.map.triggerRepaint();
     }
 
     const whenLabel = new Date(g.times[hIdx]).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
@@ -442,8 +442,8 @@ export class MeteoOverlay {
     }
     const padLng = Math.max(0.15, (b.east - b.west) * 0.4);
     const padLat = Math.max(0.15, (b.north - b.south) * 0.4);
-    const west = b.west - padLng;
-    const east = b.east + padLng;
+    const west = Math.max(-180, b.west - padLng);
+    const east = Math.min(180, b.east + padLng);
     const south = Math.max(-80, b.south - padLat);
     const north = Math.min(80, b.north + padLat);
     const key = `c3d:${this.model}:${west.toFixed(1)},${south.toFixed(1)},${east.toFixed(1)},${north.toFixed(1)}`;

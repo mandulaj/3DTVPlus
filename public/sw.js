@@ -1,6 +1,24 @@
-// Lightweight offline Service Worker: caches app shell and tiles/DEMs for zero-reception alpine use.
+// Lightweight offline Service Worker: caches app shell and bounded tiles/DEMs for zero-reception alpine use.
 const SHELL_CACHE = 'terrain-shell-v1';
 const TILE_CACHE = 'terrain-tiles-v1';
+const MAX_TILE_ENTRIES = 600;
+
+let trimPending = false;
+async function trimTileCache(cache) {
+  if (trimPending) return;
+  trimPending = true;
+  try {
+    const keys = await cache.keys();
+    if (keys.length > MAX_TILE_ENTRIES) {
+      const excess = keys.length - Math.floor(MAX_TILE_ENTRIES * 0.8);
+      await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+    }
+  } catch {
+    /* ignore quota/trim errors */
+  } finally {
+    trimPending = false;
+  }
+}
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -23,21 +41,31 @@ self.addEventListener('fetch', (event) => {
       caches.open(TILE_CACHE).then(async (cache) => {
         const hit = await cache.match(req);
         if (hit) return hit;
-        const fresh = await fetch(req);
-        if (fresh.ok || fresh.type === 'opaque') cache.put(req, fresh.clone()).catch(() => {});
-        return fresh;
+        try {
+          const fresh = await fetch(req);
+          if (fresh.ok || fresh.type === 'opaque') {
+            cache.put(req, fresh.clone()).then(() => trimTileCache(cache)).catch(() => {});
+          }
+          return fresh;
+        } catch {
+          return new Response(null, { status: 503, statusText: 'Offline' });
+        }
       }),
     );
     return;
   }
-  if (url.origin === self.location.origin) {
+  if (url.origin === self.location.origin && !url.pathname.startsWith('/proxy/')) {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok) caches.open(SHELL_CACHE).then((c) => c.put(req, res.clone())).catch(() => {});
+          if (res.ok && !url.pathname.includes('/data/')) {
+            caches.open(SHELL_CACHE).then((c) => c.put(req, res.clone())).catch(() => {});
+          }
           return res;
         })
-        .catch(() => caches.match(req).then((r) => r || caches.match('./index.html'))),
+        .catch(() =>
+          caches.match(req).then((r) => r || (req.mode === 'navigate' ? caches.match('./index.html') : new Response(null, { status: 503 }))),
+        ),
     );
   }
 });

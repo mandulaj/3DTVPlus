@@ -321,10 +321,13 @@ export class SlfLayers {
    */
   private async colorize(encoded: Blob, scale: ColorScale): Promise<{ blob: Blob; bytes: Uint8Array; mask: Uint8Array; width: number; height: number }> {
     const bitmap = await createImageBitmap(encoded, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const width = bitmap.width;
+    const height = bitmap.height;
+    const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
     ctx.drawImage(bitmap, 0, 0);
-    const image = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+    bitmap.close();
+    const image = ctx.getImageData(0, 0, width, height);
     const px = image.data;
 
     const first = scale.steps[0].start;
@@ -353,7 +356,7 @@ export class SlfLayers {
       px[i + 3] = empty ? 0 : mask;
     }
     ctx.putImageData(image, 0, 0);
-    return { blob: await canvas.convertToBlob({ type: 'image/png' }), bytes, mask: coverage, width: bitmap.width, height: bitmap.height };
+    return { blob: await canvas.convertToBlob({ type: 'image/png' }), bytes, mask: coverage, width, height };
   }
 
   // ───────────── Avalanche bulletin ─────────────
@@ -571,6 +574,7 @@ export class SlfLayers {
       ]);
       if (token !== this.stationsToken || this.map.getSource('slf-stations')) return;
       this.stationUnit = scale?.unit ?? spec.unit;
+      this.stationSpecName = spec.name;
       data.features = data.features.filter((f: any) => f.properties.value !== null);
       for (const f of data.features) f.properties.text = String(Math.round(f.properties.value));
       // Generate label images up front: adding them one by one on demand re-lays out the layer each time.
@@ -603,7 +607,7 @@ export class SlfLayers {
       this.bindPopup('slf-stations', (f) => {
         const p = parseProps(f);
         return `<div class="popup"><h3>${escapeHtml(p.label)}</h3><div class="big">${escapeHtml(p.value)} ${escapeHtml(this.stationUnit)}</div>
-          <div>${escapeHtml(spec.name)} · ${escapeHtml(p.elevation)} m</div>
+          <div>${escapeHtml(this.stationSpecName)} · ${escapeHtml(p.elevation)} m</div>
           <div class="muted">${escapeHtml(p.network)} ${escapeHtml(p.code)} · ${fmtTime(p.timestamp)}</div></div>`;
       });
       if (scale) {
@@ -700,6 +704,7 @@ export class SlfLayers {
 
   // ───────────── helpers ─────────────
 
+  private stationSpecName = '';
   private bound = new Set<string>();
 
   private bindPopup(layerId: string, html: (feature: MapGeoJSONFeature) => string): void {
@@ -711,8 +716,7 @@ export class SlfLayers {
       // Points and route lines on top win over the bulletin polygon underneath.
       if (layerId === 'slf-bulletin') {
         const higher = this.map
-          .getStyle()
-          .layers.map((l) => l.id)
+          .getLayersOrder()
           .filter((id) => ['slf-stations', 'slf-avalanches', 'guru-routes', 'sac-routes-casing', 'sac-climbing', 'plan-line-casing'].includes(id) || /^routes-.*-(casing|point)$/.test(id));
         const { x, y } = e.point;
         if (higher.length && this.map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: higher }).length) return;

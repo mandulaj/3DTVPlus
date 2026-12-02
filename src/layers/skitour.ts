@@ -89,6 +89,7 @@ export class SkitourReports {
   private updated = '';
   private symbols: SymbolPointLayer<SkitourOuting[]>;
   private loading: Promise<void> | null = null;
+  private timer: number | undefined;
 
   constructor(
     private map: maplibregl.Map,
@@ -98,10 +99,13 @@ export class SkitourReports {
       id: 'skitour-symbols',
       anchor: 'bottom',
       allowOverlap: true,
+      pruneUnusedImages: true,
       onClick: (items) => this.openPopup(items),
     });
     map.on('moveend', () => {
-      if (this.enabled && this.outings) this.render();
+      if (!this.enabled || !this.outings) return;
+      clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => this.render(), 150);
     });
   }
 
@@ -150,9 +154,9 @@ export class SkitourReports {
   }
 
   private render(): void {
-    this.clear();
     const list = this.outings ?? [];
     if (!list.length) {
+      this.clear();
       this.onHint('No Skitour.fr snapshot yet — set SKITOUR_API_KEY in GitHub Secrets to enable scheduled sync.');
       return;
     }

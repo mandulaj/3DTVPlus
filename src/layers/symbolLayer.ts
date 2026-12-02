@@ -37,6 +37,14 @@ export interface PeakSpriteOptions {
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
+let sharedProbeCtx: CanvasRenderingContext2D | null = null;
+function getProbeCtx(): CanvasRenderingContext2D | null {
+  if (!sharedProbeCtx && typeof document !== 'undefined') {
+    sharedProbeCtx = document.createElement('canvas').getContext('2d');
+  }
+  return sharedProbeCtx;
+}
+
 /** Draws a HiDPI canvas image and registers it with MapLibre if not already present. */
 export function ensureCanvasImage(
   map: maplibregl.Map,
@@ -65,7 +73,7 @@ export function ensurePinSprite(map: maplibregl.Map, opts: PinSpriteOptions): st
   const pad = 4;
 
   if (shape === 'pill') {
-    const probe = document.createElement('canvas').getContext('2d');
+    const probe = getProbeCtx();
     const font = '600 11px system-ui, -apple-system, sans-serif';
     if (probe) probe.font = font;
     const textW = probe ? probe.measureText(opts.label).width : opts.label.length * 7;
@@ -173,7 +181,7 @@ export function ensurePinSprite(map: maplibregl.Map, opts: PinSpriteOptions): st
 /** Ensures a peak label sprite (rounded pill + vertical stem) is registered on `map`. */
 export function ensurePeakSprite(map: maplibregl.Map, opts: PeakSpriteOptions): string {
   if (map.hasImage(opts.id)) return opts.id;
-  const probe = document.createElement('canvas').getContext('2d');
+  const probe = getProbeCtx();
   const boldFont = '600 11.5px system-ui, -apple-system, sans-serif';
   const regularFont = '400 11px system-ui, -apple-system, sans-serif';
   const eleText = ` ${Math.round(opts.ele)} m`;
@@ -267,6 +275,8 @@ export interface SymbolPointLayerOptions<T> {
   padding?: number;
   /** Slot layer to insert before (default SLOT.point). */
   beforeId?: string;
+  /** Remove previously used dynamic sprite IDs from MapLibre's WebGL atlas when no longer shown. */
+  pruneUnusedImages?: boolean;
   /** Click handler invoked when the user clicks a symbol (skipped while drawing). */
   onClick: (item: T, event: maplibregl.MapLayerMouseEvent) => void;
 }
@@ -277,6 +287,7 @@ export interface SymbolPointLayerOptions<T> {
  */
 export class SymbolPointLayer<T> {
   private items = new Map<string, T>();
+  private activeIcons = new Set<string>();
   private mounted = false;
   private bound = false;
 
@@ -295,13 +306,21 @@ export class SymbolPointLayer<T> {
           this.map.setLayoutProperty(this.opts.id, 'visibility', 'none');
         }
       }
+      if (this.opts.pruneUnusedImages && this.activeIcons.size) {
+        for (const oldId of this.activeIcons) {
+          if (this.map.hasImage(oldId)) this.map.removeImage(oldId);
+        }
+        this.activeIcons.clear();
+      }
       interaction.setHover(this.map, this.opts.id, false);
       return;
     }
 
     this.ensureMounted();
+    const nextIcons = this.opts.pruneUnusedImages ? new Set<string>() : null;
     const features: GeoJSON.Feature<GeoJSON.Point>[] = list.map((item) => {
       this.items.set(item.id, item.data);
+      nextIcons?.add(item.icon);
       return {
         type: 'Feature',
         geometry: { type: 'Point', coordinates: item.at },
@@ -317,6 +336,12 @@ export class SymbolPointLayer<T> {
     src?.setData({ type: 'FeatureCollection', features });
     if (this.map.getLayer(this.opts.id)) {
       this.map.setLayoutProperty(this.opts.id, 'visibility', 'visible');
+    }
+    if (nextIcons) {
+      for (const oldId of this.activeIcons) {
+        if (!nextIcons.has(oldId) && this.map.hasImage(oldId)) this.map.removeImage(oldId);
+      }
+      this.activeIcons = nextIcons;
     }
   }
 

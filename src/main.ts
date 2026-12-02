@@ -107,26 +107,30 @@ const terrain = parseTerrainHash(hash.get('terrain'));
 const sunTime = hash.get('sun') ? new Date(hash.get('sun')!) : null;
 if (sunTime && !Number.isNaN(sunTime.getTime())) sun.time = sunTime;
 
+let saveStateTimer: number | undefined;
 function saveState(): void {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const t = sun.time;
-  writeHash({
-    base: layers.baseId ?? 'none',
-    ov: layers.serializeOverlays() || null,
-    slf: formatSlfHash(slfState),
-    sac: [...sac.enabled].join(',') || null,
-    sc: [...sac.colourModes].map(([id, mode]) => `${id}:${mode}`).join(',') || null,
-    c2c: c2c.enabled ? '1' : null,
-    // other stored route collections and huts
-    rs: [...routeSources].filter(([id, source]) => id !== 'c2c' && source.enabled).map(([id]) => id).join(',') || null,
-    huts: huts.enabled ? '1' : null,
-    gb: reports.enabled ? String(reports.days) : null,
-    // route filters: "ski_tour:1~2~~1500,c2c:~3~~"
-    rf: [...[...sac.filters].map(([id, filter]) => `${id}:${encodeFilter(filter)}`), ...[...routeSources].filter(([, source]) => source.filter).map(([id, source]) => `${id}:${encodeFilter(source.filter!)}`)].join(',') || null,
-    terrain: formatTerrainHash(terrain),
-    // local wall-clock time, so a shared link shows the same hour on the slider
-    sun: sun.enabled ? `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:${pad(t.getMinutes())}` : null,
-  });
+  clearTimeout(saveStateTimer);
+  saveStateTimer = window.setTimeout(() => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const t = sun.time;
+    writeHash({
+      base: layers.baseId ?? 'none',
+      ov: layers.serializeOverlays() || null,
+      slf: formatSlfHash(slfState),
+      sac: [...sac.enabled].join(',') || null,
+      sc: [...sac.colourModes].map(([id, mode]) => `${id}:${mode}`).join(',') || null,
+      c2c: c2c.enabled ? '1' : null,
+      // other stored route collections and huts
+      rs: [...routeSources].filter(([id, source]) => id !== 'c2c' && source.enabled).map(([id]) => id).join(',') || null,
+      huts: huts.enabled ? '1' : null,
+      gb: reports.enabled ? String(reports.days) : null,
+      // route filters: "ski_tour:1~2~~1500,c2c:~3~~"
+      rf: [...[...sac.filters].map(([id, filter]) => `${id}:${encodeFilter(filter)}`), ...[...routeSources].filter(([, source]) => source.filter).map(([id, source]) => `${id}:${encodeFilter(source.filter!)}`)].join(',') || null,
+      terrain: formatTerrainHash(terrain),
+      // local wall-clock time, so a shared link shows the same hour on the slider
+      sun: sun.enabled ? `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:${pad(t.getMinutes())}` : null,
+    });
+  }, 300);
 }
 
 map.once('load', async () => {

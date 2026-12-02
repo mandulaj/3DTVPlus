@@ -244,8 +244,12 @@ export class StoredRoutes {
     return promise;
   }
 
+  private hasHighlight = false;
+
   highlight(ids: number[]): void {
+    if (!ids.length && !this.hasHighlight) return;
     const features = ids.length ? this.drawn.filter((f) => ids.includes(Number(f.id)) && f.geometry.type !== 'Point') : [];
+    this.hasHighlight = features.length > 0;
     (this.map.getSource(this.marked) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
   }
 

@@ -45,8 +45,7 @@ export function enableRouteInfo(map: maplibregl.Map, layers: LayerManager, popup
     const { x, y } = event.point;
     // Vector point/line layers take priority over async raster identify.
     const vectorLayers = map
-      .getStyle()
-      .layers.map((l) => l.id)
+      .getLayersOrder()
       .filter((id) => ['slf-stations', 'slf-avalanches', 'guru-routes', 'sac-routes-casing', 'sac-climbing', 'plan-line-casing'].includes(id) || /^routes-.*-(casing|point)$/.test(id));
     if (vectorLayers.length && map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: vectorLayers }).length) return;
     const token = ++request;

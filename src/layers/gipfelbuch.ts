@@ -160,6 +160,7 @@ export class Gipfelbuch {
       id: 'gipfelbuch-symbols',
       anchor: 'bottom',
       allowOverlap: true,
+      pruneUnusedImages: true,
       onClick: (reports) => this.open(reports),
     });
     map.on('moveend', () => {

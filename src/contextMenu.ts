@@ -118,7 +118,7 @@ export function enableContextMenu(
           `<div class="context-avy" data-field="avalanche" hidden></div>` +
           `<div class="context-avy" data-field="geology" hidden></div>` +
           `<div class="popup-links">` +
-          `<button type="button" data-context="route">${planner.isOpen && planner.hasRoute ? '➕ Add to route' : '📍 Start route here'}</button>` +
+          `<button type="button" data-context="route">${planner.isOpen && planner.hasRoute ? '➕ Add to route' : '📍 Plan a route from here'}</button>` +
           `<button type="button" data-context="view">👁️ View from here</button>` +
           `<a class="button" href="${googleMapsDirectionsUrl(lat, lng)}" target="_blank" rel="noopener">🧭 Directions</a>` +
           `<button type="button" data-context="earth">🌍 Google Earth</button>` +
@@ -262,12 +262,12 @@ export function enableContextMenu(
         break;
       }
       case 'earth': {
-        const center = map.getCenter();
+        // The spot that was clicked, seen from the direction and distance of the current view.
         const exaggeration = map.getTerrain()?.exaggeration ?? 1;
         const url = googleEarthUrl({
-          lat: center.lat,
-          lng: center.lng,
-          altitude: map.getCenterElevation() / exaggeration,
+          lat,
+          lng,
+          altitude: (map.queryTerrainElevation([lng, lat]) ?? map.getCenterElevation()) / exaggeration,
           zoom: map.getZoom(),
           bearing: map.getBearing(),
           pitch: map.getPitch(),
@@ -281,7 +281,9 @@ export function enableContextMenu(
         const text = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
         try {
           await navigator.clipboard.writeText(text);
+          const label = button.textContent;
           button.textContent = '✓ Copied';
+          window.setTimeout(() => (button.textContent = label), 2000);
         } catch {
           button.textContent = text; // clipboard not available: show it for manual copying
         }

@@ -143,6 +143,7 @@ export class Planner {
   private nameInput = h('input', { type: 'text', class: 'plan-name', value: 'New route', title: 'Route name (click to rename)', oninput: () => {
     this.nameEdited = true;
     this.storeSoon();
+    this.storeDraft();
     this.showTitle();
   } });
   private stats = h('div', { class: 'plan-stats' });

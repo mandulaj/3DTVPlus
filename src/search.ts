@@ -143,10 +143,12 @@ export function enableSearch(map: maplibregl.Map): void {
     }
   }
 
+  let pinTimer: number | undefined;
   function go(hit: Hit): void {
     close();
     pin.setLngLat(hit.at).addTo(map);
-    window.setTimeout(() => pin.remove(), 8000);
+    clearTimeout(pinTimer); // an earlier search must not take this pin away early
+    pinTimer = window.setTimeout(() => pin.remove(), 8000);
     if (hit.extent && !hit.peak) {
       const [west, north, east, south] = hit.extent;
       // Large areas are framed whole; small ones would zoom in absurdly close.

@@ -109,7 +109,7 @@ export class TransitStops {
         'div',
         { class: 'popup-links' },
         h('a', { class: 'button', href: sbbUrl, target: '_blank', rel: 'noopener' }, 'SBB timetable'),
-        h('button', { type: 'button', class: 'button', onclick: () => { this.popup.remove(); this.onStartRoute([station.lng, station.lat]); } }, 'Plan from here'),
+        h('button', { type: 'button', class: 'button', onclick: () => { this.popup.remove(); this.onStartRoute([station.lng, station.lat]); } }, 'Plan a route from here'),
       ),
     );
     this.popup.setLngLat([station.lng, station.lat]).setDOMContent(body).addTo(this.map);

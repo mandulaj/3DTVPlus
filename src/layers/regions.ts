@@ -81,8 +81,9 @@ export function intersectsViewport(coverage: BBox | undefined, view: Bounds | nu
 /**
  * Multi-select theme union filter:
  * - When no theme pills are active, everything matches.
- * - When 1+ themes are active, an item matches if it has no themes (core/untagged)
- *   or shares at least one theme with `activeThemes`.
+ * - When 1+ themes are active, an item matches if it shares at least one theme with
+ *   `activeThemes`. Untagged items do not match here; the menu keeps them visible itself
+ *   (they are the core controls that belong to every activity).
  */
 export function matchesThemes(itemThemes: readonly MenuTheme[] | undefined, activeThemes: ReadonlySet<MenuTheme>): boolean {
   if (activeThemes.size === 0) return true;

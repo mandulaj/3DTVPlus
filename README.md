@@ -11,12 +11,13 @@ Built on [MapLibre GL JS](https://maplibre.org). No API keys, no backend.
 ```sh
 npm install
 npm run dev        # http://localhost:5173, includes proxy for SLF terrain tiles
-npm run build      # writes dist/index.html, one self-contained file
+npm run build      # writes dist/ (page, script chunks, data files)
+SINGLEFILE=1 npm run build   # one self-contained dist/index.html instead
 ```
 
-`npm run deploy` builds and publishes `dist/index.html` to the `gh-pages` branch (GitHub Pages).
+`npm run deploy` runs the tests, builds and publishes `dist/` to the `gh-pages` branch (GitHub Pages).
 
-`dist/index.html` works from any static file server (`python -m http.server --directory dist`).
+`dist/` works from any static file server (`python -m http.server --directory dist`).
 It only pulls tiles and data from the public services listed below.
 
 ## Features
@@ -80,7 +81,8 @@ It only pulls tiles and data from the public services listed below.
   day while sunlight is on (Alt+Shift: single minutes). Keys: W A S D move, Q E turn, R F tilt (Shift: faster),
   N north up, L look mode.
 - **Tracks**: drop GPX, TCX or FIT files on the page to draw them on the terrain. They stay in the browser
-  (local storage, about 5 MB) and are restored after a reload.
+  (IndexedDB) and are restored after a reload. Removing one can be undone for a few seconds. A route being
+  drawn in the planner but not saved yet also survives a reload.
 - **Presets**: one-click layer sets (ski touring, snowshoe, avalanche terrain, snow conditions, hiking, biking,
   pistes, aerial). See `src/layers/presets.ts`.
 - **Route planner**: "Plan a route" in the panel. Click points on the map; a dotted preview shows the next leg. Clicks on a
@@ -120,7 +122,19 @@ It only pulls tiles and data from the public services listed below.
   chosen year stay transparent.
 - **Blue water**: lakes and rivers (OpenFreeMap / OpenStreetMap) in the relief-only view and under elevation colours.
 - **Mapy.com** outdoor and winter maps: enter your API key under *Settings* (kept in the browser's storage).
-- **Shareable URL**: view, layers and sun time are stored in the URL hash.
+- **Shareable URL**: view, layers and sun time are stored in the URL hash. Opened without a hash (bookmark of the
+  bare page, installed app), the page continues from the last visit.
+- **Help**: press `?` (or the ? map button) for all mouse, touch and keyboard controls, including the ones that are
+  not visible on screen: right-click / long-press for "what is here", click a peak name to fly onto the summit.
+- **One click, one answer**: where a pin, a route line and a region lie under the same click, the pin wins, then
+  the line, then the region (`src/clickRouter.ts`). Esc closes one thing per press.
+- **Status line**: work in progress (shadows, snow map, routes, path lookup) and "zoom in to see …" notes are
+  shown on the map itself, not only in the layer panel.
+
+Added since this list was written and described only in `TODO.md` and the in-app (i) texts: 3D clouds with a
+slice plane, meteo and radar overlays, paragliding sites and 3D airspace, geology, custom layers (GeoJSON, KML,
+KMZ, GeoTIFF), offline download, route flyover, route hazard and sun analysis, Skitour.fr and Camptocamp
+outings, AT/IT avalanche bulletins and stations, menu search with theme and region filters.
 
 ## How shadows work
 
@@ -160,7 +174,8 @@ These are free public services without guarantees. Keep usage light; do not bulk
 `npm run check-layers` fetches one sample tile per catalogue entry and reports status and CORS.
 
 `npm test` runs the unit tests (track files, share links, route search, time model, grid maths); `npm run deploy`
-runs them first. No CI workflow is included: add one under `.github/workflows` if wanted.
+runs them first. `.github/workflows/ci.yml` runs type-check and tests on push; `gipfelbuch.yml` and `skitour.yml`
+refresh the stored condition reports on the published page.
 
 ## Safety
 

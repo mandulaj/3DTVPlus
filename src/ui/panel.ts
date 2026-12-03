@@ -1,3 +1,4 @@
+import { openHelp } from './help';
 import type * as maplibregl from 'maplibre-gl';
 import { CATALOG, KEY_PROVIDERS, byId, defaultParam, type KeyProvider, type LayerDef } from '../layers/catalog';
 import { layerMeta } from '../layers/layerInfo';
@@ -219,7 +220,6 @@ export class Panel {
   webcamBox = h('input', { type: 'checkbox', onchange: () => this.onWebcams(this.webcamBox.checked) });
   webcamHint = h('div', { class: 'muted' });
   weatherBox = h('input', { type: 'checkbox', onchange: () => this.onWeather(this.weatherBox.checked) });
-  /** Set by the app: opens or closes the route planner. */
   /** Adds a tool's own block to a section of the panel (by topic; unknown topics go above Settings). */
   addTo(topic: string, block: HTMLElement): void {
     const body = this.sections.get(topic)?.querySelector(':scope > .section-body');
@@ -2153,17 +2153,7 @@ export class Panel {
       '⚙️ Settings',
       false,
       h('label', { class: 'row' }, unofficialBox, h('span', {}, 'Show unofficial third-party data'), info('SAC route portal lines and Skitourenguru risk ratings. This is their content, fetched live from their servers; no licence has been granted for showing it here. Off unless you switch it on in this browser.')),
-      h(
-        'div',
-        { class: 'row' },
-        h('span', {}, 'Mouse and keyboard controls'),
-        info(
-          'Drag: move. Wheel: zoom. Right-drag or Ctrl+drag: turn and tilt around the screen centre. ' +
-            'Middle-drag or Shift+drag: look around from where the camera is. Ctrl+middle-drag: swing around the point under the cursor. ' +
-            'Double middle-click: north up. Shift+wheel: move forward and back. Alt+wheel: time of day (sunlight on). ' +
-            'Keys: W A S D move, Q E turn, R F tilt, Shift faster, N north up, L look mode, Ctrl+F search.',
-        ),
-      ),
+      h('div', { class: 'row' }, h('span', {}, 'Mouse, touch and keyboard controls'), h('button', { type: 'button', class: 'plan-button', title: 'All controls and shortcuts (? key)', onclick: openHelp }, 'Show')),
       ...keys,
       h('div', { class: 'group-title' }, 'Offline backcountry PWA'),
       h('div', { class: 'row' }, downloadBtn, clearCacheBtn),

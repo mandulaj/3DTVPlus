@@ -125,5 +125,26 @@ A prioritized roadmap for improving stability, performance, modularity, and outd
   - Automatically flags planned route segments crossing `30–35° / 35–40° / >40°` slopes and active CH winter wildlife quiet zones (`ch.bafu.wrz-wildruhezonen_portal`).
 - [x] **Public Transport Trailhead Integration** (`src/layers/transit.ts`):
   - Overlays mountain transit stops (`transport.opendata.ch`), shows live departures + pre-filled SBB timetable links, and offers one-click *"Plan from here"*.
-- [x] **3D Route Flyover & Live GPS Breadcrumb** (`src/flyover.ts`, `src/planner.ts`):
+- [x] **3D Route Flyover** (`src/flyover.ts`, `src/planner.ts`) — the Live GPS breadcrumb part was removed again (see Open):
   - Smooth 3D camera fly-along (`▶ Flyover` with `1×/2×/4×` speed) synced to the route, plus live GPS position dot, breadcrumb trail, altitude & distance-to-finish readout.
+
+---
+
+## Open
+
+*Not started or left half-done; checked against the code on 2026-12-03.*
+
+- [ ] **Menu: one row per thing.** The menu lists the same thing once per source (three Swiss ski-route
+  entries, nine slope layers, swisstopo/Waymarked pairs, three precipitation layers, two bulletins …): about
+  89 layer switches in 19 sections. Proposed and parked: one switch per thing ("Ski routes", "Slope angle",
+  "Avalanche bulletin" …) with the source for the area in view chosen automatically and an expander for
+  manual choice; an "Active layers" strip at the top with opacity and ×; about 8 sections.
+- [ ] **Live GPS position / breadcrumb**: built, then removed in `4d62b2f`. Decide whether it comes back.
+- [ ] **`scripts/fetch-ski-ch.mjs`, `scripts/fetch-osm-alpine.mjs`**: nothing in `src` reads their output
+  (`public/data/routes/ch-ski/`, `public/data/osm-alpine/` do not exist). Wire them in or delete them.
+- [ ] **Optional Camptocamp sets** (`c2c-snowshoe`, `-mountain`, `-rock`, `-ice` in
+  `src/layers/routeSources.ts`): no data fetched and no menu row; a link with `rs=` can still switch them on.
+- [ ] **Playground** is a loose block above Settings: no counter, not covered by the menu search.
+- [ ] **Meteo overlay model, hour and opacity** are not saved in the address (the variable now is).
+- [ ] **README feature list** covers the newer features only by a one-paragraph pointer.
+- [ ] Never checked by hand: a real phone, Firefox and Safari, Mapy.com with a real key, clipboard paths.

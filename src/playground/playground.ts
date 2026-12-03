@@ -53,7 +53,7 @@ export class Playground {
     this.element = h(
       'details',
       { class: 'section' },
-      h('summary', {}, 'Playground', info('Experiments. Avalanche toy: snow flows over the terrain as a thin layer with friction (a simple Voellmy model on 10 m elevation data, within a 4 km square around where you start painting). It shows how gullies, benches and valley floors steer and stop a flow. It is not a simulation of real avalanches and says nothing about danger.')),
+      h('summary', {}, '🧪 Playground', info('Experiments. Avalanche toy: snow flows over the terrain as a thin layer with friction (a simple Voellmy model on 10 m elevation data, within a 4 km square around where you start painting). It shows how gullies, benches and valley floors steer and stop a flow. It is not a simulation of real avalanches and says nothing about danger.')),
       h(
         'div',
         { class: 'section-body' },

@@ -9,10 +9,11 @@ import type { GeoJSONSource } from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
-import { describeStats, linesOf, mainClimb, trackStats } from '../trackStats';
+import { describeStats, linesOf, mainElevation, trackStats } from '../trackStats';
 import { cellsInView } from './routeCells';
-import { filtersClimb, gradeRank, isActive, passes, type RouteFilter, type Scale } from './routeFilter';
+import { ascentColour, elevationColour, filtersClimb, gradeRank, isActive, passes, rankColour, type RouteColourMode, type RouteFilter, type Scale } from './routeFilter';
 import type { BBox, MenuTheme } from './regions';
+import type { SacDiscipline } from './sac';
 
 type Properties = Record<string, any>;
 
@@ -55,11 +56,16 @@ export interface RouteSpec {
   rank(p: Properties): number | null;
   /** Height gain listed in the data; undefined if the data has none (it is then measured when a filter needs it). */
   up(p: Properties): number | null | undefined;
+  /** The SAC portal's kind of route that shows the same routes: this collection is then its stand-in, offered only while the portal is switched off. */
+  backupFor?: SacDiscipline;
+  /** Highest point in metres, where the source lists it (else it is measured along the line when needed). */
+  top?(p: Properties): number | null;
   /** The lines are recorded tracks with a direction of travel (measure them as drawn). */
   recorded: boolean;
 }
 
 const MIN_ZOOM = 9;
+const COLOUR = '_colour'; // property a route's colour is drawn from, when it is not the collection's own
 const escapeHtml = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const NO_LINES: [number, number][][] = [];
@@ -70,6 +76,7 @@ const registry = new WeakMap<maplibregl.Map, StoredRoutes[]>();
 export class StoredRoutes {
   enabled = false;
   filter: RouteFilter | null = null;
+  colourMode: RouteColourMode = 'default';
   onError: (message: string) => void = () => {};
   /** Told when routes cannot be shown at the current zoom ("zoom in"), or can again (null). */
   onHint: (hint: string | null) => void = () => {};
@@ -80,6 +87,7 @@ export class StoredRoutes {
   private drawn: GeoJSON.Feature[] = []; // those of them the filter lets through
   private lines: [number, number][][] = [];
   private climbs = new Map<number, number | null>(); // measured height gain, for sources that list none
+  private highs = new Map<number, number | null>(); // measured highest point, likewise
   private measuring = 0;
   private timer: number | undefined;
   private request = 0;
@@ -132,6 +140,13 @@ export class StoredRoutes {
     this.redraw();
   }
 
+  /** Colours the lines by difficulty, highest point or ascent ('default': the collection's own colour). */
+  setColourMode(mode: RouteColourMode): void {
+    if (mode === this.colourMode) return;
+    this.colourMode = mode;
+    this.redraw();
+  }
+
   private schedule(delay = 250): void {
     if (!this.enabled) return;
     clearTimeout(this.timer);
@@ -156,10 +171,10 @@ export class StoredRoutes {
     const round = { 'line-cap': 'round' as const, 'line-join': 'round' as const };
     map.addLayer({ id: this.marked, type: 'line', source: this.marked, layout: round, paint: { 'line-color': '#00d5ff', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 10, 14, 18], 'line-opacity': 0.9 } }, SLOT.lineHighlight);
     map.addLayer({ id: this.layers.casing, type: 'line', source: this.source, filter: lines, minzoom: MIN_ZOOM, layout: round, paint: { 'line-color': '#ffffff', 'line-opacity': 0.75, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3, 14, 6.5] } }, SLOT.line);
-    map.addLayer({ id: this.layers.line, type: 'line', source: this.source, filter: lines, minzoom: MIN_ZOOM, layout: round, paint: { 'line-color': spec.colour, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 14, 3.5] } }, SLOT.line);
+    map.addLayer({ id: this.layers.line, type: 'line', source: this.source, filter: lines, minzoom: MIN_ZOOM, layout: round, paint: { 'line-color': ['coalesce', ['get', COLOUR], spec.colour], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 14, 3.5] } }, SLOT.line);
     // Routes without a drawn line: a dot where the source places them (usually the summit).
     map.addLayer(
-      { id: this.layers.point, type: 'circle', source: this.source, filter: ['==', ['geometry-type'], 'Point'], minzoom: MIN_ZOOM, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 3, 14, 6], 'circle-color': spec.colour, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } },
+      { id: this.layers.point, type: 'circle', source: this.source, filter: ['==', ['geometry-type'], 'Point'], minzoom: MIN_ZOOM, paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 3, 14, 6], 'circle-color': ['coalesce', ['get', COLOUR], spec.colour], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } },
       SLOT.point,
     );
     for (const id of [this.layers.casing, this.layers.point]) {
@@ -220,23 +235,37 @@ export class StoredRoutes {
       const listed = spec.up(feature.properties ?? {});
       return listed !== undefined ? listed : this.climbs.get(Number(feature.id)); // undefined: not measured yet
     };
+    const highOf = (feature: GeoJSON.Feature) => {
+      const listed = spec.top?.(feature.properties ?? {});
+      return listed !== undefined && listed !== null ? listed : this.highs.get(Number(feature.id));
+    };
     this.drawn = filter ? this.loaded.filter((feature) => passes(filter, spec.scale ? spec.rank(feature.properties ?? {}) : null, upOf(feature))) : this.loaded;
     this.lines = this.drawn.flatMap((feature) => linesOf(feature.geometry));
-    (this.map.getSource(this.source) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: this.drawn });
-    if (filter && filtersClimb(filter)) void this.measureClimbs();
+    const mode = this.colourMode;
+    // Unrated or unmeasured routes keep the collection's colour.
+    const colourOf = (feature: GeoJSON.Feature): string | null =>
+      mode === 'difficulty' ? (spec.scale ? rankColour(spec.scale, spec.rank(feature.properties ?? {})) : null) : mode === 'elevation' ? elevationColour(highOf(feature)) : ascentColour(upOf(feature));
+    const features = mode === 'default' ? this.drawn : this.drawn.map((feature) => ({ ...feature, properties: { ...feature.properties, [COLOUR]: colourOf(feature) ?? undefined } }));
+    (this.map.getSource(this.source) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
+    const needsClimb = (filter && filtersClimb(filter)) || mode === 'ascent';
+    if (needsClimb || mode === 'elevation') void this.measureClimbs(mode === 'elevation' && !needsClimb);
   }
 
   /** Height gain of routes whose data lists none, measured along their line; the map follows as results come in. */
-  private async measureClimbs(): Promise<void> {
+  private async measureClimbs(highsOnly = false): Promise<void> {
     const run = ++this.measuring;
-    const missing = this.loaded.filter((feature) => this.spec.up(feature.properties ?? {}) === undefined && !this.climbs.has(Number(feature.id)) && feature.geometry.type !== 'Point');
+    const lacksUp = (feature: GeoJSON.Feature) => !highsOnly && this.spec.up(feature.properties ?? {}) === undefined && !this.climbs.has(Number(feature.id));
+    const lacksHigh = (feature: GeoJSON.Feature) => highsOnly && (this.spec.top?.(feature.properties ?? {}) ?? null) === null && !this.highs.has(Number(feature.id));
+    const missing = this.loaded.filter((feature) => feature.geometry.type !== 'Point' && (lacksUp(feature) || lacksHigh(feature)));
     for (const [n, feature] of missing.entries()) {
-      this.climbs.set(Number(feature.id), await mainClimb(linesOf(feature.geometry)).catch(() => null));
+      const stats = await mainElevation(linesOf(feature.geometry)).catch(() => null);
+      this.climbs.set(Number(feature.id), stats?.up ?? null);
+      this.highs.set(Number(feature.id), stats?.highest ?? null);
       if (run !== this.measuring) return; // a newer run took over (it redraws)
       if (n % 25 === 24 || n === missing.length - 1) {
         this.measuring++; // not to be restarted by this redraw
         this.redraw();
-        if (n < missing.length - 1) return void this.measureClimbs();
+        if (n < missing.length - 1) return void this.measureClimbs(highsOnly);
       }
     }
   }

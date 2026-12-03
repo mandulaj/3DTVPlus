@@ -12,6 +12,9 @@ const SHADOW_SOURCE = 'sun-shadow';
 const NIGHT_SOURCE = 'sun-night';
 const SHADOW_MIN_ZOOM = 7;
 const SHADOW_MAX_ZOOM = 15;
+// Opacity of the tiles' layer while the live picture is shown instead: too faint to see, but not 0,
+// at which the map would stop loading its tiles.
+const UNSEEN = 0.004;
 
 export interface SunInfo {
   azimuth: number; // degrees clockwise from north
@@ -45,7 +48,7 @@ export class SunController {
   private dropped = false;
   private scrubbing = false;
   private settleTimer: number | undefined;
-  private shadowVisible = false;
+  private live = false;
   private nightDirty = true;
   private disc: SunDisc;
   private gpu: GpuShadows;
@@ -57,19 +60,18 @@ export class SunController {
     map.on('moveend', () => {
       if (!this.enabled) return;
       this.applyCheap(false);
-      if (this.scrubbing && this.useGpuPreview()) void this.gpu.updateViewport(this.time);
+      if (!this.useGpu()) {
+        this.showLive(false);
+        return;
+      }
+      // The live picture follows the view while it is the one shown; otherwise the terrain is
+      // fetched in the background so the first move of the time slider answers at once.
+      void this.gpu.update(this.time);
     });
     map.on('sourcedata', (e) => {
-      if (e.sourceId === SHADOW_SOURCE && map.isSourceLoaded(SHADOW_SOURCE)) {
-        if (this.busy) {
-          this.busy = false;
-          this.pump();
-        }
-        // Once crisp full-horizon tiled shadows have loaded for the settled time, swap off the GPU preview.
-        if (this.enabled && !this.scrubbing && !this.dirty && this.shownToken === this.token()) {
-          this.setShadowLayerVisible(true);
-          this.gpu.setVisible(false);
-        }
+      if (e.sourceId === SHADOW_SOURCE && map.isSourceLoaded(SHADOW_SOURCE) && this.busy) {
+        this.busy = false;
+        this.pump();
       }
     });
   }
@@ -82,15 +84,63 @@ export class SunController {
     return { azimuth: pos.azimuth, altitude: pos.altitude, sunrise: times.sunrise, sunset: times.sunset };
   }
 
-  private useGpuPreview(): boolean {
-    return this.gpu.supported && this.map.getZoom() >= 8;
+  /** Whether the live picture can stand in for the shadow tiles here. */
+  private useGpu(): boolean {
+    return this.gpu.supported && this.map.getZoom() >= SHADOW_MIN_ZOOM;
   }
 
-  private setShadowLayerVisible(on: boolean): void {
-    if (this.shadowVisible === on) return;
-    if (!this.map.getLayer(SHADOW_SOURCE)) return;
-    this.shadowVisible = on;
-    this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', on ? 'visible' : 'none');
+  /**
+   * Which of the two shadow pictures is seen: the live one (drawn on the GPU, follows the time
+   * slider) or the tiles (sharper, with shadows from further away, seconds to compute). The
+   * tiles' layer stays switched on underneath, transparent, so that its tiles load unseen and
+   * the change back happens in one frame.
+   */
+  private showLive(on: boolean): void {
+    if (on === this.live) return;
+    this.live = on;
+    this.gpu.setVisible(on);
+    if (this.map.getLayer(SHADOW_SOURCE)) this.map.setPaintProperty(SHADOW_SOURCE, 'raster-opacity', on ? UNSEEN : this.opacityExpression());
+  }
+
+  /** Shows the live picture for the current time now, and the tiles once they have been computed. */
+  private refresh(): void {
+    if (!this.useGpu()) {
+      this.scrubbing = false;
+      this.showLive(false);
+      this.requestShadows();
+      return;
+    }
+    this.scrubbing = true;
+    if (this.gpu.ready) {
+      this.gpu.render(this.time);
+      this.showLive(true);
+    } else {
+      // What is shown stays until the terrain for this view has arrived.
+      void this.gpu.update(this.time).then((ok) => {
+        if (ok && this.enabled && this.scrubbing) this.showLive(true);
+      });
+    }
+    clearTimeout(this.settleTimer);
+    this.settleTimer = window.setTimeout(() => this.settle(), 450);
+  }
+
+  /** The time has stopped changing: compute the tiles for it and change over once they are all there. */
+  private settle(): void {
+    this.scrubbing = false;
+    if (!this.enabled) return;
+    if (this.dropped) this.reloadShadows();
+    else this.requestShadows();
+    const token = this.token();
+    const swap = () => {
+      if (!this.enabled || this.scrubbing || token !== this.token()) return;
+      if (this.dirty || this.busy || this.shownToken !== token || !this.map.isSourceLoaded(SHADOW_SOURCE)) {
+        this.map.once('idle', swap);
+        return;
+      }
+      this.showLive(false);
+    };
+    this.map.once('idle', swap);
+    this.map.triggerRepaint();
   }
 
   setEnabled(on: boolean): void {
@@ -102,21 +152,18 @@ export class SunController {
     if (this.map.getLayer(NIGHT_SOURCE)) {
       this.map.setLayoutProperty(NIGHT_SOURCE, 'visibility', on ? 'visible' : 'none');
     }
+    if (this.map.getLayer(SHADOW_SOURCE)) this.map.setLayoutProperty(SHADOW_SOURCE, 'visibility', on ? 'visible' : 'none');
     if (on) {
       this.nightDirty = true;
       this.applyCheap(true);
-      this.gpu.setOpacity(this.shadowOpacity);
-      this.gpu.setVisible(false);
-      this.setShadowLayerVisible(true);
-      if (this.dropped) this.reloadShadows();
-      else this.requestShadows();
+      this.gpu.setOpacity(this.opacityExpression());
+      this.refresh();
     } else {
       this.dropped = true;
       this.busy = false;
       this.dirty = false;
       this.applied = { azimuth: NaN, altitude: NaN };
-      this.gpu.setVisible(false);
-      this.setShadowLayerVisible(false);
+      this.showLive(false);
       this.resetRelief();
       this.disc.hide();
       releaseShadowWorkers();
@@ -128,37 +175,13 @@ export class SunController {
     if (!this.enabled) return;
     this.nightDirty = true;
     this.applyCheap(true);
-    if (this.useGpuPreview()) {
-      // Show instant 60 fps GPU preview while scrubbing, then swap back to full-horizon tiled shadows.
-      this.scrubbing = true;
-      this.gpu.setOpacity(this.shadowOpacity);
-      this.gpu.setVisible(true);
-      this.setShadowLayerVisible(false);
-      if (this.gpu.hasRegion) this.gpu.render(time);
-      else void this.gpu.updateViewport(time);
-
-      clearTimeout(this.settleTimer);
-      this.settleTimer = window.setTimeout(() => {
-        this.scrubbing = false;
-        if (!this.enabled) return;
-        if (this.dropped) this.reloadShadows();
-        else this.requestShadows();
-        if (!this.dirty && !this.busy && this.shownToken === this.token() && this.map.isSourceLoaded(SHADOW_SOURCE)) {
-          this.setShadowLayerVisible(true);
-          this.gpu.setVisible(false);
-        }
-      }, 450);
-    } else {
-      this.gpu.setVisible(false);
-      this.setShadowLayerVisible(true);
-      this.requestShadows();
-    }
+    this.refresh();
   }
 
   setShadowOpacity(opacity: number): void {
     this.shadowOpacity = opacity;
-    this.gpu.setOpacity(opacity);
-    if (this.map.getLayer(SHADOW_SOURCE)) this.map.setPaintProperty(SHADOW_SOURCE, 'raster-opacity', this.opacityExpression());
+    this.gpu.setOpacity(this.opacityExpression());
+    if (this.map.getLayer(SHADOW_SOURCE) && !this.live) this.map.setPaintProperty(SHADOW_SOURCE, 'raster-opacity', this.opacityExpression());
   }
 
   private opacityExpression() {
@@ -213,7 +236,9 @@ export class SunController {
           type: 'raster',
           source: SHADOW_SOURCE,
           minzoom: SHADOW_MIN_ZOOM,
-          paint: { 'raster-opacity': this.opacityExpression(), 'raster-fade-duration': 0 },
+          // No transition: the terrain keeps the draped layers as pictures, redrawn when a property
+          // changes but not while it glides to its new value, so a gliding opacity would stay at its old one.
+          paint: { 'raster-opacity': this.opacityExpression(), 'raster-opacity-transition': { duration: 0 }, 'raster-fade-duration': 0 },
         },
         SLOT.shadow,
       );

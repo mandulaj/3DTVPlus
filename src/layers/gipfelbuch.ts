@@ -30,6 +30,14 @@ export interface Report {
   at: [number, number];
 }
 
+/** Choices for the kind of tour, as the menu lists them. */
+export const REPORT_ACTIVITIES: { id: ReportTheme | ''; name: string }[] = [
+  { id: '', name: 'All activities' },
+  { id: 'snow', name: 'Ski and snowshoe' },
+  { id: 'hiking', name: 'Hiking' },
+  { id: 'climbing', name: 'Alpine and climbing' },
+];
+
 /** Choices for "reports since". */
 export const REPORT_SPANS: { days: number; name: string }[] = [
   { days: 3, name: '3 days' },
@@ -145,6 +153,8 @@ export class Gipfelbuch {
   enabled = false;
   /** Reports no older than this many days are shown. */
   days = 7;
+  /** Only reports of this kind of tour ('': all). */
+  activity: ReportTheme | '' = '';
   onError: (message: string) => void = () => {};
   onHint: (hint: string | null) => void = () => {};
   private symbols: SymbolPointLayer<Report[]>;
@@ -172,6 +182,11 @@ export class Gipfelbuch {
 
   setEnabled(on: boolean): void {
     this.enabled = on;
+    void this.update();
+  }
+
+  setActivity(activity: ReportTheme | ''): void {
+    this.activity = activity;
     void this.update();
   }
 
@@ -205,7 +220,7 @@ export class Gipfelbuch {
     }
     if (token !== this.request || !this.enabled) return;
     const view = groundBounds(this.map, 140);
-    const shown = data.reports.filter((report) => ageInDays(report.date) <= this.days);
+    const shown = data.reports.filter((report) => ageInDays(report.date) <= this.days && (!this.activity || reportTheme(report.sym) === this.activity));
     const visible = shown.filter((report) => report.at[0] >= view.west && report.at[0] <= view.east && report.at[1] >= view.south && report.at[1] <= view.north);
     // Several reports for the same summit share one pin.
     const places = new Map<string, Report[]>();

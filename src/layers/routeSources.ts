@@ -43,6 +43,7 @@ function c2cSpec(id: string, activity: string, name: string, colour: string, top
     scale: 'french',
     rank: (p) => gradeRank('french', p.rating),
     up: (p) => (p.up ? Number(p.up) : null),
+    top: (p) => (p.top ? Number(p.top) : null),
     recorded: true,
   };
 }
@@ -94,6 +95,7 @@ function network(id: string, name: string, colour: string, folder: string, cover
 const snowshoe: RouteSpec = {
   about: 'The official swisstopo/SAC snowshoe routes as open data. Filterable and planner-snappable (replaces the static swisstopo map picture).',
   id: 'ch-snowshoe',
+  backupFor: 'snowshoe_tour',
   name: 'Snowshoe routes Switzerland (open data)',
   colour: '#0891b2',
   topic: 'ski',
@@ -113,11 +115,12 @@ const snowshoe: RouteSpec = {
   scale: 'snowshoe',
   rank: (p) => gradeRank('snowshoe', p.grade),
   up: (p) => (p.up ? Number(p.up) : null),
+  top: (p) => (p.top ? Number(p.top) : null),
   recorded: false,
 };
 
 export const ROUTE_SOURCES: RouteSpec[] = [
-  network('stg-ch', 'Ski routes Switzerland (open data)', '#0ea5e9', 'stg-ch', 'Switzerland and Liechtenstein', REGION.CH, 'Ski routes © <a href="https://www.swisstopo.admin.ch" target="_blank">swisstopo</a> / SAC, via <a href="https://github.com/skitourenguru/Routes" target="_blank">Skitourenguru</a>', 'Ski routes: © swisstopo / SAC (open data), via the Skitourenguru route network', 'The official swisstopo/SAC ski routes as open data (filterable and planner-snappable; replaces the static swisstopo map picture).'),
+  { ...network('stg-ch', 'Ski routes Switzerland (open data)', '#0ea5e9', 'stg-ch', 'Switzerland and Liechtenstein', REGION.CH, 'Ski routes © <a href="https://www.swisstopo.admin.ch" target="_blank">swisstopo</a> / SAC, via <a href="https://github.com/skitourenguru/Routes" target="_blank">Skitourenguru</a>', 'Ski routes: © swisstopo / SAC (open data), via the Skitourenguru route network', 'The official swisstopo/SAC ski routes as open data (filterable and planner-snappable; replaces the static swisstopo map picture).'), backupFor: 'ski_tour' },
   snowshoe,
   c2cSpec('c2c', 'skitouring', 'Camptocamp ski tours', '#ea580c', 'ski', false),
   c2cSpec('c2c-snowshoe', 'snowshoeing', 'Camptocamp snowshoe', '#f59e0b', 'ski', true),

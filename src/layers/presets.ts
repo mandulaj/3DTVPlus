@@ -2,6 +2,7 @@
 import type { SacDiscipline } from './sac';
 import type { SnowProduct, StationType } from './slf';
 import type { MenuTheme } from './regions';
+import type { ReportTheme } from './gipfelbuch';
 
 export interface Preset {
   id: string;
@@ -14,6 +15,8 @@ export interface Preset {
   routes?: string[];
   /** Mountain huts (refuges.info). */
   huts?: boolean;
+  /** Recent condition reports of this kind of tour for the region in view: gipfelbuch.ch around Switzerland, for snow also Skitour.fr in the French Alps and Pyrenees. */
+  reports?: ReportTheme;
   /** Summit weather pills. */
   weather?: boolean;
   /** Webcams. */
@@ -28,18 +31,18 @@ export interface Preset {
 /** A preset switches on everything that belongs to its activity, and everything else off. */
 export const PRESETS: Preset[] = [
   {
-    id: 'ski-touring-ch', weather: true, themes: ['ski'],
+    id: 'ski-touring-ch', reports: 'snow', weather: true, themes: ['ski'],
     name: '⛷️ Ski touring',
     base: 'ch-map-winter',
-    overlays: [{ id: 'ch-slope30', opacity: 0.25 }, { id: 'ch-wildlife' }],
+    overlays: [{ id: 'ch-slope30', opacity: 0.25 }, { id: 'ch-wildlife' }, { id: 'ch-skitouren' }],
     sac: ['ski_tour'],
     routes: ['stg-ch', 'stg-at', 'stg-fr', 'c2c'],
     huts: true,
     topic: 'ski',
-    slf: { snow: 'hs', snowOpacity: 0.5, bulletin: true, bulletinOpacity: 0.15 },
+    slf: { snow: 'hs', snowOpacity: 0.5, bulletin: true, bulletinOpacity: 0.05 },
   },
   {
-    id: 'snowshoe-ch', weather: true, themes: ['ski'],
+    id: 'snowshoe-ch', reports: 'snow', weather: true, themes: ['ski'],
     name: '❄️ Snowshoe',
     base: 'ch-map-winter',
     overlays: [{ id: 'ch-slope30', opacity: 0.5 }, { id: 'ch-wildlife' }],
@@ -64,8 +67,8 @@ export const PRESETS: Preset[] = [
     topic: 'snow',
     slf: { snow: 'hs', stations: 'SNOW_HEIGHT', bulletin: true },
   },
-  { id: 'mountaineering-ch', weather: true, themes: ['mountaineering'], name: '🧗 Mountaineering', base: 'ch-map', overlays: [{ id: 'ch-hiking' }], sac: ['mountain_hiking', 'alpine_tour', 'via_ferrata', 'climbing'], huts: true, topic: 'hiking' },
-  { id: 'hiking-ch', weather: true, themes: ['hiking'], name: '🥾 Hiking', base: 'ch-map', overlays: [{ id: 'ch-hiking' }, { id: 'ch-wanderland' }, { id: 'wmt-hiking', opacity: 0.7 }], sac: ['mountain_hiking'], huts: true, topic: 'hiking' },
+  { id: 'mountaineering-ch', reports: 'climbing', weather: true, themes: ['mountaineering'], name: '🧗 Mountaineering', base: 'ch-map', overlays: [{ id: 'ch-hiking' }], sac: ['mountain_hiking', 'alpine_tour', 'via_ferrata', 'climbing'], huts: true, topic: 'hiking' },
+  { id: 'hiking-ch', reports: 'hiking', weather: true, themes: ['hiking'], name: '🥾 Hiking', base: 'ch-map', overlays: [{ id: 'ch-hiking' }, { id: 'ch-wanderland' }, { id: 'wmt-hiking', opacity: 0.7 }], sac: ['mountain_hiking'], huts: true, topic: 'hiking' },
   { id: 'biking-ch', themes: ['cycling'], name: '🚲 Biking', base: 'ch-map', overlays: [{ id: 'ch-veloland' }, { id: 'ch-mtbland' }, { id: 'wmt-cycling', opacity: 0.7 }, { id: 'wmt-mtb', opacity: 0.7 }], topic: 'cycling' },
   { id: 'paragliding-ch', themes: ['paragliding'], name: '🪂 Paragliding', base: 'ch-map', overlays: [{ id: 'ch-glider', opacity: 0.75 }, { id: 'ch-obstacles' }, { id: 'kk7-skyways', opacity: 0.7 }, { id: 'kk7-thermals', opacity: 0.65 }], topic: 'paragliding' },
   { id: 'geology-ch', themes: ['geology'], name: '🪨 Geology (CH)', base: 'ch-map-grey', overlays: [{ id: 'ch-geology', opacity: 0.7 }], topic: 'geology' },
@@ -81,10 +84,13 @@ export const PRESETS: Preset[] = [
  * part of the world than the one in view are left alone.
  */
 export const THEME_ROUTES: Record<MenuTheme, { overlays?: string[]; routes?: string[]; sac?: SacDiscipline[] }> = {
-  ski: { routes: ['stg-ch', 'stg-at', 'stg-fr', 'c2c'], sac: ['ski_tour'] },
+  ski: { overlays: ['ch-skitouren'], routes: ['stg-ch', 'stg-at', 'stg-fr', 'c2c'], sac: ['ski_tour'] },
   hiking: { overlays: ['ch-hiking', 'wmt-hiking'], sac: ['mountain_hiking'] },
   mountaineering: { overlays: ['ch-hiking'], sac: ['mountain_hiking', 'alpine_tour', 'via_ferrata', 'climbing'] },
   cycling: { overlays: ['ch-veloland', 'ch-mtbland', 'wmt-cycling', 'wmt-mtb'] },
   paragliding: { overlays: ['kk7-skyways'] },
   geology: {},
 };
+
+/** The kind of tour whose condition reports a theme button switches on with it. */
+export const THEME_REPORTS: Partial<Record<MenuTheme, ReportTheme>> = { ski: 'snow', hiking: 'hiking', mountaineering: 'climbing' };

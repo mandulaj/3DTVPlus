@@ -5,14 +5,15 @@ import { layerMeta } from '../layers/layerInfo';
 import type { LayerManager } from '../layers/manager';
 import { SAC_DISCIPLINES, type SacDiscipline, type SacRoutes } from '../layers/sac';
 import type { Skitourenguru } from '../layers/skitourenguru';
-import { PRESETS, THEME_ROUTES, type Preset } from '../layers/presets';
+import { PRESETS, THEME_REPORTS, THEME_ROUTES, type Preset } from '../layers/presets';
 import { SNOW_PRODUCTS, STATION_TYPES, type Legend, type SlfLayers, type SnowProduct, type StationType } from '../layers/slf';
 import { WATER_LAYERS } from '../map';
 import { unofficial } from '../unofficial';
-import type { RouteFilter, SacColourMode } from '../layers/routeFilter';
+import type { RouteColourMode, RouteFilter } from '../layers/routeFilter';
 import type { RouteSpec } from '../layers/storedRoutes';
 import { routeFilterUi, type RouteFilterUi } from './routeFilterUi';
-import { REPORT_SPANS, reportLegend } from '../layers/gipfelbuch';
+import { routeColourLegend, routeOptionsUi, type RouteOptionsUi } from './routeOptions';
+import { REPORT_ACTIVITIES, REPORT_SPANS, reportLegend, type ReportTheme } from '../layers/gipfelbuch';
 import { skitourLegend } from '../layers/skitour';
 import type { CustomLayers } from '../layers/customLayers';
 import { METEO_MODELS, METEO_VARS, type MeteoModel, type MeteoVar } from '../layers/meteoOverlay';
@@ -85,7 +86,7 @@ const SAC_NOTES: Partial<Record<SacDiscipline, string>> = {
 const OVERLAY_NAMES: Record<string, string> = { 'ch-skitouren': 'swisstopo ski routes (map picture)', 'ch-snowshoe': 'swisstopo snowshoe routes (map picture)' };
 /** Notes for map overlays that show the same thing as a line source. */
 const OVERLAY_NOTES: Record<string, string> = {
-  'ch-skitouren': 'swisstopo\'s official ski route map, drawn as a picture: complete and with the route numbers, but the lines cannot be filtered or followed by the planner. Click a route for its details. Same routes as "SAC ski touring" and "Ski routes Switzerland".',
+  'ch-skitouren': 'swisstopo\'s official ski route map, drawn as a picture: complete and with the route numbers, including some routes the line sources lack. A picture: the lines cannot be filtered and the planner does not follow them. Click a route for its details and elevation profile, which can then start a tour.',
   'ch-snowshoe': 'swisstopo\'s official snowshoe route map, drawn as a picture. Same routes as the "Snowshoe routes Switzerland" lines, which can be filtered and followed by the planner.',
 };
 /** SAC route kinds per section. */
@@ -117,7 +118,12 @@ interface FilterItem {
   themes?: readonly MenuTheme[];
   coverage?: BBox;
   isActive: () => boolean;
+  /** Whether the item is offered at all (default: yes). An item that is switched on stays listed either way. */
+  available?: () => boolean;
 }
+
+/** Ready colours for imported layers: distinct on maps and on aerial pictures. */
+const CUSTOM_COLOURS = ['#e11d48', '#ea580c', '#eab308', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#db2777', '#111827', '#ffffff'];
 
 const CORE_SECTIONS = new Set(['base', 'terrain', 'weather', 'custom', 'settings']);
 const ROUTE_SUBSECTIONS = new Set(['ski', 'hiking', 'cycling', 'global']);
@@ -151,7 +157,7 @@ export class Panel {
   private noResultsEl = h('div', { class: 'muted menu-no-results', hidden: true }, 'No layers match your filter.');
   private filterTimer: number | null = null;
   private sacBoxes = new Map<SacDiscipline, HTMLInputElement>();
-  private sacExpands = new Map<SacDiscipline, { toggle: HTMLButtonElement; body: HTMLElement; select: HTMLSelectElement; setEnabled: (on: boolean) => void }>();
+  private sacExpands = new Map<SacDiscipline, RouteOptionsUi>();
   private sacParts: { body: HTMLElement; hint: HTMLElement; ids: SacDiscipline[] }[] = [];
   private reliefScale = 1;
   /** Set by the app: switches the peak labels. */
@@ -168,6 +174,7 @@ export class Panel {
   onSkitour: (on: boolean, days: number, steepOnly: boolean) => void = () => {};
   /** Switches the Skitour.fr reports on with these settings (from a link). */
   showSkitour: (days: number, steepOnly: boolean) => void = () => {};
+  hideSkitour: () => void = () => {};
   fieldObsBox = h('input', { type: 'checkbox', onchange: () => this.onFieldObs(this.fieldObsBox.checked) });
   fieldObsHint = h('div', { class: 'muted' });
   alpineStationsBox = h('input', { type: 'checkbox', onchange: () => this.onAlpineStations(this.alpineStationsBox.checked) });
@@ -491,7 +498,7 @@ export class Panel {
       const regionOk = this.showAllRegions || isSearching || intersectsViewport(item.coverage, view) || active;
 
       if (queryOk && themeOk && !regionOk) hiddenByRegion++;
-      const show = queryOk && themeOk && regionOk;
+      const show = queryOk && themeOk && regionOk && (active || (item.available?.() ?? true));
       item.el.hidden = !show;
 
       if (show) {
@@ -932,6 +939,11 @@ export class Panel {
       skSteep.checked = steepOnly;
       applySkitour();
     };
+    this.hideSkitour = () => {
+      if (!skBox.checked) return;
+      skBox.checked = false;
+      applySkitour();
+    };
     skBox.onchange = applySkitour;
     skDays.onchange = applySkitour;
     skSteep.onchange = applySkitour;
@@ -1103,19 +1115,45 @@ export class Panel {
     }
     for (const rec of custom.layers) {
       const box = h('input', { type: 'checkbox', 'data-custom-id': rec.id, checked: rec.enabled, onchange: () => custom.setEnabled(rec.id, box.checked) });
-      const picker =
-        rec.kind === 'vector' && rec.enabled && !rec.heatmap
-          ? h('input', {
-              type: 'color',
-              class: 'custom-color',
-              value: rec.colour,
-              title: 'Layer colour',
-              oninput: (e: Event) => custom.setColour(rec.id, (e.target as HTMLInputElement).value),
-            })
-          : null;
+      const plain = rec.kind === 'vector' && !rec.heatmap;
+      const picker = plain
+        ? h('input', {
+            type: 'color',
+            class: 'custom-color',
+            value: rec.colour,
+            title: 'Layer colour',
+            oninput: (e: Event) => {
+              custom.setColour(rec.id, (e.target as HTMLInputElement).value);
+              for (const swatch of swatches) swatch.classList.toggle('on', swatch.dataset.colour === rec.colour);
+            },
+          })
+        : null;
+      // A few ready colours beside the free choice.
+      const swatches = plain
+        ? CUSTOM_COLOURS.map((colour) => {
+            const swatch = h('button', {
+              type: 'button',
+              class: `colour-swatch${colour === rec.colour ? ' on' : ''}`,
+              title: colour,
+              'data-colour': colour,
+              onclick: () => {
+                custom.setColour(rec.id, colour);
+                if (picker) picker.value = colour;
+                for (const other of swatches) other.classList.toggle('on', other === swatch);
+              },
+            });
+            swatch.style.background = colour;
+            return swatch;
+          })
+        : [];
       const fitBtn = h('button', { type: 'button', class: 'icon-btn', title: 'Zoom to layer', onclick: () => custom.fit(rec.id) }, '⌖');
       const delBtn = h('button', { type: 'button', class: 'icon-btn', title: 'Remove layer', onclick: () => custom.remove(rec.id) }, '×');
       const extra = h('div', { class: 'row-extra', hidden: !rec.enabled });
+      if (rec.kind === 'vector' && (rec.heatmap || rec.heatCapable)) {
+        const heat = h('input', { type: 'checkbox', checked: Boolean(rec.heatmap), onchange: () => custom.setHeatmap(rec.id, heat.checked) });
+        extra.append(h('label', { class: 'row', title: 'Colour by how many lines run over the same ground; off: one colour of your choice' }, heat, h('span', {}, 'Heat colours')));
+      }
+      if (plain) extra.append(h('div', { class: 'row colour-row' }, h('span', { class: 'muted' }, 'Colour'), ...swatches));
       extra.append(slider(rec.opacity, 0.1, 1, 0.05, (v) => custom.setOpacity(rec.id, v), 'Opacity'));
       if (rec.kind === 'vector') extra.append(slider(rec.width, 1, 8, 0.5, (v) => custom.setWidth(rec.id, v), 'Line width'));
       this.customLayersList.append(
@@ -1353,20 +1391,40 @@ export class Panel {
   private routeHints = new Map<string, HTMLElement>();
 
   private routeRow(spec: RouteSpec, sectionId: string): HTMLElement {
-    const box = h('input', { type: 'checkbox', onchange: () => this.onRoute(spec.id, box.checked) });
+    const box = h('input', {
+      type: 'checkbox',
+      onchange: () => {
+        this.syncRouteOptions(spec.id);
+        this.onRoute(spec.id, box.checked);
+      },
+    });
     this.routeBoxes.set(spec.id, box);
     const hint = h('div', { class: 'muted' });
     this.routeHints.set(spec.id, hint);
     const swatch = h('i', { class: 'swatch' });
     swatch.style.background = spec.colour;
-    const label = h('label', { class: 'row' }, box, swatch, h('span', {}, spec.name), info(`${spec.about ? `${spec.about} ` : ''}${spec.credit}. A copy stored with this site, not updated live; covers ${spec.coverage}. Click a route for details. The route planner follows the lines.`));
+    const label = h('label', { class: 'row' }, box, swatch, h('span', {}, spec.name), info(`${spec.about ? `${spec.about} ` : ''}${spec.credit}. A copy stored with this site, not updated live; covers ${spec.coverage}.${spec.backupFor ? ' Listed while the SAC route portal is switched off (Settings): the portal shows the same routes.' : ''} Click a route for details. The route planner follows the lines.`));
     let el: HTMLElement;
     if (!spec.scale) {
       el = h('div', {}, label, hint);
     } else {
-      const filter = routeFilterUi(spec.scale, null, spec.up({}) === undefined ? 'Height gain measured along the line on the map (takes a moment for many routes)' : 'Height gain as listed by the source', (value) => this.onRouteFilter(spec.id, value));
+      // Declared first: the filter reports its state while it is being built.
+      let options: RouteOptionsUi | undefined = undefined;
+      const filter = routeFilterUi(
+        spec.scale,
+        null,
+        spec.up({}) === undefined ? 'Height gain measured along the line on the map (takes a moment for many routes)' : 'Height gain as listed by the source',
+        (value) => this.onRouteFilter(spec.id, value),
+        (active) => options?.filterChanged(active), // also called while the filter is being built, before the fold exists
+      );
+      options = routeOptionsUi(filter, 'default', false, (mode) => {
+        this.routeColours.set(spec.id, mode);
+        this.syncRouteOptions(spec.id);
+        this.onRouteColour(spec.id, mode);
+      });
       this.filterUis.set(spec.id, filter);
-      el = h('div', {}, h('div', { class: 'filter-row' }, label, filter.toggle), filter.body, hint);
+      this.routeOptions.set(spec.id, options);
+      el = h('div', {}, h('div', { class: 'filter-row' }, label, options.toggle), options.body, hint);
     }
     return this.registerItem({
       el,
@@ -1375,14 +1433,39 @@ export class Panel {
       themes: spec.themes,
       coverage: spec.bounds,
       isActive: () => box.checked,
+      // The SAC portal shows the same routes and more: its stand-in is listed only while the portal is off.
+      available: () => !(spec.backupFor && unofficial.enabled),
     });
+  }
+
+  onRouteColour: (id: string, mode: RouteColourMode) => void = () => {};
+  private routeOptions = new Map<string, RouteOptionsUi>();
+  private routeColours = new Map<string, RouteColourMode>();
+
+  /** The options fold and the legend of a stored route collection follow its switch and its colouring. */
+  private syncRouteOptions(id: string): void {
+    const on = Boolean(this.routeBoxes.get(id)?.checked);
+    const spec = this.routes.find((r) => r.id === id);
+    const mode = this.routeColours.get(id) ?? 'default';
+    this.routeOptions.get(id)?.setEnabled(on);
+    this.setLegend(`route-colour-${id}`, on && spec?.scale ? routeColourLegend(spec.name, mode, spec.scale) : null);
   }
 
   /** Shows a stored route collection as switched on or off (set elsewhere: page address, preset). */
   showRoute(id: string, on: boolean): void {
     const box = this.routeBoxes.get(id);
     if (box) box.checked = on;
+    this.syncRouteOptions(id);
     this.countActive();
+    // A stand-in for the SAC portal is listed only while it is on.
+    if (this.routes.find((r) => r.id === id)?.backupFor) this.applyFilters();
+  }
+
+  /** Shows how a stored route collection is coloured (set elsewhere: page address, preset). */
+  showRouteColour(id: string, mode: RouteColourMode): void {
+    this.routeColours.set(id, mode);
+    this.routeOptions.get(id)?.setColour(mode);
+    this.syncRouteOptions(id);
   }
 
   showRouteHint(id: string, hint: string | null): void {
@@ -1434,7 +1517,8 @@ export class Panel {
 
   // ── Condition reports (gipfelbuch.ch) ──
 
-  onReports: (on: boolean, days: number) => void = () => {};
+  onReports: (on: boolean, days: number, activity: ReportTheme | '') => void = () => {};
+  private reportActivities: HTMLSelectElement[] = [];
   private reportBoxes: HTMLInputElement[] = [];
   private reportSpans: HTMLSelectElement[] = [];
   private reportHints: HTMLElement[] = [];
@@ -1443,13 +1527,15 @@ export class Panel {
   /** Like the hut switch, this appears under several topics and the copies stay in step. */
   private reportRow(): HTMLElement[] {
     const change = () => {
-      this.showReports(box.checked, Number(span.value));
-      this.onReports(box.checked, Number(span.value));
+      this.themeOwned.delete('p:reports'); // set by hand: no longer the theme buttons' to switch off
+      this.setReports(box.checked, Number(span.value), activity.value as ReportTheme | '');
     };
     const box = h('input', { type: 'checkbox', 'data-shared': 'reports', onchange: change });
     const span = h('select', { title: 'Show reports since', onchange: change }, ...REPORT_SPANS.map((s) => h('option', { value: String(s.days), selected: s.days === 7 }, s.name)));
     const hint = h('div', { class: 'muted' });
-    const extra = h('div', { class: 'row-extra report-options', hidden: true }, h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Since'), span), hint);
+    const activity = h('select', { title: 'Show reports of this kind of tour', onchange: change }, ...REPORT_ACTIVITIES.map((a) => h('option', { value: a.id }, a.name)));
+    const extra = h('div', { class: 'row-extra report-options', hidden: true }, h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Since'), span), h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Show'), activity), hint);
+    this.reportActivities.push(activity);
     this.reportBoxes.push(box);
     this.reportSpans.push(span);
     this.reportHints.push(hint);
@@ -1468,9 +1554,20 @@ export class Panel {
     ];
   }
 
-  showReports(on: boolean, days?: number): void {
+  /** Switches the condition reports and tells the app. */
+  private setReports(on: boolean, days: number, activity: ReportTheme | ''): void {
+    this.showReports(on, days, activity);
+    this.onReports(on, days, activity);
+  }
+
+  private get reportsOn(): boolean {
+    return Boolean(this.reportBoxes[0]?.checked);
+  }
+
+  showReports(on: boolean, days?: number, activity?: ReportTheme | ''): void {
     for (const box of this.reportBoxes) box.checked = on;
     if (days) for (const span of this.reportSpans) span.value = String(days);
+    if (activity !== undefined) for (const select of this.reportActivities) select.value = activity;
     for (const extra of this.reportExtras) extra.hidden = !on;
     this.setLegend('reports', on ? reportLegend() : null);
     this.countActive();
@@ -1546,60 +1643,26 @@ export class Panel {
           label.style.setProperty('--item-theme', discipline.colour);
           return [label];
         }
-        const filter = routeFilterUi(discipline.scale, this.sac.filters.get(id) ?? null, 'Height gain measured along the line on the map (takes a moment for many routes)', (value) => {
-          this.sac.setFilter(id, value);
+        // Declared first: the filter reports its state while it is being built.
+        let options: RouteOptionsUi | undefined = undefined;
+        const filter = routeFilterUi(
+          discipline.scale,
+          this.sac.filters.get(id) ?? null,
+          'Height gain measured along the line on the map (takes a moment for many routes)',
+          (value) => {
+            this.sac.setFilter(id, value);
+            this.onStateChange();
+          },
+          (active) => options?.filterChanged(active), // also called while the filter is being built, before the fold exists
+        );
+        options = routeOptionsUi(filter, this.sac.colourModes.get(id) ?? 'default', this.sac.enabled.has(id), (mode) => {
+          this.sac.setColourMode(id, mode);
           this.onStateChange();
         });
+        options.filterChanged(Boolean(this.sac.filters.get(id)));
         this.filterUis.set(id, filter);
-        const currentMode = this.sac.colourModes.get(id) ?? 'default';
-        const colourSelect = h(
-          'select',
-          {
-            title: 'How these SAC routes are coloured on the map',
-            onchange: () => {
-              const mode = colourSelect.value as SacColourMode;
-              this.sac.setColourMode(id, mode);
-              expandToggle.classList.toggle('on', mode !== 'default');
-              this.onStateChange();
-            },
-          },
-          h('option', { value: 'default' }, 'Default'),
-          h('option', { value: 'difficulty' }, 'Difficulty'),
-          h('option', { value: 'elevation' }, 'Max elevation'),
-          h('option', { value: 'ascent' }, 'Ascent'),
-        );
-        colourSelect.value = currentMode;
-        let expanded = currentMode !== 'default';
-        const optionsBody = h('div', { class: 'sac-options', hidden: !this.sac.enabled.has(id) || !expanded }, h('span', { class: 'muted' }, 'Colour'), colourSelect);
-        const expandToggle = h(
-          'button',
-          {
-            type: 'button',
-            class: `sac-expand${currentMode !== 'default' ? ' on' : ''}`,
-            title: 'Route colouring options',
-            hidden: !this.sac.enabled.has(id),
-            onclick: () => {
-              expanded = !expanded;
-              expandToggle.textContent = expanded ? '▾' : '▸';
-              optionsBody.hidden = !expanded;
-            },
-          },
-          expanded ? '▾' : '▸',
-        );
-        const setEnabled = (on: boolean) => {
-          expandToggle.hidden = !on;
-          if (!on) {
-            expanded = false;
-            expandToggle.textContent = '▸';
-            optionsBody.hidden = true;
-          } else if (colourSelect.value !== 'default') {
-            expanded = true;
-            expandToggle.textContent = '▾';
-            optionsBody.hidden = false;
-          }
-        };
-        this.sacExpands.set(id, { toggle: expandToggle, body: optionsBody, select: colourSelect, setEnabled });
-        const rowWrap = h('div', { class: 'themed-item' }, h('div', { class: 'filter-row' }, label, expandToggle, filter.toggle), optionsBody, filter.body);
+        this.sacExpands.set(id, options);
+        const rowWrap = h('div', { class: 'themed-item' }, h('div', { class: 'filter-row' }, label, options.toggle), options.body);
         rowWrap.style.setProperty('--item-theme', discipline.colour);
         return [rowWrap];
       });
@@ -1634,9 +1697,7 @@ export class Panel {
       box.checked = on;
       const exp = this.sacExpands.get(id);
       if (exp) {
-        const mode = this.sac.colourModes.get(id) ?? 'default';
-        exp.select.value = mode;
-        exp.toggle.classList.toggle('on', mode !== 'default');
+        exp.setColour(this.sac.colourModes.get(id) ?? 'default');
         exp.setEnabled(on);
       }
     }
@@ -1683,6 +1744,7 @@ export class Panel {
       for (const id of wanted.routes ?? []) {
         const spec = this.routes.find((r) => r.id === id);
         if (!spec || this.routeBoxes.get(id)?.checked || !intersectsViewport(spec.bounds, view)) continue;
+        if (spec.backupFor && unofficial.enabled) continue; // the SAC portal's routes come on instead
         this.themeOwned.add(`r:${id}`);
         this.showRoute(id, true);
         this.onRoute(id, true);
@@ -1710,9 +1772,43 @@ export class Panel {
         if (release(`s:${d}`, others.some((o) => o.sac?.includes(d)))) this.sac.setDiscipline(d, false);
       }
     }
+    let seen = null;
+    try {
+      seen = groundBounds(this.map, 120);
+    } catch {
+      seen = null;
+    }
+    this.syncThemeReports(seen);
     this.syncSac();
     this.applyFilters();
     this.onStateChange();
+  }
+
+  /**
+   * Condition reports of one kind of tour for the region in view: gipfelbuch.ch around
+   * Switzerland, and for snow also Skitour.fr in the French Alps and Pyrenees. null: both off.
+   */
+  private setRegionalReports(activity: ReportTheme | '' | null, view: ReturnType<typeof groundBounds> | null): void {
+    const swiss = activity !== null && intersectsViewport(REGION.CH, view, 0);
+    const french = (activity === 'snow' || activity === '') && intersectsViewport(REGION.FR_ALPS_PYR, view, 0);
+    this.setReports(swiss, Number(this.reportSpans[0]?.value) || 7, activity ?? '');
+    if (french) this.showSkitour(7, false);
+    else this.hideSkitour();
+  }
+
+  /** The reports the pressed theme buttons ask for: their kind of tour, all kinds for several, none if no theme has reports. */
+  private syncThemeReports(view: ReturnType<typeof groundBounds> | null): void {
+    const wanted = new Set([...this.activeThemes].map((t) => THEME_REPORTS[t]).filter((a): a is ReportTheme => Boolean(a)));
+    const owned = this.themeOwned.has('p:reports');
+    if (!wanted.size) {
+      if (owned) this.setRegionalReports(null, view);
+      this.themeOwned.delete('p:reports');
+      return;
+    }
+    // Reports switched on by hand are left as they were set.
+    if (this.reportsOn && !owned) return;
+    this.setRegionalReports(wanted.size === 1 ? [...wanted][0] : '', view);
+    this.themeOwned.add('p:reports');
   }
 
   // ── Presets ──
@@ -1773,16 +1869,26 @@ export class Panel {
     }
     for (const d of [...this.sac.colourModes.keys()]) this.sac.setColourMode(d, 'default');
     for (const spec of this.routes) {
-      const on = preset.routes?.includes(spec.id) ?? false;
+      // With the SAC portal on, its kind of route stands for the stored copy of the same routes.
+      const on = (preset.routes?.includes(spec.id) ?? false) && !(spec.backupFor && unofficial.enabled);
       this.showRoute(spec.id, on);
       this.onRoute(spec.id, on);
       this.onRouteFilter(spec.id, null);
       this.showRouteFilter(spec.id, null);
+      this.onRouteColour(spec.id, 'default');
+      this.showRouteColour(spec.id, 'default');
     }
     this.showHuts(Boolean(preset.huts));
     this.onHuts(Boolean(preset.huts));
-    this.showReports(false);
-    this.onReports(false, Number(this.reportSpans[0]?.value) || 7);
+    // Condition reports of whichever region is in view (both near the border).
+    let view = null;
+    try {
+      view = groundBounds(this.map, 120);
+    } catch {
+      view = null;
+    }
+    this.themeOwned.clear();
+    this.setRegionalReports(preset.reports ?? null, view);
     if (this.weatherBox.checked !== Boolean(preset.weather)) {
       this.weatherBox.checked = Boolean(preset.weather);
       this.onWeather(this.weatherBox.checked);

@@ -59,7 +59,7 @@ const LAYER_META: Record<string, LayerMeta> = {
   'ch-hiking': { text: 'Official Swiss hiking trail network: yellow (hiking), red-white (mountain T2–T3), blue-white (alpine T4–T6).', links: [SWISSTOPO_LINK, SCHWEIZMOBIL_LINK] },
   'ch-winter-hiking': { text: 'Marked and groomed winter hiking trails across Switzerland (ASTRA / SchweizMobil).', links: [SCHWEIZMOBIL_LINK, SWISSTOPO_LINK] },
   'ch-hiking-closures': { text: 'Live official hiking trail closures, landslides, construction detours and seasonal restrictions in Switzerland.', links: [SCHWEIZMOBIL_LINK] },
-  'ch-skitouren': { text: 'Official swisstopo/SAC ski touring routes drawn as a raster map layer (with route numbers). Click a route for details.', links: [SWISSTOPO_LINK, { label: 'SAC Portal', href: 'https://www.sac-cas.ch' }] },
+  'ch-skitouren': { text: 'Official swisstopo/SAC ski touring routes drawn as a map picture (with route numbers). The planner does not follow these lines; click a route for its details and elevation profile.', links: [SWISSTOPO_LINK, { label: 'SAC Portal', href: 'https://www.sac-cas.ch' }] },
   'ch-snowshoe': { text: 'Official swisstopo/SAC snowshoe routes drawn as a raster map layer.', links: [SWISSTOPO_LINK] },
   'ch-wanderland': { text: 'Official national, regional and local SchweizMobil Hiking in Switzerland signposted routes.', links: [SCHWEIZMOBIL_LINK] },
   'ch-veloland': { text: 'Official SchweizMobil Cycling in Switzerland signposted routes.', links: [SCHWEIZMOBIL_LINK] },

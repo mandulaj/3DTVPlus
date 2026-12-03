@@ -10,7 +10,11 @@ export interface RouteFilterUi {
   set(filter: RouteFilter | null): void;
 }
 
-export function routeFilterUi(scale: Scale, initial: RouteFilter | null, climbNote: string, onChange: (filter: RouteFilter | null) => void): RouteFilterUi {
+/**
+ * `shown`, when given, makes the controls part of a larger fold: they are always visible (the
+ * fold decides) and it is told whether a filter is set.
+ */
+export function routeFilterUi(scale: Scale, initial: RouteFilter | null, climbNote: string, onChange: (filter: RouteFilter | null) => void, shown?: (active: boolean) => void): RouteFilterUi {
   const grades = SCALES[scale];
   const gradeSelect = (label: string) =>
     h('select', { title: label, 'aria-label': label, onchange: () => changed() }, h('option', { value: '' }, 'any'), ...grades.map((grade, index) => h('option', { value: String(index) }, grade)));
@@ -52,7 +56,8 @@ export function routeFilterUi(scale: Scale, initial: RouteFilter | null, climbNo
   function show(): void {
     const active = isActive(read());
     toggle.classList.toggle('on', active);
-    body.hidden = !open && !active;
+    body.hidden = !shown && !open && !active;
+    shown?.(active);
     clear.hidden = !active;
   }
   function changed(): void {

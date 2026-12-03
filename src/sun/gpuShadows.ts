@@ -1,20 +1,24 @@
-// Real-time 60 fps WebGL2 GPU terrain shadow ray-marcher draped onto MapLibre's 3D terrain
-// via a CanvasSource. Stitches visible Mapterhorn DEM tiles (+ 35% outer ridge margin) into a
-// 1024x1024 GPU texture on moveend, then ray-marches cast shadows & alpenglow in ~1-2 ms on
-// every sun-slider move with zero CPU pixel loops and zero tile flashing.
+// Live shadows on the GPU: the terrain around the view is stitched into two elevation textures
+// (3×3 tiles at the view's detail, and 3×3 tiles eight times as wide for distant ridges), and a
+// shader marches every pixel's ray toward the sun through them. One frame takes a few
+// milliseconds, so the picture follows the time slider as it moves. The result is draped on the
+// terrain through a CanvasSource. The light itself is the shared model in light.ts.
 import type * as maplibregl from 'maplibre-gl';
 import type { CanvasSource } from 'maplibre-gl';
 import * as SunCalc from 'suncalc';
 import { DEM_TILES, SLOT } from '../map';
 import { groundBounds } from '../viewport';
+import { LIGHT, LIGHT_GLSL } from './light';
 
 const SOURCE_ID = 'sun-shadow-gpu';
 const LAYER_ID = 'sun-shadow-gpu';
-const DEM_SIZE = 1536; // exact 3×512 px native Terrarium tiles (no RGB downscaling corruption)
-const OUT_SIZE = 1024; // 1024×1024 shadow output for fast ray-march & CanvasSource upload
-const MARGIN_RATIO = 0.28; // outer ridge margin on each side of the viewport
-const UV_MIN = MARGIN_RATIO / (1 + 2 * MARGIN_RATIO);
-const UV_MAX = 1 - UV_MIN;
+const TILE = 512;
+const ACROSS = 3; // tiles along each side of a block
+const DEM_SIZE = ACROSS * TILE; // tiles are copied 1:1 (scaling would corrupt the packed heights)
+const OUT_SIZE = 1024;
+const MIN_Z = 4;
+const MAX_Z = 12; // elevation tiles exist everywhere up to here
+const COARSER = 3; // zoom levels between the two blocks
 const RAD = Math.PI / 180;
 const CIRCUMFERENCE = 40075016.686;
 const BITMAP_CACHE_LIMIT = 96;
@@ -40,114 +44,145 @@ precision highp float;
 in vec2 v_uv;
 out vec4 fragColor;
 
-uniform sampler2D u_dem;
-uniform float u_uvMin;
-uniform float u_uvMax;
-uniform vec2 u_sunDirUv;   // unit vector toward sun in DEM UV (+x east, +y south)
-uniform float u_sunAlt;    // radians
-uniform float u_metresPerUv;
-uniform float u_demSize;
-uniform float u_golden;    // 0 = full day, 1 = sunrise/sunset alpenglow
+uniform sampler2D u_dem;    // the block in view
+uniform sampler2D u_far;    // the wider block around it
+uniform vec2 u_farScale;    // u_dem uv → u_far uv
+uniform vec2 u_farOffset;
+uniform vec4 u_alt;         // sun altitude (radians) at the block's corners: NW, NE, SW, SE
+uniform vec4 u_dirX;        // unit vector toward the sun there (+x east, +y south)
+uniform vec4 u_dirY;
+uniform float u_mercY0;     // Mercator y (0–1) of the block's north edge
+uniform float u_span;       // the block's width as a share of the world
+uniform float u_maxH;       // highest ground in both blocks, metres
 
 const float EARTH_R = 6371008.0;
-const float PENUMBRA = 0.0085; // softened sun half-width for smooth shadow edges
-
-float decodeTerrarium(vec3 rgb) {
+const float CIRCUMFERENCE = 40075016.686;
+const float PENUMBRA = 0.0061; // tangent of the sun's half-width, slightly softened
+const float SIZE = ${DEM_SIZE}.0;
+const float TEXEL = 1.0 / SIZE;
+${LIGHT_GLSL}
+float decode(vec3 rgb) {
   return (rgb.r * 256.0 + rgb.g + rgb.b / 256.0) * 255.0 - 32768.0;
 }
 
-// Exact bilinear interpolation of decoded Terrarium heights (no float-texture linear filter required).
-float sampleH(vec2 uv) {
-  vec2 p = uv * u_demSize - 0.5;
+// Heights are packed into colour: they are unpacked first and blended after.
+float heightAt(vec2 uv) {
+  vec2 p = uv * SIZE - 0.5;
   vec2 i0 = floor(p);
-  vec2 f = clamp(p - i0, 0.0, 1.0);
-  vec2 inv = vec2(1.0 / u_demSize);
-  vec2 base = (i0 + 0.5) * inv;
-  float h00 = decodeTerrarium(texture(u_dem, base).rgb);
-  float h10 = decodeTerrarium(texture(u_dem, base + vec2(inv.x, 0.0)).rgb);
-  float h01 = decodeTerrarium(texture(u_dem, base + vec2(0.0, inv.y)).rgb);
-  float h11 = decodeTerrarium(texture(u_dem, base + inv).rgb);
+  vec2 f = p - i0;
+  vec2 base = (i0 + 0.5) * TEXEL;
+  float h00 = decode(texture(u_dem, base).rgb);
+  float h10 = decode(texture(u_dem, base + vec2(TEXEL, 0.0)).rgb);
+  float h01 = decode(texture(u_dem, base + vec2(0.0, TEXEL)).rgb);
+  float h11 = decode(texture(u_dem, base + vec2(TEXEL)).rgb);
   return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
 }
 
+float corners(vec4 v, vec2 uv) {
+  return mix(mix(v.x, v.y, uv.x), mix(v.z, v.w, uv.x), uv.y);
+}
+
 void main() {
-  float altDeg = u_sunAlt * 57.29578;
-
-  // Shadow colour: cool blue-slate by day, slightly warmer indigo at golden hour / dusk, deep navy at night.
-  float dusk = clamp(-altDeg / 5.0, 0.0, 1.0);
-  vec3 dayShadow = mix(vec3(12.0, 18.0, 44.0), vec3(20.0, 22.0, 58.0), u_golden) / 255.0;
-  vec3 nightShadow = vec3(8.0, 12.0, 32.0) / 255.0;
-  vec3 shadowCol = mix(dayShadow, nightShadow, dusk);
-
-  // Full night (well past civil dusk/dawn): skip ray-march.
-  if (altDeg < -5.5) {
-    fragColor = vec4(shadowCol, 1.0);
+  vec2 uv = v_uv;
+  float alt = corners(u_alt, uv);
+  float altDeg = alt * 57.29578;
+  if (altDeg < -9.5) {
+    fragColor = shadeLight(altDeg, 1.0, 0.0, 0.0);
     return;
   }
+  vec2 dir = normalize(vec2(corners(u_dirX, uv), corners(u_dirY, uv)));
+  // Metres across the block at this latitude.
+  float metresPerUv = u_span * CIRCUMFERENCE / cosh(3.14159265 * (1.0 - 2.0 * (u_mercY0 + uv.y * u_span)));
+  float cell = metresPerUv * TEXEL;
 
-  vec2 uv = mix(vec2(u_uvMin), vec2(u_uvMax), v_uv);
-  float texel = 1.0 / u_demSize;
-  float cellM = u_metresPerUv * texel;
+  float h0 = heightAt(uv);
+  float dzdx = (heightAt(uv + vec2(TEXEL, 0.0)) - heightAt(uv - vec2(TEXEL, 0.0))) / (2.0 * cell);
+  float dzdy = (heightAt(uv + vec2(0.0, TEXEL)) - heightAt(uv - vec2(0.0, TEXEL))) / (2.0 * cell);
 
-  float h0 = sampleH(uv);
-  float hE = sampleH(uv + vec2(texel, 0.0));
-  float hW = sampleH(uv - vec2(texel, 0.0));
-  float hS = sampleH(uv + vec2(0.0, texel));
-  float hN = sampleH(uv - vec2(0.0, texel));
+  // The sun sets later on high ground: hidden once below this point's own horizon.
+  float dip = sqrt(2.0 * max(h0, 0.0) / EARTH_R);
+  float hidden = 1.0 - smoothstep(-0.010, 0.002, alt + dip);
 
-  float dzdx = (hE - hW) / (2.0 * cellM);
-  float dzdy = (hS - hN) / (2.0 * cellM); // +y is south
-
-  // Geometric horizon dip: 0° at sea level, ~2° at 4000m.
-  // Strictly 0 shadow penalty while sun is above this point's horizon; smooth roll-off once it sets below it.
-  float dip = sqrt(max(0.0, 2.0 * max(h0, 0.0) / EARTH_R));
-  float aboveHorizon = smoothstep(-0.010, 0.002, u_sunAlt + dip);
-
-  // Pure ray-marched cast shadows across the stitched DEM (+ margin).
-  float tanLow = tan(u_sunAlt) - PENUMBRA;
-  float castS = 1.0 - aboveHorizon;
-  if (castS < 0.995) {
-    float stepUv = texel * 1.15;
-    for (int i = 0; i < 64; i++) {
-      vec2 p = uv + u_sunDirUv * stepUv;
-      if (p.x <= 0.002 || p.x >= 0.998 || p.y <= 0.002 || p.y >= 0.998) break;
-      float distM = stepUv * u_metresPerUv;
-      float hRay = h0 + distM * tanLow + (distM * distM) / (2.0 * EARTH_R);
-      float hs = sampleH(p);
-      if (hs > hRay) {
-        float occ = clamp((hs - hRay) / (2.0 * PENUMBRA * distM + 1.0), 0.0, 1.0);
-        castS = max(castS, occ);
-        if (castS > 0.995) break;
+  if (hidden < 0.995) {
+    float tanLow = tan(alt) - PENUMBRA;
+    float d = TEXEL; // distance along the ray, in uv of the block
+    for (int i = 0; i < 132; i++) {
+      vec2 p = uv + dir * d;
+      float metres = d * metresPerUv;
+      float ray = h0 + metres * tanLow + metres * metres / (2.0 * EARTH_R);
+      if (ray > u_maxH) break;
+      bool near = p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0;
+      float ground;
+      float stride = TEXEL;
+      if (near) {
+        ground = decode(texture(u_dem, p).rgb);
+      } else {
+        vec2 q = p * u_farScale + u_farOffset;
+        if (q.x <= 0.0 || q.x >= 1.0 || q.y <= 0.0 || q.y >= 1.0) break;
+        ground = decode(texture(u_far, q).rgb);
+        stride = TEXEL / u_farScale.x;
       }
-      stepUv *= 1.095;
+      if (ground > ray) {
+        hidden = max(hidden, clamp((ground - ray) / (2.0 * PENUMBRA * metres + 0.01), 0.0, 1.0));
+        if (hidden > 0.995) break;
+      }
+      // Cell by cell near the pixel, then in steps that grow with the distance.
+      d += max(stride, d * 0.06);
     }
   }
-  castS = castS * castS * (3.0 - 2.0 * castS);
+  hidden = hidden * hidden * (3.0 - 2.0 * hidden);
 
-  // Smooth slope self-shading (matches shadow.worker.ts — no hard if/else seams).
-  float cosAlt = cos(u_sunAlt);
-  vec3 sunVec = vec3(u_sunDirUv.x * cosAlt, u_sunDirUv.y * cosAlt, sin(u_sunAlt));
   vec3 normal = normalize(vec3(-dzdx, -dzdy, 1.0));
-  float inc = dot(normal, sunVec);
-  float facing = clamp(inc / 0.38, 0.0, 1.0);
-  facing = facing * facing * (3.0 - 2.0 * facing);
-
-  float dark = castS + (1.0 - castS) * (1.0 - facing) * 0.52;
-
-  // Subtle warm alpenglow ONLY on sunlit faces near sunrise/sunset, smoothly fading to 0 once below horizon.
-  float deepRed = clamp(1.0 - max(altDeg, 0.0) / 4.5, 0.0, 1.0);
-  vec3 goldCol = mix(vec3(255.0, 236.0, 198.0), vec3(255.0, 162.0, 74.0), u_golden);
-  vec3 litCol = mix(goldCol, vec3(235.0, 92.0, 48.0), deepRed) / 255.0;
-  float warmth = mix(0.03, 0.20, u_golden) * aboveHorizon;
-  float warm = (1.0 - dark) * warmth * (0.65 + 0.35 * facing);
-
-  float alpha = clamp(dark + warm, 0.0, 1.0);
-  vec3 col = (shadowCol * dark + litCol * warm);
-  fragColor = vec4(col, alpha);
+  vec3 toSun = vec3(dir * cos(alt), sin(alt));
+  vec3 toSky = vec3(dir * ${Math.cos(LIGHT.skyHeight * RAD).toFixed(5)}, ${Math.sin(LIGHT.skyHeight * RAD).toFixed(5)});
+  fragColor = shadeLight(altDeg, hidden, dot(normal, toSun), dot(normal, toSky));
 }
 `;
 
 type Quad = [[number, number], [number, number], [number, number], [number, number]];
+
+/** A block of 3×3 elevation tiles. */
+interface Block {
+  z: number;
+  x: number; // first tile column (may lie outside 0…2^z−1: wraps around the date line)
+  y: number;
+}
+
+interface Region {
+  key: string;
+  near: Block;
+  far: Block;
+  maxHeight: number;
+}
+
+/** The block of tiles that holds a view: at the finest zoom at which three tiles span it. */
+export function blockFor(view: { west: number; south: number; east: number; north: number }): Block {
+  const mx0 = lngToMercX(view.west);
+  const mx1 = lngToMercX(view.east);
+  const my0 = latToMercY(Math.min(85, view.north));
+  const my1 = latToMercY(Math.max(-85, view.south));
+  for (let z = MAX_Z; z > MIN_Z; z--) {
+    const n = 2 ** z;
+    const x0 = Math.floor(mx0 * n);
+    const x1 = Math.floor(mx1 * n);
+    const y0 = Math.floor(my0 * n);
+    const y1 = Math.floor(my1 * n);
+    if (x1 - x0 >= ACROSS || y1 - y0 >= ACROSS) continue;
+    // Spare tiles go to both sides: one each for a view inside one tile, else to the side the view leans to.
+    const lead = (first: number, last: number, middle: number) => (last - first === 2 ? first : last === first ? first - 1 : middle * n - first < 1 ? first - 1 : first);
+    return { z, x: lead(x0, x1, (mx0 + mx1) / 2), y: Math.max(0, Math.min(n - ACROSS, lead(y0, y1, (my0 + my1) / 2))) };
+  }
+  const n = 2 ** MIN_Z;
+  return { z: MIN_Z, x: Math.floor(((mx0 + mx1) / 2) * n) - 1, y: Math.max(0, Math.min(n - ACROSS, Math.floor(((my0 + my1) / 2) * n) - 1)) };
+}
+
+/** The wider block around a block, for ridges beyond it. */
+export function farBlock(near: Block): Block {
+  const z = Math.max(2, near.z - COARSER);
+  const scale = 2 ** (z - near.z);
+  const n = 2 ** z;
+  return { z, x: Math.floor((near.x + ACROSS / 2) * scale) - 1, y: Math.max(0, Math.min(n - ACROSS, Math.floor((near.y + ACROSS / 2) * scale) - 1)) };
+}
 
 export class GpuShadows {
   readonly supported: boolean;
@@ -155,18 +190,20 @@ export class GpuShadows {
   private gl: WebGL2RenderingContext | null = null;
   private program: WebGLProgram | null = null;
   private vao: WebGLVertexArrayObject | null = null;
-  private demTex: WebGLTexture | null = null;
+  private nearTex: WebGLTexture | null = null;
+  private farTex: WebGLTexture | null = null;
   private demCanvas: HTMLCanvasElement;
   private demCtx: CanvasRenderingContext2D;
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
 
   private bitmaps = new Map<string, Promise<ImageBitmap | null>>();
-  private region: { coords: Quad; centerLat: number; centerLng: number; outerSpan: number; key: string } | null = null;
-  private demToken = 0;
-  private pauseRaf = 0;
+  private region: Region | null = null;
+  private loading: { key: string; done: Promise<boolean> } | null = null;
   private mounted = false;
+  private visible = false;
+  private pauseHandler: (() => void) | null = null;
   private lastTime = new Date();
-  private opacity = 0.75;
+  private opacity: unknown = 0.75;
 
   constructor(private map: maplibregl.Map) {
     this.canvas = document.createElement('canvas');
@@ -175,7 +212,7 @@ export class GpuShadows {
     this.demCanvas = document.createElement('canvas');
     this.demCanvas.width = DEM_SIZE;
     this.demCanvas.height = DEM_SIZE;
-    this.demCtx = this.demCanvas.getContext('2d')!;
+    this.demCtx = this.demCanvas.getContext('2d', { willReadFrequently: true })!;
 
     const gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
     this.supported = Boolean(gl && this.initGl(gl));
@@ -220,150 +257,159 @@ export class GpuShadows {
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.vao = vao;
 
-    const tex = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    this.demTex = tex;
+    const texture = () => {
+      const tex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      // Heights are packed into colour: blending neighbouring texels would corrupt them.
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return tex;
+    };
+    this.nearTex = texture();
+    this.farTex = texture();
 
-    for (const name of ['u_dem', 'u_uvMin', 'u_uvMax', 'u_sunDirUv', 'u_sunAlt', 'u_metresPerUv', 'u_demSize', 'u_golden']) {
+    for (const name of ['u_dem', 'u_far', 'u_farScale', 'u_farOffset', 'u_alt', 'u_dirX', 'u_dirY', 'u_mercY0', 'u_span', 'u_maxH']) {
       this.uniforms[name] = gl.getUniformLocation(prog, name);
     }
     return true;
   }
 
-  private visible = false;
-  private pauseHandler: (() => void) | null = null;
-
-  get hasRegion(): boolean {
-    return this.region !== null;
+  private viewBlock(): Block {
+    return blockFor(groundBounds(this.map, 45));
   }
 
-  /** Marks the cached viewport DEM stale so the next update re-stitches. */
-  invalidate(): void {
-    this.region = null;
+  /** Whether the terrain held is the one for the current view: a frame can be drawn at once. */
+  get ready(): boolean {
+    if (!this.region) return false;
+    const block = this.viewBlock();
+    return this.region.key === `${block.z}:${block.x}:${block.y}`;
+  }
+
+  get shown(): boolean {
+    return this.visible;
   }
 
   setVisible(on: boolean): void {
-    if (!this.supported) return;
-    if (this.visible === on && this.map.getLayer(LAYER_ID)) return;
+    if (!this.supported || this.visible === on) return;
     this.visible = on;
-    if (this.map.getLayer(LAYER_ID)) {
-      this.map.setLayoutProperty(LAYER_ID, 'visibility', on ? 'visible' : 'none');
-    }
+    if (this.map.getLayer(LAYER_ID)) this.map.setLayoutProperty(LAYER_ID, 'visibility', on ? 'visible' : 'none');
     if (!on) {
       this.cancelPause();
       (this.map.getSource(SOURCE_ID) as CanvasSource | undefined)?.pause();
-    }
+    } else this.render(this.lastTime);
   }
 
-  setOpacity(opacity: number): void {
-    if (this.opacity === opacity) return;
+  /** A number or a zoom expression, as for the layer of shadow tiles. */
+  setOpacity(opacity: unknown): void {
     this.opacity = opacity;
-    if (this.map.getLayer(LAYER_ID)) {
-      this.map.setPaintProperty(LAYER_ID, 'raster-opacity', opacity);
-    }
+    if (this.map.getLayer(LAYER_ID)) this.map.setPaintProperty(LAYER_ID, 'raster-opacity', opacity as never);
   }
 
   private cancelPause(): void {
-    cancelAnimationFrame(this.pauseRaf);
     if (this.pauseHandler) {
       this.map.off('render', this.pauseHandler);
       this.pauseHandler = null;
     }
   }
 
-  /** Re-stitch DEM texture for the current viewport and immediately render shadows for `time`. */
-  async updateViewport(time: Date): Promise<boolean> {
+  /** Reads the nine tiles of a block into a texture; returns the highest ground in it. */
+  private async stitch(block: Block, texture: WebGLTexture | null, live: () => boolean): Promise<number | null> {
+    const n = 2 ** block.z;
+    const tiles: { col: number; row: number; bmp: Promise<ImageBitmap | null> }[] = [];
+    for (let col = 0; col < ACROSS; col++) {
+      for (let row = 0; row < ACROSS; row++) {
+        const y = block.y + row;
+        tiles.push({ col, row, bmp: y < 0 || y >= n ? Promise.resolve(null) : this.fetchBitmap(block.z, (((block.x + col) % n) + n) % n, y) });
+      }
+    }
+    const loaded = await Promise.all(tiles.map((t) => t.bmp));
+    if (!live() || !this.gl) return null;
+    const ctx = this.demCtx;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = 'rgb(128, 0, 0)'; // sea level where a tile is missing
+    ctx.fillRect(0, 0, DEM_SIZE, DEM_SIZE);
+    loaded.forEach((bmp, i) => {
+      if (bmp && bmp.width) ctx.drawImage(bmp, tiles[i].col * TILE, tiles[i].row * TILE, TILE, TILE);
+    });
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.demCanvas);
+    // Highest ground, from every fourth cell: rays above it need not be followed.
+    const pixels = ctx.getImageData(0, 0, DEM_SIZE, DEM_SIZE).data;
+    let top = 0;
+    for (let row = 0; row < DEM_SIZE; row += 4) {
+      for (let o = row * DEM_SIZE * 4, end = o + DEM_SIZE * 4; o < end; o += 16) {
+        const h = pixels[o] * 256 + pixels[o + 1] - 32768;
+        if (h > top) top = h;
+      }
+    }
+    return top + 200;
+  }
+
+  /**
+   * Brings the terrain for the current view (kept from before if it is the same) and draws the
+   * shadows for `time`. Until new terrain has arrived the last picture stays. Resolves to whether
+   * the picture now is the one for this view.
+   */
+  async update(time: Date): Promise<boolean> {
     this.lastTime = time;
     if (!this.supported || !this.gl) return false;
-    const b = groundBounds(this.map, 45);
-    const mx0 = lngToMercX(b.west);
-    const mx1 = lngToMercX(b.east);
-    const my0 = latToMercY(b.north);
-    const my1 = latToMercY(b.south);
-    const span = Math.max(mx1 - mx0, my1 - my0, 0.0004);
-    const cx = (mx0 + mx1) * 0.5;
-    const cy = (my0 + my1) * 0.5;
-    const outerSpan = Math.min(0.22, span * (1 + 2 * MARGIN_RATIO));
-    // Cap at z12 where Mapterhorn has 100% global coverage (~19 m/px, zero 404 holes).
-    const demZ = Math.max(8, Math.min(12, Math.floor(Math.log2(3 / outerSpan))));
-    // Snap outer bounds to exact tile boundaries so every 512×512 DEM tile is blitted 1:1
-    // with zero nearest-neighbor scaling or Terrarium RGB carry-byte corruption.
-    const n = 2 ** demZ;
-    const tx0 = Math.floor(cx * n) - 1;
-    const ty0 = Math.max(0, Math.floor(cy * n) - 1);
-    const tilesAcross = 3; // 3×3 native 512 px tiles = exact 1536×1536 DEM_SIZE
-    const tx1 = tx0 + tilesAcross - 1;
-    const ty1 = Math.min(n - 1, ty0 + tilesAcross - 1);
-    const ox0 = tx0 / n;
-    const oy0 = ty0 / n;
-    const snappedSpan = tilesAcross / n;
-    const key = `${demZ}:${tx0}:${ty0}`;
+    const near = this.viewBlock();
+    const key = `${near.z}:${near.x}:${near.y}`;
     if (this.region?.key === key) {
       this.render(time);
       return true;
     }
-
-    const token = ++this.demToken;
-    const tiles: { col: number; row: number; bmp: Promise<ImageBitmap | null> }[] = [];
-    for (let tx = tx0; tx <= tx1; tx++) {
-      for (let ty = ty0; ty <= ty1; ty++) {
-        tiles.push({ col: tx - tx0, row: ty - ty0, bmp: this.fetchBitmap(demZ, ((tx % n) + n) % n, ty) });
-      }
-    }
-    const loaded = await Promise.all(tiles.map((t) => t.bmp));
-    if (token !== this.demToken) return false;
-
-    const ctx = this.demCtx;
-    ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = 'rgb(128, 0, 0)';
-    ctx.fillRect(0, 0, DEM_SIZE, DEM_SIZE);
-    const tilePx = DEM_SIZE / tilesAcross; // exact 512 px
-    for (let i = 0; i < tiles.length; i++) {
-      const bmp = loaded[i];
-      if (!bmp || bmp.width === 0) continue;
-      ctx.drawImage(bmp, tiles[i].col * tilePx, tiles[i].row * tilePx, tilePx, tilePx);
-    }
-
-    const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_2D, this.demTex);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.demCanvas);
-
-    const inMinX = ox0 + snappedSpan * UV_MIN;
-    const inMaxX = ox0 + snappedSpan * UV_MAX;
-    const inMinY = oy0 + snappedSpan * UV_MIN;
-    const inMaxY = oy0 + snappedSpan * UV_MAX;
-    const w = mercXToLng(inMinX);
-    const e = mercXToLng(inMaxX);
-    const north = mercYToLat(inMinY);
-    const south = mercYToLat(inMaxY);
-    const coords: Quad = [
-      [w, north],
-      [e, north],
-      [e, south],
-      [w, south],
-    ];
-    this.region = { coords, centerLat: mercYToLat(oy0 + snappedSpan * 0.5), centerLng: mercXToLng(ox0 + snappedSpan * 0.5), outerSpan: snappedSpan, key };
-    this.ensureLayer(coords);
-    (this.map.getSource(SOURCE_ID) as CanvasSource | undefined)?.setCoordinates(coords);
-    this.render(this.lastTime);
-    return true;
+    if (this.loading?.key === key) return this.loading.done;
+    const mine = { key, done: Promise.resolve(false) };
+    const live = () => this.loading === mine;
+    const far = farBlock(near);
+    mine.done = (async () => {
+      // Each block goes through the one scratch canvas in turn.
+      const nearTop = await this.stitch(near, this.nearTex, live);
+      if (nearTop === null) return false;
+      const farTop = await this.stitch(far, this.farTex, live);
+      if (farTop === null) return false;
+      this.loading = null;
+      this.region = { key, near, far, maxHeight: Math.max(nearTop, farTop) };
+      const coords = this.corners(near);
+      this.ensureLayer(coords);
+      (this.map.getSource(SOURCE_ID) as CanvasSource | undefined)?.setCoordinates(coords);
+      this.render(this.lastTime);
+      return true;
+    })();
+    this.loading = mine;
+    return mine.done;
   }
 
-  /** Instant ~1-2 ms GPU shadow render for `time`. */
+  private corners(block: Block): Quad {
+    const n = 2 ** block.z;
+    const west = mercXToLng(block.x / n);
+    const east = mercXToLng((block.x + ACROSS) / n);
+    const north = mercYToLat(block.y / n);
+    const south = mercYToLat((block.y + ACROSS) / n);
+    return [
+      [west, north],
+      [east, north],
+      [east, south],
+      [west, south],
+    ];
+  }
+
+  /** Draws the shadows for `time` over the terrain held (a few milliseconds). */
   render(time: Date): void {
     this.lastTime = time;
     if (!this.supported || !this.gl || !this.program || !this.region) return;
     const gl = this.gl;
-    const pos = SunCalc.getPosition(time, this.region.centerLat, this.region.centerLng);
-    const alt = pos.altitude * RAD;
-    const az = pos.azimuth * RAD;
-    const golden = Math.min(1, Math.max(0, 1 - pos.altitude / 14));
-    const metresPerUv = this.region.outerSpan * CIRCUMFERENCE * Math.cos(this.region.centerLat * RAD);
+    const { near, far, maxHeight } = this.region;
+    const [nw, ne, se, sw] = this.corners(near);
+    // The sun stands differently at the block's corners (noticeably so for a wide view).
+    const suns = [nw, ne, sw, se].map(([lng, lat]) => SunCalc.getPosition(time, lat, lng));
+    const scale = 2 ** (far.z - near.z);
 
     gl.viewport(0, 0, OUT_SIZE, OUT_SIZE);
     gl.clearColor(0, 0, 0, 0);
@@ -371,21 +417,26 @@ export class GpuShadows {
     gl.useProgram(this.program);
     gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.demTex);
+    gl.bindTexture(gl.TEXTURE_2D, this.nearTex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.farTex);
 
-    gl.uniform1i(this.uniforms.u_dem, 0);
-    gl.uniform1f(this.uniforms.u_uvMin, UV_MIN);
-    gl.uniform1f(this.uniforms.u_uvMax, UV_MAX);
-    gl.uniform2f(this.uniforms.u_sunDirUv, Math.sin(az), -Math.cos(az));
-    gl.uniform1f(this.uniforms.u_sunAlt, alt);
-    gl.uniform1f(this.uniforms.u_metresPerUv, metresPerUv);
-    gl.uniform1f(this.uniforms.u_demSize, DEM_SIZE);
-    gl.uniform1f(this.uniforms.u_golden, golden);
+    const u = this.uniforms;
+    gl.uniform1i(u.u_dem, 0);
+    gl.uniform1i(u.u_far, 1);
+    gl.uniform2f(u.u_farScale, scale, scale);
+    gl.uniform2f(u.u_farOffset, (near.x * scale - far.x) / ACROSS, (near.y * scale - far.y) / ACROSS);
+    gl.uniform4fv(u.u_alt, suns.map((s) => s.altitude * RAD));
+    gl.uniform4fv(u.u_dirX, suns.map((s) => Math.sin(s.azimuth * RAD)));
+    gl.uniform4fv(u.u_dirY, suns.map((s) => -Math.cos(s.azimuth * RAD)));
+    gl.uniform1f(u.u_mercY0, near.y / 2 ** near.z);
+    gl.uniform1f(u.u_span, ACROSS / 2 ** near.z);
+    gl.uniform1f(u.u_maxH, maxHeight);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // Upload the fresh WebGL2 frame to MapLibre's CanvasSource on MapLibre's actual render pass, then pause.
+    // The map takes the new frame on its next render pass; the source is paused again after it.
     const src = this.map.getSource(SOURCE_ID) as CanvasSource | undefined;
-    if (src) {
+    if (src && this.visible) {
       this.cancelPause();
       src.play();
       const onRender = () => {
@@ -408,7 +459,7 @@ export class GpuShadows {
         type: 'raster',
         source: SOURCE_ID,
         layout: { visibility: this.visible ? 'visible' : 'none' },
-        paint: { 'raster-opacity': this.opacity, 'raster-fade-duration': 0 },
+        paint: { 'raster-opacity': this.opacity as never, 'raster-opacity-transition': { duration: 0 }, 'raster-fade-duration': 0 },
       },
       SLOT.shadow,
     );

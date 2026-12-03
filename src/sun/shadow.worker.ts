@@ -2,6 +2,7 @@
 // Computes cast-shadow tiles by sweeping a shadow surface across a pyramid of elevation
 // mosaics, away from the sun: coarse mosaics for distant terrain, fine ones near the tile.
 import * as SunCalc from 'suncalc';
+import { LIGHT, shadePixel, smoothstep, sunLight } from './light';
 
 export interface ShadowRequest {
   type: 'tile';
@@ -27,18 +28,9 @@ const MIN_LEVEL_ZOOM = 6; // coarser mosaics span so much of the globe that one 
 const EARTH_RADIUS = 6371008;
 const CIRCUMFERENCE = 40075016.686;
 const PENUMBRA = Math.tan((0.35 * Math.PI) / 180); // sun half-width, slightly softened
-const GRAZING = 0.14; // cosine of incidence below which a slope starts to darken
 const CACHE_LIMIT = 80; // holds multiple overlapping zoom pyramids without thrashing
-const SHADOW_DAY_RGB = [10, 16, 48]; // cool, dark
-const SHADOW_GOLDEN_RGB = [22, 22, 68]; // deeper violet-indigo
-const TWILIGHT_RGB = [62, 40, 86]; // soft global rose-violet civil twilight glow (-6°..0°)
-const NIGHT_RGB = [10, 14, 44];
-const SUNLIT_DAY_RGB = [255, 224, 165]; // warm daylight on sunlit slopes
-const SUNLIT_GOLD_RGB = [255, 142, 52]; // golden hour (~4–14°)
-const SUNLIT_CRIMSON_RGB = [235, 72, 34]; // deep red-gold sunset/sunrise alpenglow (0–4°)
-const SUNLIT_DAY_ALPHA = 0.08;
-const SUNLIT_GOLDEN_ALPHA = 0.34;
-const SLOPE_SHADE = 0.45; // how dark a sunlit slope may get from its angle alone: must not read as cast shadow
+const NIGHT_BELOW = -9.5; // degrees: nothing but the night's uniform dark below
+const NO_SUN_BELOW = -2.6; // degrees: not even the highest summits see the sun below
 
 interface DemTile {
   data: Float32Array; // N×N metres
@@ -320,39 +312,25 @@ function sweep(level: Level, sun: Sun, metresPerPx: number, coarser: Field | nul
 async function compute(req: ShadowRequest): Promise<Uint8ClampedArray<ArrayBuffer>> {
   const { z, x, y } = req;
   const out = new Uint8ClampedArray(new ArrayBuffer(N * N * 4));
-  for (let i = 0; i < N * N; i++) {
-    out[i * 4] = SHADOW_DAY_RGB[0];
-    out[i * 4 + 1] = SHADOW_DAY_RGB[1];
-    out[i * 4 + 2] = SHADOW_DAY_RGB[2];
-  }
 
   const count = 2 ** z;
   const latOf = (ty: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * ty) / count))) * 180) / Math.PI;
   const lng = ((x + 0.5) / count) * 360 - 180;
   // suncalc 2 returns degrees: azimuth clockwise from north, apparent altitude
   const position = SunCalc.getPosition(new Date(req.time), latOf(y + 0.5), lng);
-  const altitude = (position.altitude * Math.PI) / 180;
+  const altDeg = position.altitude;
+  const altitude = (altDeg * Math.PI) / 180;
+  const light = sunLight(altDeg);
 
-  if (altitude < -PENUMBRA) {
-    // Civil twilight (-6°..0°): soft global sky glow illuminating terrain before/after direct sun.
-    const altDeg = position.altitude;
-    const tw = Math.min(1, Math.max(0, (altDeg + 6) / 6)); // 1 right at horizon, 0 at -6° (full night)
-    const r = NIGHT_RGB[0] + (TWILIGHT_RGB[0] - NIGHT_RGB[0]) * tw;
-    const g = NIGHT_RGB[1] + (TWILIGHT_RGB[1] - NIGHT_RGB[1]) * tw;
-    const b = NIGHT_RGB[2] + (TWILIGHT_RGB[2] - NIGHT_RGB[2]) * tw;
-    // Gently darken from soft twilight (0.44) at 0° to full night (1.0) at -6°.
-    const a = Math.round((1 - 0.56 * tw * tw) * 255);
-    for (let i = 0; i < N * N; i++) {
-      out[i * 4] = r;
-      out[i * 4 + 1] = g;
-      out[i * 4 + 2] = b;
-      out[i * 4 + 3] = a;
-    }
+  if (altDeg < NIGHT_BELOW) {
+    for (let q = 0; q < N * N * 4; q += 4) shadePixel(light, 1, 0, 0, out, q);
     return out;
   }
 
+  // Once no summit sees the sun, only the tile's own slopes matter (for the relief in the skylight).
+  const sunless = altDeg < NO_SUN_BELOW;
   const levelIndices: number[] = [];
-  for (let k = 0; k < LEVELS && (k === 0 || z - 2 * k >= MIN_LEVEL_ZOOM); k++) levelIndices.push(k);
+  for (let k = 0; k < (sunless ? 1 : LEVELS) && (k === 0 || z - 2 * k >= MIN_LEVEL_ZOOM); k++) levelIndices.push(k);
   const levels = await Promise.all(levelIndices.map((k) => buildLevel(req.demUrl, z, x, y, k)));
   if (aborted.delete(req.id)) throw new AbortError();
 
@@ -361,9 +339,9 @@ async function compute(req: ShadowRequest): Promise<Uint8ClampedArray<ArrayBuffe
   const metresPerPx = (CIRCUMFERENCE * Math.cos((latOf(y + 0.5) * Math.PI) / 180)) / (count * N);
 
   // Coarsest first; coarse fields are shared by all tiles under the same ancestor.
-  const shade = scratchShade.fill(0);
+  const shade = scratchShade.fill(sunless ? 1 : 0);
   let field: Field | null = null;
-  for (let k = levels.length - 1; k >= 0; k--) {
+  for (let k = levels.length - 1; k >= 0 && !sunless; k--) {
     if (aborted.has(req.id)) throw new AbortError();
     const level = levels[k];
     if (k === 0) {
@@ -385,55 +363,29 @@ async function compute(req: ShadowRequest): Promise<Uint8ClampedArray<ArrayBuffe
     field = { height: cached.height, distance: cached.distance, level };
   }
 
-  // Unit vector toward the sun, for slope (attached) shading.
+  // Unit vectors toward the sun (slope shading) and toward the bright part of the sky above it (skylight).
   const lightX = sun.dirX * Math.cos(altitude);
   const lightY = sun.dirY * Math.cos(altitude);
   const lightZ = Math.sin(altitude);
+  const skyAngle = (LIGHT.skyHeight * Math.PI) / 180;
+  const skyX = sun.dirX * Math.cos(skyAngle);
+  const skyY = sun.dirY * Math.cos(skyAngle);
+  const skyZ = Math.sin(skyAngle);
   const base = levels[0].grid;
-  // Golden-hour & deep red-gold sunset alpenglow: daylight (>14°) → gold (4–14°) → deep red-gold (0–4°).
-  const altDeg = position.altitude;
-  const golden = Math.min(1, Math.max(0, 1 - altDeg / 14));
-  const deepRed = Math.min(1, Math.max(0, 1 - altDeg / 4.5));
-  const horizonFade = Math.min(1, Math.max(0, (altDeg + 0.6) / 1.4));
-  const midR = SUNLIT_DAY_RGB[0] + (SUNLIT_GOLD_RGB[0] - SUNLIT_DAY_RGB[0]) * golden;
-  const midG = SUNLIT_DAY_RGB[1] + (SUNLIT_GOLD_RGB[1] - SUNLIT_DAY_RGB[1]) * golden;
-  const midB = SUNLIT_DAY_RGB[2] + (SUNLIT_GOLD_RGB[2] - SUNLIT_DAY_RGB[2]) * golden;
-  const sunlitR = midR + (SUNLIT_CRIMSON_RGB[0] - midR) * deepRed;
-  const sunlitG = midG + (SUNLIT_CRIMSON_RGB[1] - midG) * deepRed;
-  const sunlitB = midB + (SUNLIT_CRIMSON_RGB[2] - midB) * deepRed;
-  const shadowR = SHADOW_DAY_RGB[0] + (SHADOW_GOLDEN_RGB[0] - SHADOW_DAY_RGB[0]) * golden;
-  const shadowG = SHADOW_DAY_RGB[1] + (SHADOW_GOLDEN_RGB[1] - SHADOW_DAY_RGB[1]) * golden;
-  const shadowB = SHADOW_DAY_RGB[2] + (SHADOW_GOLDEN_RGB[2] - SHADOW_DAY_RGB[2]) * golden;
-  const warmth = (SUNLIT_DAY_ALPHA + (SUNLIT_GOLDEN_ALPHA - SUNLIT_DAY_ALPHA) * golden) * horizonFade;
-  // As direct sun touches the horizon, shadows soften slightly into the civil-twilight sky glow.
-  const shadowScale = 1 - 0.35 * (1 - horizonFade);
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
-      let cast = shade[j * N + i];
-      cast = cast * cast * (3 - 2 * cast);
-      // Slopes turned away from the sun, or lit at a grazing angle, darken too.
       const o = (N + j) * MOSAIC + N + i;
+      let cast = shade[j * N + i];
+      // The sun sets later on high ground: it is hidden once below this point's own horizon (the
+      // dip of the horizon grows with height, about 2° at 4000 m).
+      const dip = Math.sqrt((2 * Math.max(base[o], 0)) / EARTH_RADIUS);
+      const hidden = 1 - smoothstep(-0.01, 0.002, altitude + dip);
+      if (hidden > cast) cast = hidden;
+      cast = cast * cast * (3 - 2 * cast);
       const dzdx = (base[o + 1] - base[o - 1]) / (2 * metresPerPx);
       const dzdy = (base[o + MOSAIC] - base[o - MOSAIC]) / (2 * metresPerPx);
-      let facing = (lightZ - dzdx * lightX - dzdy * lightY) / Math.sqrt(1 + dzdx * dzdx + dzdy * dzdy) / GRAZING;
-      facing = facing < 0 ? 0 : facing > 1 ? 1 : facing;
-      facing = facing * facing * (3 - 2 * facing);
-      // Two tones: dark where the sun is hidden, warm red-gold alpenglow where it shines.
-      const dark = (cast + (1 - cast) * (1 - facing) * SLOPE_SHADE) * shadowScale;
-      const warm = (1 - dark) * warmth * (0.65 + 0.35 * facing);
-      const alpha = dark + warm;
-      const q = (j * N + i) * 4;
-      if (alpha > 1e-4) {
-        out[q] = (shadowR * dark + sunlitR * warm) / alpha;
-        out[q + 1] = (shadowG * dark + sunlitG * warm) / alpha;
-        out[q + 2] = (shadowB * dark + sunlitB * warm) / alpha;
-        out[q + 3] = alpha * 255;
-      } else {
-        out[q] = 0;
-        out[q + 1] = 0;
-        out[q + 2] = 0;
-        out[q + 3] = 0;
-      }
+      const length = Math.sqrt(1 + dzdx * dzdx + dzdy * dzdy);
+      shadePixel(light, cast, (lightZ - dzdx * lightX - dzdy * lightY) / length, (skyZ - dzdx * skyX - dzdy * skyY) / length, out, (j * N + i) * 4);
     }
   }
   return out;

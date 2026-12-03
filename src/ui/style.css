@@ -1831,6 +1831,15 @@ body.weather-on .search {
 /* Route filters: a small button beside a kind of route, and its controls underneath. */
 .filter-row { display: flex; align-items: center; gap: 6px; }
 .filter-row > label.row { flex: 1; min-width: 0; }
+.route-options-toggle { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 10px; opacity: 0.75; white-space: nowrap; }
+.route-options-toggle:hover { opacity: 1; }
+.route-options-toggle.on { opacity: 1; background: #1f6feb; border-color: #1f6feb; color: #fff; }
+.route-options-toggle[hidden], .route-options[hidden] { display: none; }
+.route-options { margin: 2px 0 6px 24px; padding-left: 8px; border-left: 2px solid var(--line); font-size: 12px; }
+.route-options .route-filter { margin-left: 0; }
+.route-options-colour { display: flex; align-items: center; gap: 4px; }
+.route-options-colour .muted { min-width: 56px; }
+.route-options-colour select { flex: 1; max-width: 150px; padding: 1px 3px; font-size: 12px; }
 .route-filter-toggle { font-size: 11px; padding: 1px 7px; border-radius: 10px; opacity: 0.75; }
 .route-filter-toggle:hover { opacity: 1; }
 .route-filter-toggle.on { opacity: 1; background: #1f6feb; border-color: #1f6feb; color: #fff; }
@@ -1933,6 +1942,9 @@ body.weather-on .search {
 .custom-layer-label { flex: 1; min-width: 0; overflow: hidden; }
 .custom-layer-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .custom-color { width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: pointer; flex: 0 0 auto; }
+.colour-row { flex-wrap: wrap; gap: 4px; }
+.colour-swatch { width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 50%; cursor: pointer; flex: 0 0 auto; }
+.colour-swatch.on { outline: 2px solid var(--accent); outline-offset: 1px; }
 .icon-btn { border: 0; background: none; padding: 1px 4px; cursor: pointer; font-size: 14px; line-height: 1; opacity: 0.75; border-radius: 4px; }
 .icon-btn:hover { opacity: 1; background: rgba(128, 128, 128, 0.2); }
 
@@ -2147,4 +2159,24 @@ body.planner-open #sunbar.active ~ #status {
 .help-button {
   font-size: 16px;
   font-weight: 700;
+}
+
+/* Slim scroll bars in place of the system's: a thin thumb, no track, a little wider under the pointer. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 30%, transparent) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 30%, transparent);
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, currentColor 55%, transparent);
 }

@@ -70,14 +70,20 @@ export function decodeFilter(text: string): RouteFilter {
   return { gradeMin: gradeMin ?? null, gradeMax: gradeMax ?? null, upMin: upMin ?? null, upMax: upMax ?? null };
 }
 
-export type SacColourMode = 'default' | 'difficulty' | 'elevation' | 'ascent';
+/** How the lines of one kind of route are coloured. */
+export type RouteColourMode = 'default' | 'difficulty' | 'elevation' | 'ascent';
+export type SacColourMode = RouteColourMode;
 
 export const DIFFICULTY_PALETTE = ['#2563eb', '#16a34a', '#eab308', '#f97316', '#dc2626', '#7f1d1d'] as const;
 
 /** Colour a route grade on a 6-step ramp (blue → green → yellow → orange → red → deep red), or null if unrated. */
 export function difficultyColour(scale: Scale, text: string | null | undefined): string | null {
-  const rank = gradeRank(scale, text);
-  if (rank === null) return null;
+  return rankColour(scale, gradeRank(scale, text));
+}
+
+/** The same ramp for a grade already turned into its rank on the scale. */
+export function rankColour(scale: Scale, rank: number | null | undefined): string | null {
+  if (rank === null || rank === undefined || !Number.isFinite(rank)) return null;
   if (scale === 'alpine') {
     if (rank < 0.5) return DIFFICULTY_PALETTE[0]; // L
     if (rank < 1.2) return DIFFICULTY_PALETTE[1]; // WS-, WS

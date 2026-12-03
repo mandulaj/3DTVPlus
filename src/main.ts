@@ -122,12 +122,13 @@ function saveState(): void {
       ov: layers.serializeOverlays() || null,
       slf: formatSlfHash(slfState),
       sac: [...sac.enabled].join(',') || null,
+      rc: [...routeSources].filter(([, source]) => source.colourMode !== 'default').map(([id, source]) => `${id}:${source.colourMode}`).join(',') || null,
       sc: [...sac.colourModes].map(([id, mode]) => `${id}:${mode}`).join(',') || null,
       c2c: c2c.enabled ? '1' : null,
       // other stored route collections and huts
       rs: [...routeSources].filter(([id, source]) => id !== 'c2c' && source.enabled).map(([id]) => id).join(',') || null,
       huts: huts.enabled ? '1' : null,
-      gb: reports.enabled ? String(reports.days) : null,
+      gb: reports.enabled ? `${reports.days}${reports.activity ? `~${reports.activity}` : ''}` : null,
       // route filters: "ski_tour:1~2~~1500,c2c:~3~~"
       rf: [...[...sac.filters].map(([id, filter]) => `${id}:${encodeFilter(filter)}`), ...[...routeSources].filter(([, source]) => source.filter).map(([id, source]) => `${id}:${encodeFilter(source.filter!)}`)].join(',') || null,
       terrain: formatTerrainHash(terrain),
@@ -485,6 +486,16 @@ map.once('load', async () => {
     routeSources.get(id)?.setFilter(filter);
     saveState();
   };
+  panel.onRouteColour = (id, mode) => {
+    routeSources.get(id)?.setColourMode(mode);
+    saveState();
+  };
+  for (const entry of (hash.get('rc') ?? '').split(',').filter(Boolean)) {
+    const [key, mode] = entry.split(':');
+    if (!routeSources.has(key) || (mode !== 'difficulty' && mode !== 'elevation' && mode !== 'ascent')) continue;
+    routeSources.get(key)!.setColourMode(mode);
+    panel.showRouteColour(key, mode);
+  }
   for (const entry of (hash.get('rf') ?? '').split(',').filter(Boolean)) {
     const [key, text] = entry.split(':');
     const filter = decodeFilter(text ?? '');
@@ -524,14 +535,17 @@ map.once('load', async () => {
     panel.showReportHint(hint);
     status.hint('reports', worthShowing(hint));
   };
-  panel.onReports = (on, days) => {
+  panel.onReports = (on, days, activity) => {
     reports.days = days;
+    reports.activity = activity;
     reports.setEnabled(on);
     saveState();
   };
-  if (Number(hash.get('gb'))) {
-    reports.days = Number(hash.get('gb'));
-    panel.showReports(true, reports.days);
+  const gb = /^(\d+)(?:~(snow|hiking|climbing))?$/.exec(hash.get('gb') ?? '');
+  if (gb && Number(gb[1])) {
+    reports.days = Number(gb[1]);
+    reports.activity = (gb[2] ?? '') as typeof reports.activity;
+    panel.showReports(true, reports.days, reports.activity);
     reports.setEnabled(true);
   }
   if (hash.get('sun')) sunControls.setEnabled(true);

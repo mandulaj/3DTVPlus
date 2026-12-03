@@ -20,6 +20,8 @@ export interface CustomLayerRecord {
   imageUrl?: string;
   featureCount?: number;
   heatmap?: boolean;
+  /** The layer can be drawn in heat colours (it was imported so), even while a plain colour is chosen. */
+  heatCapable?: boolean;
 }
 
 const PALETTE = ['#ff4d00', '#0077ff', '#e02475', '#159947', '#8b5cf6', '#f59e0b', '#06b6d4'];
@@ -114,6 +116,20 @@ export class CustomLayers {
     rec.enabled = on;
     if (on) this.mount(rec);
     else this.unmount(rec);
+    void idbPut('customLayers', rec.id, rec);
+    this.onChange();
+  }
+
+  /** Heat colours (by how many lines overlap) or one plain colour, for layers that came with heat colours. */
+  setHeatmap(id: string, on: boolean): void {
+    const rec = this.layers.find((l) => l.id === id);
+    if (!rec || rec.kind !== 'vector' || Boolean(rec.heatmap) === on) return;
+    rec.heatmap = on;
+    rec.heatCapable = true;
+    if (rec.enabled) {
+      this.unmount(rec);
+      this.mount(rec);
+    }
     void idbPut('customLayers', rec.id, rec);
     this.onChange();
   }

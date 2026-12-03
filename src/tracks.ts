@@ -1,4 +1,5 @@
 // Drag and drop of recorded tracks (GPX, TCX, FIT): parsed in the browser, drawn on the terrain.
+import { viewPadding } from './ui/layout';
 import * as maplibregl from 'maplibre-gl';
 import { SLOT } from './map';
 import { isCustomLayerFile } from './layers/customLayerFiles';
@@ -210,7 +211,7 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
         toast(`${file.name}: ${(error as Error).message}`);
       }
     }
-    if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: { top: 80, bottom: 120, left: 340, right: 80 }, maxZoom: 15, duration: 1500 });
+    if (!bounds.isEmpty()) map.fitBounds(bounds, { padding: viewPadding(120), maxZoom: 15, duration: 1500 });
     if (addedTracks) {
       render();
       save();
@@ -327,7 +328,7 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
             class: 'track-name',
             title: `${track.name} — click to zoom to it and see its profile`,
             onclick: () => {
-              map.fitBounds(track.bounds, { padding: { top: 80, bottom: 300, left: 340, right: 80 }, maxZoom: 15 });
+              map.fitBounds(track.bounds, { padding: viewPadding(300), maxZoom: 15 });
               api.onView(track.id, track.name, track.segments.flat(), track.recorded);
             },
           },

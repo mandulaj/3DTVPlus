@@ -1,4 +1,5 @@
 // `shadow://{z}/{x}/{y}?t={epoch ms}` tile protocol: shadow masks computed in a worker pool.
+import { status } from '../ui/status';
 import * as maplibregl from 'maplibre-gl';
 import { DEM_TILES } from '../map';
 import ShadowWorker from './shadow.worker?worker&inline';
@@ -66,6 +67,8 @@ export const shadowStats = { tiles: 0, totalMs: 0 };
 
 let workers: Worker[] = [];
 const pending = new Map<number, Pending>();
+/** Tells the on-map status line whether shadow tiles are still being computed. */
+const report = (): void => status.busy('shadows', pending.size ? 'Computing shadows…' : null);
 let nextId = 1;
 
 function ensureWorkers(): void {
@@ -80,6 +83,7 @@ function ensureWorkers(): void {
       const message = event.data;
       workerLastReply[idx] = performance.now();
       const entry = pending.get(message.id);
+      queueMicrotask(report);
       if (!entry) return;
       pending.delete(message.id);
       if (message.ok) {
@@ -118,6 +122,7 @@ export function releaseShadowWorkers(): void {
     entry.reject(error);
   }
   pending.clear();
+  report();
 }
 
 export function registerShadowProtocol(): void {
@@ -147,10 +152,12 @@ export function registerShadowProtocol(): void {
         workerIndex,
       });
       watch();
+      report();
       abortController.signal.addEventListener('abort', () => {
         const entry = pending.get(id);
         if (!entry) return;
         pending.delete(id);
+        report();
         worker.postMessage({ type: 'abort', id });
         const err = new Error('aborted');
         err.name = 'AbortError';

@@ -1,4 +1,5 @@
 // User-imported custom map layers (GeoJSON, KML, KMZ, GeoTIFF, georeferenced rasters) stored in browser IndexedDB.
+import { viewPadding } from '../ui/layout';
 import { RANK, offer } from '../clickRouter';
 import * as maplibregl from 'maplibre-gl';
 import { interaction } from '../interaction';
@@ -182,7 +183,7 @@ export class CustomLayers {
         [w, s],
         [e, n],
       ],
-      { padding: { top: 80, bottom: 100, left: 340, right: 80 }, maxZoom: 15, duration: 900 },
+      { padding: viewPadding(100), maxZoom: 15, duration: 900 },
     );
   }
 

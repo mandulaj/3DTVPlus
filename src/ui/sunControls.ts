@@ -65,10 +65,10 @@ export class SunControls {
     this.time = slider(minutesOf(sun.time), 0, 1439, 1, () => this.commit(), 'Time of day at the map location');
     this.time.classList.add('time-slider');
     this.playButton = h('button', { title: 'Animate the day', onclick: () => this.togglePlay() }, '▶');
-    const now = h('button', { title: 'Jump to current time', onclick: () => this.setTime(new Date()) }, 'Now');
-    const look = h('button', { title: 'Turn the view toward the sun', onclick: () => sun.lookAtSun() }, '◎ Face sun');
+    const now = h('button', { class: 'sun-extra', title: 'Jump to current time', onclick: () => this.setTime(new Date()) }, 'Now');
+    const look = h('button', { class: 'sun-extra', title: 'Turn the view toward the sun', onclick: () => sun.lookAtSun() }, '◎ Face sun');
     const strength = slider(sun.shadowOpacity, 0, 1, 0.05, (v) => sun.setShadowOpacity(v), 'Shadow strength');
-    strength.classList.add('strength');
+    strength.classList.add('strength', 'sun-extra');
 
     this.controls = h(
       'div',
@@ -80,11 +80,13 @@ export class SunControls {
       this.zoneLabel,
       now,
       look,
-      h('span', { class: 'muted' }, 'Shadow'),
+      h('span', { class: 'muted sun-extra' }, 'Shadow'),
       strength,
       this.readout,
     );
     root.append(this.toggle, this.controls);
+    // The bar's height varies (controls wrap on narrow screens): cards and notes stack above it.
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => document.documentElement.style.setProperty('--sunbar-height', `${root.offsetHeight}px`)).observe(root);
     sun.onUpdate = (info) => this.showInfo(info);
     map.on('moveend', () => {
       if (!sun.enabled) return;

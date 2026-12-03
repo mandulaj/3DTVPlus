@@ -1,3 +1,5 @@
+import { viewPadding } from './ui/layout';
+import { status, worthShowing } from './ui/status';
 import { ESC, onEscape } from './clickRouter';
 import './ui/style.css';
 import * as maplibregl from 'maplibre-gl';
@@ -157,14 +159,20 @@ map.once('load', async () => {
   weatherCard.onChange = (spot) => weather.setOpen(spot?.key ?? null);
   const webcams = new Webcams(map, slf.popup, () => layers.getKey('windy'));
   webcams.onError = toast;
-  webcams.onHint = (hint) => (panel.webcamHint.textContent = hint ?? '');
+  webcams.onHint = (hint) => {
+    panel.webcamHint.textContent = hint ?? '';
+    status.hint('webcams', worthShowing(hint));
+  };
   panel.onWebcams = (on) => {
     webcams.setEnabled(on);
     writeHash({ cams: on ? '1' : null });
   };
   const airspace = new AirspaceLayer(map, slf.popup, () => layers.getKey('openaip'));
   airspace.onError = toast;
-  airspace.onHint = (hint) => (panel.airspaceHint.textContent = hint ?? '');
+  airspace.onHint = (hint) => {
+    panel.airspaceHint.textContent = hint ?? '';
+    status.hint('airspace', worthShowing(hint));
+  };
   panel.onAirspace = (on) => {
     airspace.setEnabled(on);
     writeHash({ air: on ? '1' : null });
@@ -175,7 +183,10 @@ map.once('load', async () => {
   }
   const pgSites = new ParaglidingSites(map, slf.popup);
   pgSites.onError = toast;
-  pgSites.onHint = (hint) => (panel.pgSitesHint.textContent = hint ?? '');
+  pgSites.onHint = (hint) => {
+    panel.pgSitesHint.textContent = hint ?? '';
+    status.hint('pgSites', worthShowing(hint));
+  };
   panel.onParaglidingSites = (on) => {
     pgSites.setEnabled(on);
     writeHash({ pg: on ? '1' : null });
@@ -238,7 +249,10 @@ map.once('load', async () => {
   const meteo = new MeteoOverlay(map);
   meteo.onError = toast;
   meteo.onLegend = (key, legend) => panel.setLegend(key, legend);
-  meteo.onHint = (hint) => (panel.meteoHint.textContent = hint ?? '');
+  meteo.onHint = (hint) => {
+    panel.meteoHint.textContent = hint ?? '';
+    status.hint('meteo', worthShowing(hint));
+  };
   const cloudSlice = new CloudSliceController(map, {
     getVolume: () => meteo.getCloudVolume(),
     setSlice: (spec) => meteo.setCloudSlice(spec),
@@ -315,15 +329,24 @@ map.once('load', async () => {
   });
   const fieldObs = new FieldConditions(map, slf.popup);
   fieldObs.onError = toast;
-  fieldObs.onHint = (hint) => (panel.fieldObsHint.textContent = hint ?? '');
+  fieldObs.onHint = (hint) => {
+    panel.fieldObsHint.textContent = hint ?? '';
+    status.hint('fieldObs', worthShowing(hint));
+  };
   panel.onFieldObs = (on) => fieldObs.setEnabled(on);
   const alpineStations = new AlpineStations(map, slf.popup);
   alpineStations.onError = toast;
-  alpineStations.onHint = (hint) => (panel.alpineStationsHint.textContent = hint ?? '');
+  alpineStations.onHint = (hint) => {
+    panel.alpineStationsHint.textContent = hint ?? '';
+    status.hint('alpineStations', worthShowing(hint));
+  };
   panel.onAlpineStations = (on) => alpineStations.setEnabled(on);
   const skitour = new SkitourReports(map, slf.popup);
   skitour.onError = toast;
-  skitour.onHint = (hint) => (panel.skitourHint.textContent = hint ?? '');
+  skitour.onHint = (hint) => {
+    panel.skitourHint.textContent = hint ?? '';
+    status.hint('skitour', worthShowing(hint));
+  };
   panel.onSkitour = (on, days, steepOnly) => {
     skitour.setDays(days);
     skitour.setSteepOnly(steepOnly);
@@ -331,15 +354,24 @@ map.once('load', async () => {
   };
   const nzDoc = new NzDocTracks(map, slf.popup);
   nzDoc.onError = toast;
-  nzDoc.onHint = (hint) => (panel.nzDocHint.textContent = hint ?? '');
+  nzDoc.onHint = (hint) => {
+    panel.nzDocHint.textContent = hint ?? '';
+    status.hint('nzDoc', worthShowing(hint));
+  };
   panel.onNzDoc = (on) => nzDoc.setEnabled(on);
   const c2cOutings = new CamptocampOutings(map, slf.popup);
   c2cOutings.onError = toast;
-  c2cOutings.onHint = (hint) => (panel.c2cOutingsHint.textContent = hint ?? '');
+  c2cOutings.onHint = (hint) => {
+    panel.c2cOutingsHint.textContent = hint ?? '';
+    status.hint('c2cOutings', worthShowing(hint));
+  };
   panel.onC2cOutings = (on) => c2cOutings.setEnabled(on);
   const transit = new TransitStops(map, slf.popup);
   transit.onError = toast;
-  transit.onHint = (hint) => (panel.transitHint.textContent = hint ?? '');
+  transit.onHint = (hint) => {
+    panel.transitHint.textContent = hint ?? '';
+    status.hint('transit', worthShowing(hint));
+  };
   transit.onStartRoute = (at) => planner.startAt(at);
   panel.onTransit = (on) => {
     transit.setEnabled(on);
@@ -426,7 +458,12 @@ map.once('load', async () => {
     else continue;
     panel.showRouteFilter(key, filter);
   }
-  for (const [id, source] of routeSources) source.onHint = (hint) => panel.showRouteHint(id, hint);
+  for (const [id, source] of routeSources) {
+    source.onHint = (hint) => {
+      panel.showRouteHint(id, hint);
+      status.hint(`routes-${id}`, worthShowing(hint));
+    };
+  }
   panel.onRoute = (id, on) => {
     void routeSources.get(id)?.setEnabled(on);
     saveState();
@@ -436,7 +473,10 @@ map.once('load', async () => {
     panel.showRoute(id, true);
     void routeSources.get(id)!.setEnabled(true);
   }
-  huts.onHint = (hint) => panel.showHutHint(hint);
+  huts.onHint = (hint) => {
+    panel.showHutHint(hint);
+    status.hint('huts', worthShowing(hint));
+  };
   panel.onHuts = (on) => {
     huts.setEnabled(on);
     saveState();
@@ -445,7 +485,10 @@ map.once('load', async () => {
     panel.showHuts(true);
     huts.setEnabled(true);
   }
-  reports.onHint = (hint) => panel.showReportHint(hint);
+  reports.onHint = (hint) => {
+    panel.showReportHint(hint);
+    status.hint('reports', worthShowing(hint));
+  };
   panel.onReports = (on, days) => {
     reports.days = days;
     reports.setEnabled(on);
@@ -548,7 +591,7 @@ async function openSharedTrack(planner: Planner): Promise<void> {
     // A link without a map position (hand-made) gets the track centred.
     if (!hash.get('map')) {
       const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
-      map.fitBounds(bounds, { padding: { top: 80, bottom: 300, left: 340, right: 80 }, maxZoom: 15, duration: 0 });
+      map.fitBounds(bounds, { padding: viewPadding(300), maxZoom: 15, duration: 0 });
     }
   } catch (error) {
     const reason = error instanceof TypeError ? 'that site does not allow other pages to read the file' : (error as Error).message;

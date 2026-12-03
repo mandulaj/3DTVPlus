@@ -567,19 +567,80 @@ input[type='range'] {
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  max-width: 70vw;
+  max-width: min(70vw, 560px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 40; /* above the search box and the weather day row */
+}
+body.weather-on #toast {
+  top: 52px;
+}
+.toast-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 8px 14px;
   border-radius: 8px;
   background: #3b1d1d;
   color: #ffe1e1;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s;
-  z-index: 5;
+  pointer-events: auto;
+  cursor: pointer;
 }
-#toast.show {
-  opacity: 1;
+.toast-item.info {
+  background: #1d2b3b;
+  color: #e6f0ff;
+}
+.toast-item button {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* On-map status line: work in progress and "zoom in" notes (src/ui/status.ts). */
+#status {
+  position: fixed;
+  right: 10px;
+  bottom: calc(64px + var(--bottom-stack, 0px));
+  max-width: min(60vw, 340px);
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(28, 35, 48, 0.86);
+  color: #e6edf5;
+  font-size: 12px;
+  line-height: 1.35;
+  pointer-events: none;
+  z-index: 4;
+}
+#status .working::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 6px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: status-spin 0.8s linear infinite;
+}
+@keyframes status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #status .working::before {
+    animation: none;
+  }
 }
 
 @media (max-width: 1100px) {
@@ -1138,10 +1199,6 @@ body.planner-open #panel {
   pointer-events: auto;
 }
 
-#toast.info {
-  background: #1d2b3b;
-  color: #e6f0ff;
-}
 
 /* Controls that only make sense for a recording with heights. */
 #planner:not(.has-recorded-heights) .recorded-only {
@@ -1892,3 +1949,94 @@ body.weather-on .search {
 .context-geo-table { margin-top: 4px; font-size: 11.5px; width: 100%; border-collapse: collapse; }
 .context-geo-table td { padding: 1px 4px 1px 0; vertical-align: top; }
 .context-geo-table td:first-child { width: 42px; white-space: nowrap; }
+
+/* ── Keeping the widgets clear of each other ──
+   The open layer panel takes the left 320px on wide screens: what is centred on the map is centred
+   on the part beside it. Bottom widgets stack: planner, then sun bar, then cards and notes. */
+:root {
+  --panel-right: 0px;
+}
+@media (min-width: 701px) {
+  body:has(#panel:not(.collapsed)) {
+    --panel-right: 320px;
+  }
+  #sunbar {
+    left: calc(var(--panel-right) + (100vw - var(--panel-right) - 50px) / 2);
+    max-width: calc(100vw - var(--panel-right) - 70px); /* 50px on the right for the map buttons */
+    width: max-content; /* as wide as its controls; they wrap only when that does not fit */
+  }
+  .mapy-logo {
+    left: calc(var(--panel-right) + 10px);
+  }
+}
+body.planner-open .mapy-logo {
+  bottom: calc(var(--planner-height, 230px) + 46px);
+}
+body.planner-open .weather-card {
+  bottom: calc(var(--planner-height, 230px) + 50px);
+}
+/* The cloud cross-section sits above whatever else is at the bottom. */
+#sunbar.active ~ .cloud-slice-card {
+  bottom: calc(34px + var(--sunbar-height, 44px) + 8px);
+}
+body.planner-open .cloud-slice-card {
+  bottom: calc(var(--planner-height, 230px) + 44px);
+}
+body.planner-open #sunbar.active ~ .cloud-slice-card {
+  bottom: calc(var(--planner-height, 230px) + 44px + var(--sunbar-height, 44px) + 8px);
+}
+#sunbar.active ~ #status {
+  bottom: calc(34px + var(--sunbar-height, 44px) + 8px);
+}
+body.planner-open #status {
+  bottom: calc(var(--planner-height, 230px) + 44px);
+}
+body.planner-open #sunbar.active ~ #status {
+  bottom: calc(var(--planner-height, 230px) + 44px + var(--sunbar-height, 44px) + 8px);
+}
+#sunbar.active .sun-controls {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+@media (max-width: 700px) {
+  #sunbar.active .sun-controls {
+    flex: 1 1 100%;
+  }
+  /* With the route viewer open there is little room left: the sun bar keeps date, play and time only. */
+  body.planner-open #sunbar .sun-extra,
+  body.planner-open #sunbar .readout,
+  body.planner-open #sunbar .zone {
+    display: none;
+  }
+}
+
+/* Touch: everything tappable is at least about 36px. */
+@media (pointer: coarse) {
+  .maplibregl-ctrl-group button {
+    width: 38px;
+    height: 38px;
+  }
+  .maplibregl-popup-close-button {
+    width: 36px;
+    height: 36px;
+    font-size: 22px;
+  }
+  #sunbar button,
+  #sunbar input[type='date'],
+  .weather-days button,
+  .weather-card button,
+  .track-row button,
+  .plan-bar button,
+  .plan-bar select {
+    min-height: 36px;
+    min-width: 36px;
+  }
+  .plan-point {
+    width: 26px;
+    height: 26px;
+  }
+  .info {
+    padding: 8px;
+    margin: -8px -4px;
+  }
+}

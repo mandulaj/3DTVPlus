@@ -27,14 +27,38 @@ export function slider(value: number, min: number, max: number, step: number, on
   });
 }
 
-let toastTimer: number | undefined;
-export function toast(message: string, kind: 'error' | 'info' = 'error'): void {
-  const el = document.getElementById('toast')!;
-  el.textContent = message;
-  el.classList.toggle('info', kind === 'info');
-  el.classList.add('show');
-  clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el.classList.remove('show'), 5000);
+const recentToasts = new Map<string, number>();
+const TOAST_REPEAT = 60000;
+const TOAST_MOST = 3;
+
+/**
+ * A short message at the top of the map. Several can be up at once (the oldest gives way), a click
+ * dismisses one, and the same message is not repeated within a minute: a failing service would
+ * otherwise complain on every map move. With `action` the message carries a button ("Undo").
+ */
+export function toast(message: string, kind: 'error' | 'info' = 'error', action?: { label: string; run: () => void }): void {
+  const box = document.getElementById('toast');
+  if (!box) return;
+  const now = Date.now();
+  if (!action && now - (recentToasts.get(message) ?? -Infinity) < TOAST_REPEAT) return;
+  recentToasts.set(message, now);
+  for (const [text, time] of recentToasts) if (now - time > TOAST_REPEAT) recentToasts.delete(text);
+  box.setAttribute('role', 'status');
+  box.setAttribute('aria-live', 'polite');
+  const item = h('div', { class: `toast-item${kind === 'info' ? ' info' : ''}`, title: 'Click to dismiss' }, h('span', {}, message));
+  const dismiss = () => {
+    clearTimeout(timer);
+    item.remove();
+  };
+  if (action) {
+    item.append(
+      h('button', { type: 'button', onclick: (event: Event) => { event.stopPropagation(); dismiss(); action.run(); } }, action.label),
+    );
+  }
+  item.addEventListener('click', dismiss);
+  const timer = window.setTimeout(dismiss, action ? 9000 : 5000);
+  box.append(item);
+  while (box.children.length > TOAST_MOST) box.firstElementChild!.remove();
 }
 
 export interface InfoLink {

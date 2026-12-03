@@ -1,4 +1,5 @@
 // Live snow and avalanche data from WSL-SLF (https://www.slf.ch, https://whiterisk.ch).
+import { status } from '../ui/status';
 import { RANK, offer } from '../clickRouter';
 import * as maplibregl from 'maplibre-gl';
 import type { ImageSource, MapGeoJSONFeature } from 'maplibre-gl';
@@ -264,6 +265,7 @@ export class SlfLayers {
 
     const spec = SNOW_PRODUCTS[product];
     const day = date || (spec.supportsCurrent ? 'current' : new Date().toISOString().slice(0, 10));
+    status.busy('snow', `Loading ${spec.name.toLowerCase()} map…`);
     try {
       const [scale, response] = await Promise.all([
         fetch(`${spec.host}/colorscale`).then((r) => {
@@ -309,6 +311,8 @@ export class SlfLayers {
       });
     } catch (err) {
       if (token === this.snowToken) this.onError((err as Error).message);
+    } finally {
+      if (token === this.snowToken) status.busy('snow', null);
     }
   }
 

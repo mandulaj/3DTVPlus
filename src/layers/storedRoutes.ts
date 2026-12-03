@@ -1,6 +1,7 @@
 // Routes kept as files next to the page (public/data/…), cut into cells and loaded for the area
 // in view: Camptocamp, Skitourenguru's route network, swisstopo's snowshoe routes. What differs
 // between the sources (where the files are, how a route is described) is in a RouteSpec.
+import { status } from '../ui/status';
 import { RANK, offer, ticket } from '../clickRouter';
 import { previewRoute } from '../routePreview';
 import type * as maplibregl from 'maplibre-gl';
@@ -170,6 +171,7 @@ export class StoredRoutes {
 
   /** Loads the cells the view touches and draws their routes. */
   private async refresh(): Promise<void> {
+    status.busy(`routes-load-${this.spec.id}`, null); // an earlier load that this one replaces
     if (!this.enabled || !this.index || !this.map.getSource(this.source)) return;
     const { name } = this.spec;
     if (this.map.getZoom() < MIN_ZOOM) {
@@ -183,12 +185,15 @@ export class StoredRoutes {
     const all = cellsInView(view, this.index.cells, Infinity, this.index.size).length;
     const token = ++this.request;
     const loaded: (GeoJSON.Feature[] | null)[] = [];
+    const busy = `routes-load-${this.spec.id}`;
+    status.busy(busy, `Loading ${name}…`);
     for (let i = 0; i < names.length; i += 6) {
-      if (token !== this.request) return;
+      if (token !== this.request) return; // the newer refresh owns the status line now
       const chunk = await Promise.all(names.slice(i, i + 6).map((cell) => this.cell(cell).catch(() => null)));
       loaded.push(...chunk);
     }
     if (token !== this.request) return;
+    status.busy(busy, null);
     if (loaded.some((cell) => cell === null)) this.onError(`Some of ${name} could not be loaded.`);
     // No hint where a collection simply has nothing: with several switched on, most views are outside some of them.
     this.onHint(all > names.length ? 'Shown near the map centre only: zoom in for the rest.' : null);

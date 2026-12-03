@@ -129,7 +129,7 @@ export class Weather {
       this.map.addLayer({ ...probe, id: PROBES[1], 'source-layer': vectorLayers.peak });
     }
     for (const id of PROBES) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-    this.bar.hidden = !on;
+    this.bar.hidden = !on || !this.bar.childElementCount; // empty until the first forecast arrives
     document.body.classList.toggle('weather-on', on);
     if (on) this.schedule(0);
     else {
@@ -292,6 +292,7 @@ export class Weather {
   /** The row of days at the top. */
   private renderDays(sample: Forecast | undefined): void {
     if (!sample) return;
+    this.bar.hidden = false;
     this.bar.replaceChildren(
       ...sample.days.map((date, i) => {
         const day = new Date(`${date}T12:00:00`);

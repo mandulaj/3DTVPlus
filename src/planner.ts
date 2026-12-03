@@ -1,6 +1,8 @@
 // Route planner: click points on the map, legs follow paths where a path is close enough and run
 // straight otherwise. A bottom widget shows distance, ascent, descent and an elevation profile,
 // and exports GPX. Dropped tracks can be opened in it and edited the same way.
+import { viewPadding } from './ui/layout';
+import { status } from './ui/status';
 import { ESC, RANK, offer, onEscape } from './clickRouter';
 import * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
@@ -528,7 +530,7 @@ export class Planner {
     this.setDrawing('end');
     this.changed();
     const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
-    this.map.fitBounds(bounds, { padding: { top: 80, bottom: 280, left: 340, right: 80 }, maxZoom: 15 });
+    this.map.fitBounds(bounds, { padding: viewPadding(280), maxZoom: 15 });
   }
 
   close(): void {
@@ -874,7 +876,7 @@ export class Planner {
     if (!this.snap || local) return;
     // OpenStreetMap paths need a request: ask once the cursor rests.
     this.previewTimer = window.setTimeout(async () => {
-      const path = await routed(from, to, this.osmReach());
+      const path = await status.track('path', 'Looking for a path…', routed(from, to, this.osmReach()));
       if (token !== this.previewToken || !(this.drawing || this.dragging)) return;
       this.showPreview(from, to, path ? snappedPreview(path) : [from, to], true, path !== null);
     }, 300);
@@ -1435,7 +1437,8 @@ export class Planner {
   private render(): void {
     const p = this.profile;
     if (!p) {
-      this.stats.replaceChildren(h('div', { class: 'muted' }, 'No route yet'));
+      // With a line drawn but no profile yet, the heights are still being read.
+      this.stats.replaceChildren(h('div', { class: 'muted' }, this.legs.some((leg) => leg.coords.length > 1) ? 'Reading heights along the route…' : 'No route yet'));
       this.chart.replaceChildren();
       this.selection = null;
       this.zoom = null;

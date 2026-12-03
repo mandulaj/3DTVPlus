@@ -1,6 +1,7 @@
 // Route planner: click points on the map, legs follow paths where a path is close enough and run
 // straight otherwise. A bottom widget shows distance, ascent, descent and an elevation profile,
 // and exports GPX. Dropped tracks can be opened in it and edited the same way.
+import { idbDelete, idbGet, idbPut } from './storage';
 import { viewPadding } from './ui/layout';
 import { status } from './ui/status';
 import { ESC, RANK, offer, onEscape } from './clickRouter';
@@ -63,6 +64,9 @@ const PAUSE_SPEED = 0.3; // m/s: slower than this over a stretch counts as stand
 const MAX_RECORDED_SAMPLES = 3000;
 
 const SPEED_KEY = 'terrain-viewer.planner.speeds';
+const PREFS_KEY = 'terrain-viewer.planner.prefs';
+/** The route being drawn but not saved yet, kept across a reload (IndexedDB). */
+const DRAFT_KEY = 'planner-draft';
 const RAD = Math.PI / 180;
 
 function metres(a: Point, b: Point): number {
@@ -197,12 +201,24 @@ export class Planner {
     document.body.append(this.root);
     // `edit` controls are hidden while a track is only being viewed.
     const button = (label: string, title: string, onclick: () => void, kind = 'edit') => h('button', { type: 'button', class: kind, title, onclick }, label);
-    const snapBox = h('input', { type: 'checkbox', checked: true, onchange: () => (this.snap = snapBox.checked) });
     try {
       Object.assign(this.speeds, JSON.parse(localStorage.getItem(SPEED_KEY) ?? '{}'));
+      // Activity, colouring and path-following are remembered like the speeds.
+      const prefs = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as { mode?: string; colourBy?: string; snap?: boolean };
+      if (prefs.mode && prefs.mode in MODES) this.mode = prefs.mode as Mode;
+      if (typeof prefs.colourBy === 'string') this.colourBy = prefs.colourBy as ColourBy;
+      if (typeof prefs.snap === 'boolean') this.snap = prefs.snap;
     } catch {
       /* defaults */
     }
+    const snapBox = h('input', {
+      type: 'checkbox',
+      checked: this.snap,
+      onchange: () => {
+        this.snap = snapBox.checked;
+        this.storePrefs();
+      },
+    });
     const speedInput = h('input', {
       type: 'number',
       class: 'plan-speed',
@@ -228,14 +244,16 @@ export class Planner {
       onchange: () => {
         this.mode = modeSelect.value as Mode;
         speedInput.value = String(this.speeds[this.mode]);
+        this.storePrefs();
         this.render();
       },
     });
-    for (const [id, mode] of Object.entries(MODES)) modeSelect.append(h('option', { value: id }, mode.name));
+    for (const [id, mode] of Object.entries(MODES)) modeSelect.append(h('option', { value: id, selected: id === this.mode }, mode.name));
     this.colourSelect = h('select', {
       title: 'What the colours of the profile (and of the route on the map) show. Slope angle and danger are for orientation only, not a risk assessment.',
       onchange: () => {
         this.colourBy = this.colourSelect.value as ColourBy;
+        this.storePrefs();
         // Choosing a colouring switches on the layer it reads from; it shows as soon as that has loaded.
         if (this.colourBy === 'snow' && !this.options.snow()?.shown) this.options.requestSnow();
         if (this.colourBy === 'danger' && !this.options.danger()) this.options.requestDanger();
@@ -244,7 +262,7 @@ export class Planner {
       },
     });
     for (const [value, label] of [['auto', 'Colour: automatic'], ['gradient', 'Colour: gradient'], ['snow', 'Colour: snow map'], ['angle', 'Colour: slope angle'], ['aspect', 'Colour: slope aspect'], ['danger', 'Colour: avalanche danger'], ['sun', 'Colour: sun / shadow (now)'], ['sun-day', 'Colour: daily sun hours'], ['temp', 'Colour: temperature'], ['wind', 'Colour: wind'], ['precip', 'Colour: precipitation'], ['speed', 'Colour: recorded speed']]) {
-      this.colourSelect.append(h('option', { value }, label));
+      this.colourSelect.append(h('option', { value, selected: value === this.colourBy }, label));
     }
     const startTimeBox = h('input', {
       type: 'checkbox',
@@ -438,6 +456,7 @@ export class Planner {
   /** Open an existing track for viewing and editing. */
   /** Show a track with its profile and statistics, without edit handles. "Edit" switches to editing. */
   view(name: string, coords: Point[], trackId: string | null = null, recorded: Recorded | null = null): void {
+    if (this.opened && !this.readonly) this.dropDraft(); // the route being drawn gives way to this track
     this.link(trackId);
     this.previewing = false;
     // Only usable if it lines up with the points point for point.
@@ -495,6 +514,45 @@ export class Planner {
   }
 
   /** Editing a track from the list changes that track: written back shortly after each change. */
+  private storePrefs(): void {
+    try {
+      // "Recorded speed" only exists for a recording: not a choice to come back to.
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ mode: this.mode, colourBy: this.colourBy === 'speed' ? 'auto' : this.colourBy, snap: this.snap }));
+    } catch {
+      /* kept for this session */
+    }
+  }
+
+  private draftTimer: number | undefined;
+  /** An unsaved route is written to browser storage shortly after each change, so a reload does not lose it. */
+  private storeDraft(): void {
+    clearTimeout(this.draftTimer);
+    if (this.readonly || !this.opened) return;
+    this.draftTimer = window.setTimeout(() => {
+      const coords = this.coords();
+      // Saved to the track list (linked) or emptied: nothing left to rescue.
+      if (this.trackId || coords.length < 2) void idbDelete('kv', DRAFT_KEY).catch(() => {});
+      else void idbPut('kv', DRAFT_KEY, { name: this.name(), edited: this.nameEdited, coords }).catch(() => {});
+    }, 800);
+  }
+
+  private dropDraft(): void {
+    clearTimeout(this.draftTimer);
+    void idbDelete('kv', DRAFT_KEY).catch(() => {});
+  }
+
+  /** Brings back the route that was being drawn when the page was last closed. */
+  async restoreDraft(): Promise<boolean> {
+    const draft = await idbGet<{ name?: string; edited?: boolean; coords?: Point[] }>('kv', DRAFT_KEY).catch(() => undefined);
+    const coords = (draft?.coords ?? []).filter((c) => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]));
+    if (this.opened || coords.length < 2) return false;
+    this.load(String(draft?.name ?? 'New route'), coords, null, false);
+    this.nameEdited = draft?.edited !== false; // a suggested name may still be replaced by a better suggestion
+    this.setDrawing(null);
+    toast('Your unsaved route is back. Save it to keep it in the track list, or Clear to drop it.', 'info');
+    return true;
+  }
+
   private storeSoon(): void {
     clearTimeout(this.storeTimer);
     if (!this.trackId || this.readonly) return;
@@ -511,7 +569,7 @@ export class Planner {
     this.nameInput.readOnly = on && this.trackId !== null; // a track not in the list yet can be named before saving
   }
 
-  load(name: string, coords: Point[], trackId: string | null = null): void {
+  load(name: string, coords: Point[], trackId: string | null = null, fit = true): void {
     this.options.onEditStart?.();
     this.link(trackId);
     this.recorded = null;
@@ -529,12 +587,14 @@ export class Planner {
     this.legs = keep.slice(1).map((end, k) => ({ coords: coords.slice(keep[k], end + 1) }));
     this.setDrawing('end');
     this.changed();
+    if (!fit) return;
     const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
     this.map.fitBounds(bounds, { padding: viewPadding(280), maxZoom: 15 });
   }
 
   close(): void {
     const wasOpen = this.opened;
+    if (wasOpen && !this.readonly) this.dropDraft(); // closing is a decision; a reload is not
     this.opened = false;
     this.showTitle();
     this.setDrawing(null);
@@ -1015,6 +1075,7 @@ export class Planner {
     clearTimeout(this.profileTimer);
     this.profileTimer = window.setTimeout(() => void this.updateProfile(), 250);
     this.storeSoon();
+    this.storeDraft();
   }
 
   private drawLine(): void {
@@ -2055,7 +2116,7 @@ export class Planner {
     if (token !== this.nameToken || this.nameEdited || !this.points.length || this.points[0].at !== startPoint) return;
     const finish = finishPoint ? await placeName(finishPoint) : null;
     if (token !== this.nameToken || this.nameEdited || !start) return;
-    this.nameInput.value = finish && finish !== start ? `${start} – ${finish}` : this.points.length > 1 ? `${start} round trip` : `Route from ${start}`;
+    this.nameInput.value = finish && finish !== start ? `${start} – ${finish}` : this.points.length > 1 ? `${start} round trip` : `Route from ${start}`;    this.storeDraft(); // the draft was written before the name arrived
   }
 
   private name(): string {
@@ -2066,6 +2127,7 @@ export class Planner {
     const coords = this.coords();
     if (coords.length < 2) return toast('Add at least two points first.');
     this.link(this.options.onSave(this.name(), coords));
+    this.dropDraft();
   }
 
   private share(): void {

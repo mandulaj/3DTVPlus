@@ -304,9 +304,22 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
   function remove(track: Track): void {
     for (const suffix of ['-finish', '-ends', '-line', '-casing']) map.removeLayer(track.id + suffix);
     map.removeSource(track.id);
-    tracks.splice(tracks.indexOf(track), 1);
+    const index = tracks.indexOf(track);
+    tracks.splice(index, 1);
     render();
     save();
+    // A slip of the finger on a small button should not cost a recording.
+    toast(`Removed "${track.name}".`, 'info', {
+      label: 'Undo',
+      run: () => {
+        const back = add(track.name, track.segments, track.colour, track.recorded);
+        // back where it was in the list
+        tracks.splice(tracks.indexOf(back), 1);
+        tracks.splice(Math.min(index, tracks.length), 0, back);
+        render();
+        save();
+      },
+    });
   }
 
   function render(): void {

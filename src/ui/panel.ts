@@ -165,6 +165,8 @@ export class Panel {
   onFieldObs: (on: boolean) => void = () => {};
   onAlpineStations: (on: boolean) => void = () => {};
   onSkitour: (on: boolean, days: number, steepOnly: boolean) => void = () => {};
+  /** Switches the Skitour.fr reports on with these settings (from a link). */
+  showSkitour: (days: number, steepOnly: boolean) => void = () => {};
   fieldObsBox = h('input', { type: 'checkbox', onchange: () => this.onFieldObs(this.fieldObsBox.checked) });
   fieldObsHint = h('div', { class: 'muted' });
   alpineStationsBox = h('input', { type: 'checkbox', onchange: () => this.onAlpineStations(this.alpineStationsBox.checked) });
@@ -282,7 +284,7 @@ export class Panel {
   }
 
   private build(): void {
-    const toggle = h('button', { class: 'panel-toggle', title: 'Show / hide layers', onclick: () => this.root.classList.toggle('collapsed') }, '☰');
+    const toggle = h('button', { class: 'panel-toggle', title: 'Show / hide layers', onclick: () => { this.root.classList.toggle('collapsed'); this.storeLayout(); } }, '☰');
     const body = h(
       'div',
       { class: 'panel-body' },
@@ -325,7 +327,8 @@ export class Panel {
       }, 250);
     });
     // On a phone the map comes first: the layer panel opens on demand.
-    if (window.matchMedia('(max-width: 700px)').matches) this.root.classList.add('collapsed');
+    // (On a wide screen it stays the way it was left.)
+    if (window.matchMedia('(max-width: 700px)').matches || Panel.storedLayout().collapsed) this.root.classList.add('collapsed');
   }
 
   // ── Search, theme pills & viewport region filter ──
@@ -740,9 +743,33 @@ export class Panel {
     { boxes: HTMLInputElement[]; customIds: string[]; segments: { group: HTMLElement; key: string }[]; selects: { el: HTMLSelectElement; value: string }[] }
   >();
 
+  private openState: Record<string, boolean> = Panel.storedLayout().open ?? {};
+
+  private static storedLayout(): { open?: Record<string, boolean>; collapsed?: boolean } {
+    try {
+      const stored = JSON.parse(localStorage.getItem('terrain-viewer.panel') ?? '{}');
+      return stored && typeof stored === 'object' ? stored : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private storeLayout(): void {
+    try {
+      localStorage.setItem('terrain-viewer.panel', JSON.stringify({ open: this.openState, collapsed: this.root.classList.contains('collapsed') }));
+    } catch {
+      /* kept for this visit */
+    }
+  }
+
   private topic(id: string, title: string, open: boolean, ...children: (Node | null)[]): HTMLDetailsElement {
-    const made = section(title, open, ...children);
+    const made = section(title, this.openState[id] ?? open, ...children);
     this.sections.set(id, made);
+    // Which sections are open is remembered for the next visit.
+    made.addEventListener('toggle', () => {
+      this.openState[id] = made.open;
+      this.storeLayout();
+    });
     const sectionTheme = SECTION_THEMES[id];
     if (sectionTheme) {
       made.classList.add('themed-section');
@@ -893,6 +920,12 @@ export class Panel {
       this.setLegend('skitour', skBox.checked ? skitourLegend() : null);
       this.onSkitour(skBox.checked, Number(skDays.value), skSteep.checked);
       this.countActive();
+    };
+    this.showSkitour = (days, steepOnly) => {
+      skBox.checked = true;
+      if ([...skDays.options].some((option) => option.value === String(days))) skDays.value = String(days);
+      skSteep.checked = steepOnly;
+      applySkitour();
     };
     skBox.onchange = applySkitour;
     skDays.onchange = applySkitour;

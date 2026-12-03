@@ -96,6 +96,7 @@ function registerBlanklessProtocol(): void {
 }
 
 export function createMap(container: string): maplibregl.Map {
+  restoreLastView();
   registerBlanklessProtocol();
   maplibregl.setWorkerUrl(URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' })));
 
@@ -243,6 +244,34 @@ export function writeHash(update: Record<string, string | null>): void {
   // Keep the hash readable: MapLibre writes its own entry unencoded.
   const text = [...params.entries()].map(([k, v]) => `${k}=${k === 'map' ? v : encodeURIComponent(v)}`).join('&');
   history.replaceState(history.state, '', `#${text}`);
+  rememberView(params);
+}
+
+const LAST_VIEW_KEY = 'terrain-viewer.lastView';
+/** Entries that belong to one shared link, not to "where I was": never carried into the next visit. */
+const ONE_TIME_KEYS = ['track', 'tn', 'gpx', 's'];
+
+function rememberView(params: URLSearchParams): void {
+  try {
+    const kept = [...params.entries()].filter(([k]) => !ONE_TIME_KEYS.includes(k));
+    localStorage.setItem(LAST_VIEW_KEY, kept.map(([k, v]) => `${k}=${k === 'map' ? v : encodeURIComponent(v)}`).join('&'));
+  } catch {
+    /* storage unavailable: every visit starts fresh */
+  }
+}
+
+/**
+ * Opened without anything in the address (a bookmark of the bare page, the installed app): carry
+ * on with the map position and layers of the last visit. A link with its own state is left alone.
+ */
+export function restoreLastView(): void {
+  if (location.hash.length > 1) return;
+  try {
+    const last = localStorage.getItem(LAST_VIEW_KEY);
+    if (last) history.replaceState(history.state, '', `#${last}`);
+  } catch {
+    /* start fresh */
+  }
 }
 
 /**

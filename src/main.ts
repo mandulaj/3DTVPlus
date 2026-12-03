@@ -144,6 +144,7 @@ map.once('load', async () => {
   const overlaysReady = layers.restoreOverlays(hash.get('ov') ?? '');
 
   const panel = new Panel(document.getElementById('panel')!, map, layers, slf, guru, sac, ROUTE_SOURCES, slfState, terrain, saveState);
+  if (hash.get('geoage')) panel.geologyByAge = true; // read when the geology row is drawn
   let onSunChange = () => {};
   const sunControls = new SunControls(document.getElementById('sunbar')!, sun, () => {
     panel.setReliefScale(sun.enabled ? 0 : 1);
@@ -262,12 +263,14 @@ map.once('load', async () => {
   panel.onMeteoVar = (v) => {
     if (v !== 'cloud_cover' && cloudSlice.isOpen()) cloudSlice.close();
     meteo.setVariable(v);
+    writeHash({ meteo: v });
   };
   panel.onCloudSlice = (on) => {
     if (on) {
       if (meteo.variable !== 'cloud_cover') {
         meteo.setVariable('cloud_cover');
         panel.syncMeteoVar('cloud_cover');
+        writeHash({ meteo: 'cloud_cover' });
       }
       cloudSlice.open();
     } else {
@@ -289,7 +292,10 @@ map.once('load', async () => {
   const radar = new RadarOverlay(map);
   radar.onError = toast;
   radar.onFrames = (frames, idx) => panel.syncRadar(frames, idx);
-  panel.onRadarToggle = (on) => void radar.setEnabled(on);
+  panel.onRadarToggle = (on) => {
+    void radar.setEnabled(on);
+    writeHash({ radar: on ? '1' : null });
+  };
   panel.onRadarFrame = (idx) => radar.setFrame(idx);
   panel.onRadarPlay = (onState) => radar.togglePlay(onState);
   panel.onRadarOpacity = (op) => radar.setOpacity(op);
@@ -333,14 +339,20 @@ map.once('load', async () => {
     panel.fieldObsHint.textContent = hint ?? '';
     status.hint('fieldObs', worthShowing(hint));
   };
-  panel.onFieldObs = (on) => fieldObs.setEnabled(on);
+  panel.onFieldObs = (on) => {
+    fieldObs.setEnabled(on);
+    writeHash({ obs: on ? '1' : null });
+  };
   const alpineStations = new AlpineStations(map, slf.popup);
   alpineStations.onError = toast;
   alpineStations.onHint = (hint) => {
     panel.alpineStationsHint.textContent = hint ?? '';
     status.hint('alpineStations', worthShowing(hint));
   };
-  panel.onAlpineStations = (on) => alpineStations.setEnabled(on);
+  panel.onAlpineStations = (on) => {
+    alpineStations.setEnabled(on);
+    writeHash({ stn: on ? '1' : null });
+  };
   const skitour = new SkitourReports(map, slf.popup);
   skitour.onError = toast;
   skitour.onHint = (hint) => {
@@ -351,6 +363,7 @@ map.once('load', async () => {
     skitour.setDays(days);
     skitour.setSteepOnly(steepOnly);
     skitour.setEnabled(on);
+    writeHash({ skt: on ? `${days}${steepOnly ? '~s' : ''}` : null });
   };
   const nzDoc = new NzDocTracks(map, slf.popup);
   nzDoc.onError = toast;
@@ -358,14 +371,32 @@ map.once('load', async () => {
     panel.nzDocHint.textContent = hint ?? '';
     status.hint('nzDoc', worthShowing(hint));
   };
-  panel.onNzDoc = (on) => nzDoc.setEnabled(on);
+  panel.onNzDoc = (on) => {
+    nzDoc.setEnabled(on);
+    writeHash({ nz: on ? '1' : null });
+  };
   const c2cOutings = new CamptocampOutings(map, slf.popup);
   c2cOutings.onError = toast;
   c2cOutings.onHint = (hint) => {
     panel.c2cOutingsHint.textContent = hint ?? '';
     status.hint('c2cOutings', worthShowing(hint));
   };
-  panel.onC2cOutings = (on) => c2cOutings.setEnabled(on);
+  panel.onC2cOutings = (on) => {
+    c2cOutings.setEnabled(on);
+    writeHash({ c2co: on ? '1' : null });
+  };
+  // Layers a link (or the last visit) had switched on: tick the box as a user would.
+  const tick = (box: HTMLInputElement) => {
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+  };
+  if (hash.get('radar')) tick(panel.radarBox);
+  if (hash.get('obs')) tick(panel.fieldObsBox);
+  if (hash.get('stn')) tick(panel.alpineStationsBox);
+  if (hash.get('nz')) tick(panel.nzDocBox);
+  if (hash.get('c2co')) tick(panel.c2cOutingsBox);
+  const skt = /^(\d+)(~s)?$/.exec(hash.get('skt') ?? '');
+  if (skt) panel.showSkitour(Number(skt[1]), Boolean(skt[2]));
   const transit = new TransitStops(map, slf.popup);
   transit.onError = toast;
   transit.onHint = (hint) => {
@@ -385,7 +416,8 @@ map.once('load', async () => {
   panel.onOfflineDownload = (onProgress) => downloadAreaForOffline(map, layers, onProgress);
   panel.onOfflineClear = () => clearOfflineCache();
   tracks.onShare = (name, coords) => void shareTrack(name, coords);
-  void openSharedTrack(planner);
+  // A track in the link comes first; otherwise the route that was being drawn last time.
+  void openSharedTrack(planner).then(() => planner.restoreDraft());
   tracks.onEdit = (id, name, coords) => planner.load(name, coords, id);
   routePreview.open = (name, line, asked) => planner.showRoute(name, line, asked);
   routePreview.popup = () => (slf.popup.isOpen() ? slf.popup.getElement() ?? null : null);
@@ -527,7 +559,10 @@ map.once('load', async () => {
             : null,
     );
   };
-  panel.onGeologyByAge = () => syncOverlayLegends();
+  panel.onGeologyByAge = () => {
+    syncOverlayLegends();
+    writeHash({ geoage: panel.geologyByAge ? '1' : null });
+  };
   layers.onChange = () => {
     showMapyLogo();
     panel.syncBase();

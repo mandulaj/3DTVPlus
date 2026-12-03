@@ -5,7 +5,7 @@ import { layerMeta } from '../layers/layerInfo';
 import type { LayerManager } from '../layers/manager';
 import { SAC_DISCIPLINES, type SacDiscipline, type SacRoutes } from '../layers/sac';
 import type { Skitourenguru } from '../layers/skitourenguru';
-import { PRESETS, type Preset } from '../layers/presets';
+import { PRESETS, THEME_ROUTES, type Preset } from '../layers/presets';
 import { SNOW_PRODUCTS, STATION_TYPES, type Legend, type SlfLayers, type SnowProduct, type StationType } from '../layers/slf';
 import { WATER_LAYERS } from '../map';
 import { unofficial } from '../unofficial';
@@ -119,7 +119,7 @@ interface FilterItem {
   isActive: () => boolean;
 }
 
-const CORE_SECTIONS = new Set(['base', 'weather', 'custom', 'settings']);
+const CORE_SECTIONS = new Set(['base', 'terrain', 'weather', 'custom', 'settings']);
 const ROUTE_SUBSECTIONS = new Set(['ski', 'hiking', 'cycling', 'global']);
 const SECTION_THEMES: Partial<Record<string, MenuTheme>> = {
   snow: 'ski',
@@ -292,7 +292,8 @@ export class Panel {
       this.buildFilterBar(),
       this.buildPresets(),
       this.noResultsEl,
-      this.buildBaseAndTerrain(),
+      this.buildBase(),
+      this.buildTerrain(),
       this.buildWeather(),
       this.buildSnow(),
       this.buildReports(),
@@ -382,7 +383,7 @@ export class Panel {
           class: 'theme-pill',
           'aria-label': t.label,
           'aria-pressed': 'false',
-          title: `${t.label} (click to filter; combine multiple)`,
+          title: `${t.label}: show its layers in the menu and switch on its routes (combine several)`,
           onclick: () => {
             if (this.activeThemes.has(t.id)) this.activeThemes.delete(t.id);
             else this.activeThemes.add(t.id);
@@ -390,11 +391,13 @@ export class Panel {
             btn.classList.toggle('on', on);
             btn.setAttribute('aria-pressed', String(on));
             this.applyFilters();
+            void this.setThemeRoutes(t.id, on);
           },
         },
         t.icon,
       );
       btn.style.setProperty('--theme-color', t.colour);
+      this.themePills.set(t.id, btn);
       return btn;
     });
     const themeStrip = h('div', { class: 'theme-pills', role: 'group', 'aria-label': 'Filter by theme' }, ...pills);
@@ -429,7 +432,9 @@ export class Panel {
             searchInput.value = '';
             this.searchQuery = '';
             clearBtn.hidden = true;
+            const wereOn = [...this.activeThemes];
             this.activeThemes.clear();
+            for (const theme of wereOn) void this.setThemeRoutes(theme, false);
             for (const p of pills) {
               p.classList.remove('on');
               p.setAttribute('aria-pressed', 'false');
@@ -497,7 +502,7 @@ export class Panel {
 
     // Show/hide each section based on visible items (and core status).
     for (const [id, el] of this.sections) {
-      if (id === 'terrain' || id === 'routes') continue; // 'terrain' aliases 'base'; 'routes' handled after children
+      if (id === 'routes') continue; // handled after its children
       const count = visibleInSection.get(id) ?? 0;
       const isCore = CORE_SECTIONS.has(id);
       let showSection: boolean;
@@ -1638,6 +1643,78 @@ export class Panel {
     this.countActive();
   }
 
+  // ── Theme routes ──
+
+  /** Route layers a theme button switched on ('o:' overlay, 'r:' stored routes, 's:' SAC discipline): only these go off with it. */
+  private themeOwned = new Set<string>();
+  private themePills = new Map<MenuTheme, HTMLButtonElement>();
+
+  /** Presses exactly these theme buttons, without touching any layer (a preset brings its own). */
+  private showThemes(themes: readonly MenuTheme[]): void {
+    this.activeThemes = new Set(themes);
+    this.themeOwned.clear();
+    for (const [id, btn] of this.themePills) {
+      const on = this.activeThemes.has(id);
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-pressed', String(on));
+    }
+    this.applyFilters();
+  }
+
+  /** Switches a theme's route layers on with its button, and off again those the button switched on. */
+  private async setThemeRoutes(theme: MenuTheme, on: boolean): Promise<void> {
+    const wanted = THEME_ROUTES[theme];
+    const sacWanted = unofficial.enabled ? (wanted.sac ?? []) : [];
+    if (on) {
+      let view = null;
+      try {
+        view = groundBounds(this.map, 120);
+      } catch {
+        view = null;
+      }
+      for (const id of wanted.overlays ?? []) {
+        const def = byId.get(id);
+        if (!def || this.layers.overlays.has(id) || !intersectsViewport(def.coverage, view)) continue;
+        if (def.needsProxy && !(await this.layers.proxyAvailable())) continue;
+        this.themeOwned.add(`o:${id}`);
+        await this.layers.setOverlay(id, true);
+        this.syncOverlay(id);
+      }
+      for (const id of wanted.routes ?? []) {
+        const spec = this.routes.find((r) => r.id === id);
+        if (!spec || this.routeBoxes.get(id)?.checked || !intersectsViewport(spec.bounds, view)) continue;
+        this.themeOwned.add(`r:${id}`);
+        this.showRoute(id, true);
+        this.onRoute(id, true);
+      }
+      for (const d of sacWanted) {
+        if (this.sac.enabled.has(d)) continue;
+        this.themeOwned.add(`s:${d}`);
+        this.sac.setDiscipline(d, true);
+      }
+    } else {
+      // A layer another pressed theme also asks for stays, and stays that theme's to switch off.
+      const others = [...this.activeThemes].map((t) => THEME_ROUTES[t]);
+      const release = (key: string, kept: boolean): boolean => !kept && this.themeOwned.delete(key);
+      for (const id of wanted.overlays ?? []) {
+        if (!release(`o:${id}`, others.some((o) => o.overlays?.includes(id)))) continue;
+        await this.layers.setOverlay(id, false);
+        this.syncOverlay(id);
+      }
+      for (const id of wanted.routes ?? []) {
+        if (!release(`r:${id}`, others.some((o) => o.routes?.includes(id)))) continue;
+        this.showRoute(id, false);
+        this.onRoute(id, false);
+      }
+      for (const d of wanted.sac ?? []) {
+        if (release(`s:${d}`, others.some((o) => o.sac?.includes(d)))) this.sac.setDiscipline(d, false);
+      }
+    }
+    this.syncSac();
+    this.applyFilters();
+    this.onStateChange();
+  }
+
   // ── Presets ──
 
   private buildPresets(): HTMLElement {
@@ -1663,6 +1740,11 @@ export class Panel {
     const token = ++this.presetToken;
     await this.layers.setBase(preset.base);
     if (token !== this.presetToken) return;
+    // Presets bring their own map: elevation colours and drawn water would only cover it. Peak names help on all of them.
+    this.terrain.water = false;
+    this.waterBox.checked = false;
+    this.setColorRelief(false);
+    this.setPeaks(true);
     this.syncBase();
     for (const id of [...this.layers.overlays.keys()]) {
       await this.layers.setOverlay(id, false);
@@ -1701,13 +1783,13 @@ export class Panel {
     this.onHuts(Boolean(preset.huts));
     this.showReports(false);
     this.onReports(false, Number(this.reportSpans[0]?.value) || 7);
-    if (this.weatherBox.checked) {
-      this.weatherBox.checked = false;
-      this.onWeather(false);
+    if (this.weatherBox.checked !== Boolean(preset.weather)) {
+      this.weatherBox.checked = Boolean(preset.weather);
+      this.onWeather(this.weatherBox.checked);
     }
-    if (this.webcamBox.checked) {
-      this.webcamBox.checked = false;
-      this.onWebcams(false);
+    if (this.webcamBox.checked !== Boolean(preset.webcams)) {
+      this.webcamBox.checked = Boolean(preset.webcams);
+      this.onWebcams(this.webcamBox.checked);
     }
     this.syncSac();
     void this.slf.setSnowMap(s.snow || null, undefined, s.snowOpacity);
@@ -1715,6 +1797,7 @@ export class Panel {
     void this.slf.setStations(s.stations || null);
     void this.slf.setAvalanches(s.avalanches);
     this.syncSlf();
+    this.showThemes(preset.themes ?? []);
     if (preset.topic) this.openSection(preset.topic);
     this.onStateChange();
   }
@@ -1736,15 +1819,16 @@ export class Panel {
     if (exag > 0) this.map.setPaintProperty('hillshade', 'hillshade-exaggeration', exag);
   }
 
-  // ── Base map & terrain ──
+  // ── Base map ──
 
-  private buildBaseAndTerrain(): HTMLElement {
+  private buildBase(): HTMLElement {
     const select = h('select', { class: 'wide', onchange: () => this.pickBase(select.value) });
     this.baseSelect = select;
     this.syncBaseOptions();
-    const made = this.topic(
+    this.peaksBox = h('input', { type: 'checkbox', checked: this.terrain.peaks, onchange: () => this.setPeaks(this.peaksBox.checked) });
+    return this.topic(
       'base',
-      '🗺️ Base map & terrain',
+      '🗺️ Base map',
       true,
       this.registerItem({
         el: h('div', {}, h('div', { class: 'base-select-row' }, select, this.baseInfoSlot), this.baseParamBox),
@@ -1752,16 +1836,41 @@ export class Panel {
         searchText: 'base map swisstopo satellite aerial imagery osm opentopo cyclosm usgs austria france germany norway sweden japan',
         isActive: () => false,
       }),
-      h('div', { class: 'group-title' }, 'Terrain'),
+      this.registerItem({
+        el: h(
+          'label',
+          { class: 'row', title: 'Name, altitude and distance from the camera. Click a label to stand on that summit.' },
+          this.peaksBox,
+          h('span', {}, '🏔️ Peak names'),
+        ),
+        sectionId: 'base',
+        searchText: 'peak names summits mountains labels',
+        isActive: () => this.terrain.peaks,
+      }),
+    );
+  }
+
+  private peaksBox!: HTMLInputElement;
+
+  private setPeaks(on: boolean): void {
+    this.terrain.peaks = on;
+    if (this.peaksBox) this.peaksBox.checked = on;
+    this.onPeaks(on);
+    this.onStateChange();
+  }
+
+  private buildTerrain(): HTMLElement {
+    return this.topic(
+      'terrain',
+      '⛰️ Terrain',
+      false,
       this.registerItem({
         el: h('div', { class: 'terrain-controls-block' }, ...this.buildTerrainControls()),
-        sectionId: 'base',
-        searchText: 'terrain 3d vertical exaggeration relief shading hillshade elevation colours water lakes rivers peak names summits',
+        sectionId: 'terrain',
+        searchText: 'terrain 3d vertical exaggeration relief shading hillshade elevation colours water lakes rivers',
         isActive: () => false,
       }),
     );
-    this.sections.set('terrain', made);
-    return made;
   }
 
   /** Rebuilds the base-map dropdown, hiding regional base maps outside the current view unless All regions is on. */
@@ -1792,7 +1901,11 @@ export class Panel {
   private pickBase(id: string): void {
     void this.layers.setBase(id || null).then(() => this.syncBase());
     // Without a base map the colour relief makes the terrain readable.
-    if (!id && !this.terrain.colorRelief) this.setColorRelief(true);
+    if (!id && !this.terrain.colorRelief) {
+      this.terrain.water = true;
+      this.waterBox.checked = true;
+      this.setColorRelief(true);
+    }
   }
 
   syncBase(): void {
@@ -2011,6 +2124,7 @@ export class Panel {
   // ── Terrain ──
 
   private colorReliefBox!: HTMLInputElement;
+  private waterBox!: HTMLInputElement;
 
   private setColorRelief(on: boolean): void {
     this.terrain.colorRelief = on;
@@ -2069,30 +2183,16 @@ export class Panel {
       h(
         'label',
         { class: 'row', title: 'Shown without a base map or with elevation colours' },
-        h('input', {
+        (this.waterBox = h('input', {
           type: 'checkbox',
           checked: t.water,
-          onchange: (e: Event) => {
-            t.water = (e.target as HTMLInputElement).checked;
+          onchange: () => {
+            t.water = this.waterBox.checked;
             this.applyWater();
             this.onStateChange();
           },
-        }),
+        })),
         h('span', {}, 'Blue lakes and rivers'),
-      ),
-      h(
-        'label',
-        { class: 'row', title: 'Name, altitude and distance from the camera. Click a label to stand on that summit.' },
-        h('input', {
-          type: 'checkbox',
-          checked: t.peaks,
-          onchange: (e: Event) => {
-            t.peaks = (e.target as HTMLInputElement).checked;
-            this.onPeaks(t.peaks);
-            this.onStateChange();
-          },
-        }),
-        h('span', {}, 'Peak names'),
       ),
     ];
   }

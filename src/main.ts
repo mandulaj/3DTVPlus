@@ -156,6 +156,7 @@ map.once('load', async () => {
   const peaks = new PeakLabels(map, look);
   const weather = new Weather(map);
   weather.onChange = saveWeather;
+  weather.dangerWithin = (view) => slf.dangerWithin(view);
   const weatherCard = new WeatherCard(slf);
   weather.onOpen = (spot) => weatherCard.open(spot);
   weatherCard.onChange = (spot) => weather.setOpen(spot?.key ?? null);

@@ -436,6 +436,44 @@ export class SlfLayers {
   }
   private bulletinLoad: Promise<void> | null = null;
 
+  /**
+   * Lowest and highest danger level among the bulletin regions touching an area, with the time the
+   * bulletin holds for; null outside the bulletin's area or when no region there is rated.
+   * Loads the bulletin if it is not on the map.
+   */
+  async dangerWithin(view: { west: number; south: number; east: number; north: number }): Promise<{ min: number; max: number; colour: string; from: number; to: number } | null> {
+    if (!this.bulletinRegions) {
+      this.bulletinLoad ??= fetch('https://aws.slf.ch/api/bulletin/caaml/en/geojson', { signal: AbortSignal.timeout(15000) })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((data) => {
+          this.bulletinRegions ??= regionsOf(data);
+        })
+        .finally(() => (this.bulletinLoad = null));
+      await this.bulletinLoad;
+    }
+    let found: { min: number; max: number; colour: string; from: number; to: number } | null = null;
+    for (const region of this.bulletinRegions ?? []) {
+      const [minX, minY, maxX, maxY] = region.box;
+      if (maxX < view.west || minX > view.east || maxY < view.south || minY > view.north) continue;
+      const p = region.properties;
+      const levels = (p.dangerRatings ?? []).map((r: any) => DANGER[r?.mainValue]).filter(Boolean) as { level: number; color: string }[];
+      const from = Date.parse(p.validTime?.startTime);
+      const to = Date.parse(p.validTime?.endTime);
+      if (!levels.length || !Number.isFinite(from) || !Number.isFinite(to)) continue;
+      for (const danger of levels) {
+        if (!found) found = { min: danger.level, max: danger.level, colour: danger.color, from, to };
+        if (danger.level < found.min) found.min = danger.level;
+        if (danger.level > found.max) {
+          found.max = danger.level;
+          found.colour = danger.color;
+        }
+      }
+      found!.from = Math.min(found!.from, from);
+      found!.to = Math.max(found!.to, to);
+    }
+    return found;
+  }
+
   private stationLists = new Map<StationType, { fetched: number; features: any[] }>();
 
   /** The nearest stations measuring something (snow depth, new snow…), nearest first; empty if none within `reach` km. */

@@ -8,6 +8,7 @@ import * as maplibregl from 'maplibre-gl';
 import { interaction } from './interaction';
 import { vectorLayers } from './map';
 import { h, toast } from './ui/dom';
+import { groundBounds } from './viewport';
 
 const API = 'https://api.open-meteo.com/v1/forecast';
 const DAILY = 'weather_code,temperature_2m_min,temperature_2m_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,precipitation_sum,snowfall_sum';
@@ -54,6 +55,35 @@ export function symbol(code: number): [string, string] {
   if (code === 85 || code === 86) return ['🌨️', 'snow showers'];
   if (code >= 95) return ['⛈️', 'thunderstorm'];
   return ['❔', 'unknown'];
+}
+
+/** How bad a day's weather is for being outside, 0 (clear) to 10 (thunderstorm): orders WMO codes. */
+export function severity(code: number): number {
+  if (code <= 3) return code;
+  if (code === 45 || code === 48) return 4;
+  if (code >= 51 && code <= 57) return 5;
+  if (code >= 80 && code <= 82) return 6;
+  if (code >= 61 && code <= 67) return 7;
+  if (code === 85 || code === 86) return 8;
+  if (code >= 71 && code <= 77) return 9;
+  if (code >= 95) return 10;
+  return 3;
+}
+
+/** The typical (middle), best and worst weather code among several points; null for none. */
+export function typicalWeather(codes: number[]): { typical: number; best: number; worst: number } | null {
+  const sorted = codes.filter((c) => Number.isFinite(c)).sort((a, b) => severity(a) - severity(b));
+  if (!sorted.length) return null;
+  return { typical: sorted[Math.floor((sorted.length - 1) / 2)], best: sorted[0], worst: sorted[sorted.length - 1] };
+}
+
+/** Avalanche danger over an area: lowest and highest level, the highest one's colour, and the time (ms) it holds for. */
+export interface DangerSpan {
+  min: number;
+  max: number;
+  colour: string;
+  from: number;
+  to: number;
 }
 
 export const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
@@ -106,6 +136,10 @@ export class Weather {
   onChange: () => void = () => {};
   /** A forecast pill was clicked. */
   onOpen: (spot: Spot) => void = () => {};
+  /** Set by the app: avalanche danger over the area in view (null: none published there). */
+  dangerWithin: (view: { west: number; south: number; east: number; north: number }) => Promise<DangerSpan | null> = async () => null;
+  private danger: DangerSpan | null = null;
+  private shown: Forecast[] = [];
   private bar = h('div', { class: 'weather-days', hidden: true });
   private cache = new Map<string, Forecast>();
   private markers = new Map<string, maplibregl.Marker>();
@@ -267,7 +301,17 @@ export class Weather {
       this.fill(marker.getElement(), spot, forecast);
       marker.getElement().classList.toggle('open', spot.key === this.openKey);
     }
-    this.renderDays(spots.map((s) => this.cache.get(s.key)).find(Boolean));
+    this.shown = spots.map((s) => this.cache.get(s.key)).filter((f): f is Forecast => Boolean(f));
+    this.renderDays();
+    // The avalanche bulletin for the same view arrives on its own and is added to the row.
+    try {
+      const danger = await this.dangerWithin(groundBounds(this.map));
+      if (token !== this.request || !this.enabled) return;
+      this.danger = danger;
+    } catch {
+      this.danger = null; // bulletin unavailable: the row goes without
+    }
+    this.renderDays();
   }
 
   private fill(element: HTMLElement, spot: Spot, f: Forecast): void {
@@ -289,20 +333,39 @@ export class Weather {
     );
   }
 
-  /** The row of days at the top. */
-  private renderDays(sample: Forecast | undefined): void {
+  /** The row of days at the top: each with the typical weather of the points in view, and the avalanche danger where a bulletin covers the day. */
+  private renderDays(): void {
+    const sample = this.shown[0];
     if (!sample) return;
     this.bar.hidden = false;
+    const danger = this.danger;
     this.bar.replaceChildren(
       ...sample.days.map((date, i) => {
         const day = new Date(`${date}T12:00:00`);
         const label = i === 0 ? 'Today' : day.toLocaleDateString(undefined, { weekday: 'long' });
+        const lines = [day.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })];
+        const extras: HTMLElement[] = [];
+        const weather = typicalWeather(this.shown.map((f) => f.code[f.days.indexOf(date)]));
+        if (weather) {
+          const [icon, words] = symbol(weather.typical);
+          extras.push(h('span', { class: 'day-weather' }, icon));
+          const range = weather.best === weather.worst ? '' : ` (from ${symbol(weather.best)[1]} to ${symbol(weather.worst)[1]})`;
+          lines.push(`Weather in view: typically ${words}${range}`);
+        }
+        const start = new Date(`${date}T00:00:00`).getTime();
+        if (danger && danger.to > Date.now() && danger.from < start + 86400000 && danger.to > start) {
+          const levels = danger.min === danger.max ? `${danger.max}` : `${danger.min}–${danger.max}`;
+          const badge = h('span', { class: 'day-danger' }, levels);
+          badge.style.background = danger.colour;
+          extras.push(badge);
+          lines.push(`Avalanche danger in view: level ${levels} of 5 (SLF bulletin, valid until ${new Date(danger.to).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })})`);
+        }
         return h(
           'button',
           {
             type: 'button',
-            class: i === this.day ? 'on' : '',
-            title: day.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }),
+            class: [i === this.day ? 'on' : '', day.getDay() === 0 || day.getDay() === 6 ? 'weekend' : ''].join(' ').trim(),
+            title: lines.join('\n'),
             onclick: () => {
               this.day = i;
               this.onChange();
@@ -310,6 +373,7 @@ export class Weather {
             },
           },
           label,
+          ...extras,
         );
       }),
     );

@@ -110,6 +110,7 @@ export function enableContextMenu(
         `<div class="popup context"><div class="context-head"><h3 data-field="place">Location</h3>` +
           `<button type="button" class="context-weather-pill" data-context="weather" data-field="weather-pill" title="Open full meteo forecast">🌤️ Forecast ↗</button></div>` +
           `<table><tr><td class="muted">Height</td><td data-field="height">…</td></tr>` +
+          `<tr data-field="snow-row" hidden><td class="muted">Snow</td><td data-field="snow"></td></tr>` +
           `<tr><td class="muted">WGS84</td><td>${lat.toFixed(5)}, ${lng.toFixed(5)}</td></tr>${swiss}` +
           `<tr data-field="peak-row" hidden><td class="muted">Near</td><td data-field="peak"></td></tr></table>` +
           `<div class="context-avy" data-field="avalanche" hidden></div>` +
@@ -126,23 +127,42 @@ export function enableContextMenu(
     const field = (name: string) => popup.getElement()?.querySelector<HTMLElement>(`[data-field="${name}"]`) ?? null;
     renderCondLinks();
 
-    // Compact live weather pill (icon + temp + wind) linking to the full meteo forecast card.
+    // Compact live weather pill (icon + temp + wind) + modelled snow depth.
     weatherAbort?.abort();
     const wCtrl = (weatherAbort = new AbortController());
     void fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=temperature_2m,weather_code,wind_speed_10m&forecast_days=1`,
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=temperature_2m,weather_code,wind_speed_10m&hourly=snow_depth&forecast_days=1`,
       { signal: AbortSignal.any([wCtrl.signal, AbortSignal.timeout(6000)]) },
     )
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (token !== request || !data?.current) return;
         const pill = field('weather-pill');
-        if (!pill) return;
-        const [icon, words] = weatherSymbol(Number(data.current.weather_code ?? 0));
-        const temp = Number.isFinite(Number(data.current.temperature_2m)) ? `${Math.round(Number(data.current.temperature_2m))}°C` : '';
-        const wind = Number.isFinite(Number(data.current.wind_speed_10m)) ? ` · ${Math.round(Number(data.current.wind_speed_10m))} km/h` : '';
-        pill.textContent = `${icon} ${temp}${wind} ↗`;
-        pill.title = `${words} — open full meteo forecast`;
+        if (pill) {
+          const [icon, words] = weatherSymbol(Number(data.current.weather_code ?? 0));
+          const temp = Number.isFinite(Number(data.current.temperature_2m)) ? `${Math.round(Number(data.current.temperature_2m))}°C` : '';
+          const wind = Number.isFinite(Number(data.current.wind_speed_10m)) ? ` · ${Math.round(Number(data.current.wind_speed_10m))} km/h` : '';
+          pill.textContent = `${icon} ${temp}${wind} ↗`;
+          pill.title = `${words} — open full meteo forecast`;
+        }
+        const times: string[] | undefined = data.hourly?.time;
+        const depths: (number | null)[] | undefined = data.hourly?.snow_depth;
+        if (Array.isArray(times) && Array.isArray(depths)) {
+          const hourPrefix = typeof data.current.time === 'string' ? data.current.time.slice(0, 13) : '';
+          let idx = hourPrefix ? times.findIndex((t) => t.startsWith(hourPrefix)) : -1;
+          if (idx < 0) idx = depths.findIndex((v) => v !== null && Number.isFinite(Number(v)));
+          const meters = idx >= 0 ? Number(depths[idx]) : NaN;
+          if (Number.isFinite(meters) && meters >= 0.005) {
+            const cm = Math.round(meters * 100);
+            const snowRow = field('snow-row');
+            const snowCell = field('snow');
+            if (snowRow && snowCell) {
+              snowRow.hidden = false;
+              snowCell.textContent = `~${cm} cm`;
+              snowCell.title = 'Modelled snow depth at this grid cell (Open-Meteo)';
+            }
+          }
+        }
       })
       .catch(() => {
         /* keep default Forecast button */

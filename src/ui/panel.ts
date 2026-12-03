@@ -15,6 +15,8 @@ import { REPORT_SPANS, reportLegend } from '../layers/gipfelbuch';
 import { skitourLegend } from '../layers/skitour';
 import type { CustomLayers } from '../layers/customLayers';
 import { METEO_MODELS, METEO_VARS, type MeteoModel, type MeteoVar } from '../layers/meteoOverlay';
+import { MENU_THEMES, REGION, THEME_COLOURS, intersectsViewport, matchesQuery, matchesThemes, type BBox, type MenuTheme } from '../layers/regions';
+import { groundBounds } from '../viewport';
 import { renderLegendBox } from './legends';
 import { h, info, slider } from './dom';
 
@@ -62,12 +64,14 @@ function section(title: string, open: boolean, ...children: (Node | null)[]): HT
 
 /** Menu sections by topic, and the map overlays (catalog ids) listed in each. */
 const TOPIC_OVERLAYS: Record<string, string[]> = {
+  skiMaps: ['ch-skitouren', 'ch-snowshoe'],
   ski: ['ch-winter-hiking', 'ch-winter-huts', 'ch-winter-lifts', 'ch-wildlife', 'osm-pistes', 'wmt-slopes'],
   snow: ['topo-slope', 'topo-aspect', 'ch-slope30', 'ch-slope-classes', 'slf-cat', 'slf-ath', 'slf-slope', 'fr-slopes', 'no-varsom-runout', 'jp-slope', 'ch-protect-forest', 'ch-permafrost', 'copernicus-gfsc', 'copernicus-sws', 'gibs-snow'],
   hiking: ['ch-hiking', 'ch-hiking-closures', 'ch-wanderland', 'wmt-hiking', 'ch-huntingban'],
   cycling: ['ch-veloland', 'ch-mtbland', 'wmt-cycling', 'wmt-mtb'],
   global: ['no-trails', 'us-trails'],
   paragliding: ['ch-glider', 'ch-obstacles', 'ch-icao', 'kk7-skyways', 'kk7-thermals'],
+  geology: ['ch-geology', 'global-geology'],
   weather: ['ch-radar'],
 };
 const SAC_NOTE = 'Lines from the SAC route portal, asked live from SAC (Switzerland and nearby, from zoom 10). The most complete and current set, with a link to each route\'s SAC page. Unofficial use: SAC has granted no licence for showing its data here, which is why it must be switched on under Settings.';
@@ -105,8 +109,25 @@ function paramControl(def: LayerDef, value: string | undefined, onchange: (value
   return select;
 }
 
-/** Overlay under which the Skitourenguru toggle appears. */
-const GURU_PARENT = 'ch-skitouren';
+interface FilterItem {
+  el: HTMLElement;
+  sectionId: string;
+  searchText: string;
+  themes?: readonly MenuTheme[];
+  coverage?: BBox;
+  isActive: () => boolean;
+}
+
+const CORE_SECTIONS = new Set(['base', 'weather', 'custom', 'settings']);
+const ROUTE_SUBSECTIONS = new Set(['ski', 'hiking', 'cycling', 'global']);
+const SECTION_THEMES: Partial<Record<string, MenuTheme>> = {
+  snow: 'ski',
+  ski: 'ski',
+  hiking: 'hiking',
+  cycling: 'cycling',
+  paragliding: 'paragliding',
+  geology: 'geology',
+};
 
 export class Panel {
   private legends = new Map<string, Legend>();
@@ -118,6 +139,16 @@ export class Panel {
   private baseInfoSlot = h('span', {});
   private baseSelect!: HTMLSelectElement;
   private slfBox = h('div');
+  private guruSlot = h('div', { class: 'guru-slot' });
+  private filterItems: FilterItem[] = [];
+  private searchQuery = '';
+  private activeThemes = new Set<MenuTheme>();
+  private showAllRegions = false;
+  private savedOpenState: Map<string, boolean> | null = null;
+  private regionStatusEl = h('span', { class: 'muted region-count' });
+  private resetFilterBtn!: HTMLButtonElement;
+  private noResultsEl = h('div', { class: 'muted menu-no-results', hidden: true }, 'No layers match your filter.');
+  private filterTimer: number | null = null;
   private sacBoxes = new Map<SacDiscipline, HTMLInputElement>();
   private sacExpands = new Map<SacDiscipline, { toggle: HTMLButtonElement; body: HTMLElement; select: HTMLSelectElement; setEnabled: (on: boolean) => void }>();
   private sacParts: { body: HTMLElement; hint: HTMLElement; ids: SacDiscipline[] }[] = [];
@@ -190,8 +221,21 @@ export class Panel {
   /** Adds a tool's own block to a section of the panel (by topic; unknown topics go above Settings). */
   addTo(topic: string, block: HTMLElement): void {
     const body = this.sections.get(topic)?.querySelector(':scope > .section-body');
-    if (body) body.append(block);
-    else this.settingsSection?.before(block);
+    if (body) {
+      body.append(block);
+      if (topic === 'snow') {
+        this.registerItem({
+          el: block,
+          sectionId: 'snow',
+          searchText: `avalanche terrain check slope aspect exposure ski touring ${block.textContent ?? ''}`,
+          themes: ['ski', 'mountaineering'],
+          isActive: () => false,
+        });
+        this.applyFilters();
+      }
+    } else {
+      this.settingsSection?.before(block);
+    }
   }
 
   /** Opens a section (and any parent section wrapping it) and brings it into view. */
@@ -243,7 +287,9 @@ export class Panel {
       'div',
       { class: 'panel-body' },
       h('h1', {}, '3D Terrain Viewer'),
+      this.buildFilterBar(),
       this.buildPresets(),
+      this.noResultsEl,
       this.buildBaseAndTerrain(),
       this.buildWeather(),
       this.buildSnow(),
@@ -251,22 +297,269 @@ export class Panel {
       this.buildRoutes(),
       this.buildPois(),
       this.buildParagliding(),
+      this.buildGeology(),
       this.buildCustomLayers(),
       this.buildMore(),
       this.buildSettings(),
     );
     this.sac.onHint = (hint) => this.sacParts.forEach((part) => (part.hint.textContent = hint ?? ''));
     this.renderSac();
+    this.renderGuru();
     this.syncSlf();
     this.legendBox.hidden = true;
     const footer = h('div', { class: 'panel-footer' }, this.tracksContainer, this.legendBox);
-    this.root.append(toggle, body, footer);
+    const card = h('div', { class: 'panel-card' }, body, footer);
+    this.root.append(toggle, card);
     // Each section's header shows how many things are switched on inside it.
-    body.addEventListener('change', () => window.setTimeout(() => this.countActive(), 0));
+    body.addEventListener('change', () => window.setTimeout(() => { this.countActive(); this.applyFilters(); }, 0));
     body.addEventListener('click', () => window.setTimeout(() => this.countActive(), 0));
     this.countActive();
+    this.applyFilters();
+    this.syncBaseOptions();
+    this.map.on('moveend', () => {
+      if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
+      this.filterTimer = window.setTimeout(() => {
+        this.filterTimer = null;
+        this.applyFilters();
+        this.syncBaseOptions();
+      }, 250);
+    });
     // On a phone the map comes first: the layer panel opens on demand.
     if (window.matchMedia('(max-width: 700px)').matches) this.root.classList.add('collapsed');
+  }
+
+  // ── Search, theme pills & viewport region filter ──
+
+  private registerItem(item: FilterItem): HTMLElement {
+    this.filterItems.push(item);
+    const primary = item.themes?.[0];
+    if (primary) {
+      item.el.classList.add('themed-item');
+      item.el.style.setProperty('--item-theme', THEME_COLOURS[primary]);
+    }
+    return item.el;
+  }
+
+  private buildFilterBar(): HTMLElement {
+    const searchInput = h('input', {
+      type: 'search',
+      class: 'menu-search-input',
+      placeholder: 'Search layers (ski, slope, rock, wind…)',
+      'aria-label': 'Search layers',
+      oninput: () => {
+        this.searchQuery = searchInput.value;
+        clearBtn.hidden = !this.searchQuery;
+        this.applyFilters();
+      },
+    });
+    const clearBtn = h(
+      'button',
+      {
+        type: 'button',
+        class: 'menu-search-clear',
+        title: 'Clear search',
+        hidden: true,
+        onclick: () => {
+          searchInput.value = '';
+          this.searchQuery = '';
+          clearBtn.hidden = true;
+          this.applyFilters();
+          searchInput.focus();
+        },
+      },
+      '×',
+    );
+    const searchRow = h('div', { class: 'menu-search' }, searchInput, clearBtn);
+
+    const pills = MENU_THEMES.map((t) => {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'theme-pill',
+          'aria-label': t.label,
+          'aria-pressed': 'false',
+          title: `${t.label} (click to filter; combine multiple)`,
+          onclick: () => {
+            if (this.activeThemes.has(t.id)) this.activeThemes.delete(t.id);
+            else this.activeThemes.add(t.id);
+            const on = this.activeThemes.has(t.id);
+            btn.classList.toggle('on', on);
+            btn.setAttribute('aria-pressed', String(on));
+            this.applyFilters();
+          },
+        },
+        t.icon,
+      );
+      btn.style.setProperty('--theme-color', t.colour);
+      return btn;
+    });
+    const themeStrip = h('div', { class: 'theme-pills', role: 'group', 'aria-label': 'Filter by theme' }, ...pills);
+
+    const regionBox = h('input', {
+      type: 'checkbox',
+      checked: this.showAllRegions,
+      onchange: () => {
+        this.showAllRegions = regionBox.checked;
+        this.applyFilters();
+        this.syncBaseOptions();
+      },
+    });
+    const regionRow = h(
+      'div',
+      { class: 'region-bar' },
+      h(
+        'label',
+        { class: 'region-toggle', title: 'Show layers outside the current map view (e.g. Norway, USA, Austria, Japan)' },
+        regionBox,
+        h('span', {}, 'All regions'),
+      ),
+      this.regionStatusEl,
+      (this.resetFilterBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'filter-reset-btn',
+          title: 'Reset search, themes and region filter',
+          hidden: true,
+          onclick: () => {
+            searchInput.value = '';
+            this.searchQuery = '';
+            clearBtn.hidden = true;
+            this.activeThemes.clear();
+            for (const p of pills) {
+              p.classList.remove('on');
+              p.setAttribute('aria-pressed', 'false');
+            }
+            this.showAllRegions = false;
+            regionBox.checked = false;
+            this.applyFilters();
+            this.syncBaseOptions();
+          },
+        },
+        '↺ Reset',
+      )),
+    );
+
+    return h('div', { class: 'menu-filter-bar' }, searchRow, themeStrip, regionRow);
+  }
+
+  private applyFilters(): void {
+    const query = this.searchQuery.trim();
+    const isSearching = query.length > 0;
+    const hasThemes = this.activeThemes.size > 0;
+
+    let view = null;
+    try {
+      view = groundBounds(this.map, 120);
+    } catch {
+      view = null;
+    }
+
+    // Save section open/closed state when entering search, restore when clearing search.
+    if (isSearching && !this.savedOpenState) {
+      this.savedOpenState = new Map();
+      for (const [id, el] of this.sections) this.savedOpenState.set(id, el.open);
+    } else if (!isSearching && this.savedOpenState) {
+      for (const [id, wasOpen] of this.savedOpenState) {
+        const el = this.sections.get(id);
+        if (el) el.open = wasOpen;
+      }
+      this.savedOpenState = null;
+    }
+
+    const visibleInSection = new Map<string, number>();
+    let hiddenByRegion = 0;
+    let totalVisible = 0;
+
+    for (const item of this.filterItems) {
+      if (item.el.childElementCount === 0) {
+        item.el.hidden = true;
+        continue;
+      }
+      const active = item.isActive();
+      const queryOk = !isSearching || matchesQuery(query, item.searchText, item.themes);
+      const themeOk = !hasThemes || item.themes === undefined || matchesThemes(item.themes, this.activeThemes) || active;
+      const regionOk = this.showAllRegions || isSearching || intersectsViewport(item.coverage, view) || active;
+
+      if (queryOk && themeOk && !regionOk) hiddenByRegion++;
+      const show = queryOk && themeOk && regionOk;
+      item.el.hidden = !show;
+
+      if (show) {
+        totalVisible++;
+        visibleInSection.set(item.sectionId, (visibleInSection.get(item.sectionId) ?? 0) + 1);
+      }
+    }
+
+    // Show/hide each section based on visible items (and core status).
+    for (const [id, el] of this.sections) {
+      if (id === 'terrain' || id === 'routes') continue; // 'terrain' aliases 'base'; 'routes' handled after children
+      const count = visibleInSection.get(id) ?? 0;
+      const isCore = CORE_SECTIONS.has(id);
+      let showSection: boolean;
+      if (isSearching) {
+        showSection = count > 0;
+        if (showSection) el.open = true;
+      } else if (hasThemes) {
+        showSection = isCore || count > 0;
+      } else {
+        showSection = isCore || count > 0;
+      }
+      el.hidden = !showSection;
+
+      // Hide .group-title headers whose following siblings are all hidden.
+      const body = el.querySelector(':scope > .section-body');
+      if (body) this.syncGroupTitles(body);
+    }
+
+    // Handle parent 'routes' section based on its sub-sections.
+    const routesEl = this.sections.get('routes');
+    if (routesEl) {
+      let anyRouteSubVisible = false;
+      for (const subId of ROUTE_SUBSECTIONS) {
+        const subEl = this.sections.get(subId);
+        if (subEl && !subEl.hidden) anyRouteSubVisible = true;
+      }
+      routesEl.hidden = !anyRouteSubVisible;
+      if (isSearching && anyRouteSubVisible) routesEl.open = true;
+    }
+
+    // Update region status hint, reset button & no-results message.
+    if (this.showAllRegions) {
+      this.regionStatusEl.textContent = 'showing all';
+    } else if (hiddenByRegion > 0) {
+      this.regionStatusEl.textContent = `${hiddenByRegion} outside view`;
+    } else {
+      this.regionStatusEl.textContent = '';
+    }
+    if (this.resetFilterBtn) {
+      this.resetFilterBtn.hidden = !(isSearching || hasThemes || this.showAllRegions);
+    }
+    this.noResultsEl.hidden = !(isSearching && totalVisible === 0);
+  }
+
+  /** Hides any `.group-title` inside a section body that has no visible non-title sibling before the next `.group-title`. */
+  private syncGroupTitles(body: Element): void {
+    const children = [...body.children] as HTMLElement[];
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (!child.classList.contains('group-title')) continue;
+      let hasVisible = false;
+      for (let j = i + 1; j < children.length; j++) {
+        const next = children[j];
+        if (next.classList.contains('group-title')) break;
+        if (!next.hidden && next.childElementCount > 0) {
+          hasVisible = true;
+          break;
+        }
+        if (!next.hidden && !next.classList.contains('muted') && next.tagName !== 'DIV') {
+          hasVisible = true;
+          break;
+        }
+      }
+      child.hidden = !hasVisible;
+    }
   }
 
   // ── Weather ──
@@ -374,42 +667,68 @@ export class Panel {
       'weather',
       '🌤️ Weather & webcams',
       false,
-      h(
-        'label',
-        { class: 'row' },
-        this.weatherBox,
-        h('span', {}, 'Towns and summits in view'),
-        info(
-          'Lowest and highest temperature, weather and strongest wind (km/h, arrow shows where it blows to) for the day chosen at the top of the map. Model forecast from Open-Meteo; in and around Switzerland from the MeteoSwiss ICON model. Click any pill for the 72 h vertical cloud meteogram.',
-          [{ label: 'Open-Meteo', href: 'https://open-meteo.com' }, { label: 'MeteoSwiss', href: 'https://www.meteoswiss.admin.ch' }],
+      this.registerItem({
+        el: h(
+          'label',
+          { class: 'row' },
+          this.weatherBox,
+          h('span', {}, 'Towns and summits in view'),
+          info(
+            'Lowest and highest temperature, weather and strongest wind (km/h, arrow shows where it blows to) for the day chosen at the top of the map. Model forecast from Open-Meteo; in and around Switzerland from the MeteoSwiss ICON model. Click any pill for the 72 h vertical cloud meteogram.',
+            [{ label: 'Open-Meteo', href: 'https://open-meteo.com' }, { label: 'MeteoSwiss', href: 'https://www.meteoswiss.admin.ch' }],
+          ),
         ),
-      ),
-      h(
-        'label',
-        { class: 'row' },
-        this.radarBox,
-        h('span', {}, 'Precipitation radar (RainViewer, global)'),
-        info('Global Doppler radar composite (past ~2 hours + short-term nowcast where available) with timeline scrubber and play loop.', [
-          { label: 'RainViewer', href: 'https://www.rainviewer.com' },
-        ]),
-      ),
-      this.radarExtra,
+        sectionId: 'weather',
+        searchText: 'weather forecast towns summits temperature wind clouds meteogram open-meteo meteoswiss',
+        isActive: () => this.weatherBox.checked,
+      }),
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            this.radarBox,
+            h('span', {}, 'Precipitation radar (RainViewer, global)'),
+            info('Global Doppler radar composite (past ~2 hours + short-term nowcast where available) with timeline scrubber and play loop.', [
+              { label: 'RainViewer', href: 'https://www.rainviewer.com' },
+            ]),
+          ),
+          this.radarExtra,
+        ),
+        sectionId: 'weather',
+        searchText: 'precipitation rain snow radar rainviewer weather doppler global',
+        isActive: () => this.radarBox.checked,
+      }),
+      ...this.overlayRowsFor('weather'),
       h('div', { class: 'group-title' }, 'Meteo map overlay (Windy-style)'),
-      varSelect,
-      modelSelect,
-      meteoExtra,
-      this.meteoHint,
-      h(
-        'label',
-        { class: 'row' },
-        this.webcamBox,
-        h('span', {}, 'Webcams'),
-        info(
-          'Camera icons where a webcam is known; click one for a link to it. Without setup they come from OpenStreetMap (a stored copy for Switzerland and around; link only). With your own free Windy Webcams API key (Settings) they come from Windy, with a preview picture.',
-          [{ label: 'Windy Webcams API', href: 'https://api.windy.com' }, { label: 'OpenStreetMap', href: 'https://www.openstreetmap.org' }],
+      this.registerItem({
+        el: h('div', { class: 'meteo-block' }, varSelect, modelSelect, meteoExtra, this.meteoHint),
+        sectionId: 'weather',
+        searchText: 'meteo map windy wind gusts temperature freezing level snow depth cloud cover rain weather forecast 3d slice',
+        isActive: () => Boolean(varSelect.value),
+      }),
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            this.webcamBox,
+            h('span', {}, 'Webcams'),
+            info(
+              'Camera icons where a webcam is known; click one for a link to it. Without setup they come from OpenStreetMap (a stored copy for Switzerland and around; link only). With your own free Windy Webcams API key (Settings) they come from Windy, with a preview picture.',
+              [{ label: 'Windy Webcams API', href: 'https://api.windy.com' }, { label: 'OpenStreetMap', href: 'https://www.openstreetmap.org' }],
+            ),
+          ),
+          this.webcamHint,
         ),
-      ),
-      this.webcamHint,
+        sectionId: 'weather',
+        searchText: 'webcams cameras live view snow conditions weather windy',
+        isActive: () => this.webcamBox.checked,
+      }),
     );
   }
 
@@ -424,6 +743,11 @@ export class Panel {
   private topic(id: string, title: string, open: boolean, ...children: (Node | null)[]): HTMLDetailsElement {
     const made = section(title, open, ...children);
     this.sections.set(id, made);
+    const sectionTheme = SECTION_THEMES[id];
+    if (sectionTheme) {
+      made.classList.add('themed-section');
+      made.style.setProperty('--section-theme', THEME_COLOURS[sectionTheme]);
+    }
     const toggle = h('input', {
       type: 'checkbox',
       class: 'section-toggle',
@@ -507,8 +831,8 @@ export class Panel {
     this.countActive();
   }
 
-  private overlayRowsFor(topic: string): HTMLElement[] {
-    return TOPIC_OVERLAYS[topic].map((id) => byId.get(id)).filter((def): def is LayerDef => !!def).map((def) => this.overlayRow(def));
+  private overlayRowsFor(topic: string, sectionId = topic): HTMLElement[] {
+    return TOPIC_OVERLAYS[topic].map((id) => byId.get(id)).filter((def): def is LayerDef => !!def).map((def) => this.overlayRow(def, sectionId));
   }
 
   /** How many switches are on in each section, shown beside its title, plus tri-state parent toggle sync. */
@@ -578,26 +902,55 @@ export class Panel {
       'reports',
       '📝 Reports',
       false,
-      ...this.reportRow(),
-      h(
-        'label',
-        { class: 'row' },
-        skBox,
-        h('span', {}, 'Skitour.fr outings & steep lines'),
-        info(
-          'Recent ski-touring & pente raide (Toponeige 4.x–5.x) outings from Skitour.fr as rounded-square badges with skiability dots and direct links. Refreshed twice daily via GitHub Action.',
-          [{ label: 'Skitour.fr', href: 'https://skitour.fr' }],
+      this.registerItem({
+        el: h('div', {}, ...this.reportRow()),
+        sectionId: 'reports',
+        searchText: 'condition reports gipfelbuch ski touring snow hiking climbing mountaineering recent outings alps',
+        themes: ['ski', 'hiking', 'mountaineering'],
+        coverage: REGION.ALPS,
+        isActive: () => this.reportBoxes.some((b) => b.checked),
+      }),
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            skBox,
+            h('span', {}, 'Skitour.fr outings & steep lines'),
+            info(
+              'Recent ski-touring & pente raide (Toponeige 4.x–5.x) outings from Skitour.fr as rounded-square badges with skiability dots and direct links. Refreshed twice daily via GitHub Action.',
+              [{ label: 'Skitour.fr', href: 'https://skitour.fr' }],
+            ),
+          ),
+          skExtra,
         ),
-      ),
-      skExtra,
-      h(
-        'label',
-        { class: 'row' },
-        this.c2cOutingsBox,
-        h('span', {}, 'Camptocamp live outings (FR/CH/IT/ES)'),
-        info('Recent community condition reports from api.camptocamp.org in the current viewport.', [{ label: 'Camptocamp.org', href: 'https://www.camptocamp.org' }]),
-      ),
-      this.c2cOutingsHint,
+        sectionId: 'reports',
+        searchText: 'skitour.fr ski touring steep skiing pente raide toponeige outings reports snow france alps',
+        themes: ['ski'],
+        coverage: REGION.ALPS,
+        isActive: () => skBox.checked,
+      }),
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            this.c2cOutingsBox,
+            h('span', {}, 'Camptocamp live outings (FR/CH/IT/ES)'),
+            info('Recent community condition reports from api.camptocamp.org in the current viewport.', [{ label: 'Camptocamp.org', href: 'https://www.camptocamp.org' }]),
+          ),
+          this.c2cOutingsHint,
+        ),
+        sectionId: 'reports',
+        searchText: 'camptocamp live outings condition reports ski touring mountaineering climbing alps',
+        themes: ['ski', 'hiking', 'mountaineering'],
+        coverage: REGION.ALPS,
+        isActive: () => this.c2cOutingsBox.checked,
+      }),
     );
   }
 
@@ -606,18 +959,36 @@ export class Panel {
       'pois',
       '🏠 Huts & transit',
       false,
-      ...this.hutRow(),
-      h(
-        'label',
-        { class: 'row' },
-        this.transitBox,
-        h('span', {}, '🚆 Mountain transit stops (SBB/PostAuto)'),
-        info('Public transport stops near the map centre (from zoom 11) with live departures, SBB timetable links, and one-click route start.', [
-          { label: 'SBB Timetable', href: 'https://www.sbb.ch' },
-          { label: 'transport.opendata.ch', href: 'https://transport.opendata.ch' },
-        ]),
-      ),
-      this.transitHint,
+      this.registerItem({
+        el: h('div', {}, ...this.hutRow()),
+        sectionId: 'pois',
+        searchText: 'huts shelters refuges accommodation sac cabane ski touring mountaineering hiking alps',
+        themes: ['ski', 'hiking', 'mountaineering'],
+        coverage: REGION.ALPS,
+        isActive: () => this.hutBoxes.some((b) => b.checked),
+      }),
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            this.transitBox,
+            h('span', {}, '🚆 Mountain transit stops (SBB/PostAuto)'),
+            info('Public transport stops near the map centre (from zoom 11) with live departures, SBB timetable links, and one-click route start.', [
+              { label: 'SBB Timetable', href: 'https://www.sbb.ch' },
+              { label: 'transport.opendata.ch', href: 'https://transport.opendata.ch' },
+            ]),
+          ),
+          this.transitHint,
+        ),
+        sectionId: 'pois',
+        searchText: 'transit train bus postauto sbb public transport stops timetable switzerland',
+        themes: ['ski', 'hiking', 'mountaineering', 'cycling', 'paragliding', 'geology'],
+        coverage: REGION.CH,
+        isActive: () => this.transitBox.checked,
+      }),
     );
   }
 
@@ -627,16 +998,27 @@ export class Panel {
       '🌍 Global routes (live)',
       false,
       ...this.overlayRowsFor('global'),
-      h(
-        'label',
-        { class: 'row' },
-        this.nzDocBox,
-        h('span', {}, 'New Zealand DOC Tracks (live)'),
-        info('Live hiking tracks from NZ Department of Conservation ArcGIS REST API (CC BY 4.0).', [
-          { label: 'NZ DOC', href: 'https://www.doc.govt.nz' },
-        ]),
-      ),
-      this.nzDocHint,
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            this.nzDocBox,
+            h('span', {}, 'New Zealand DOC Tracks (live)'),
+            info('Live hiking tracks from NZ Department of Conservation ArcGIS REST API (CC BY 4.0).', [
+              { label: 'NZ DOC', href: 'https://www.doc.govt.nz' },
+            ]),
+          ),
+          this.nzDocHint,
+        ),
+        sectionId: 'global',
+        searchText: 'new zealand doc hiking tracks trails tramping',
+        themes: ['hiking', 'mountaineering'],
+        coverage: REGION.NZ,
+        isActive: () => this.nzDocBox.checked,
+      }),
     );
   }
 
@@ -724,9 +1106,39 @@ export class Panel {
       false,
       h('div', { class: 'group-title' }, 'Routes'),
       this.sacPart('ski'),
-      ...this.routes.filter((spec) => (spec.topic ?? 'ski') === 'ski' && !spec.optional).flatMap((spec) => this.routeRow(spec)),
+      ...this.routes.filter((spec) => (spec.topic ?? 'ski') === 'ski' && !spec.optional).map((spec) => this.routeRow(spec, 'ski')),
+      ...this.overlayRowsFor('skiMaps', 'ski'),
       h('div', { class: 'group-title' }, 'Winter layers'),
       ...this.overlayRowsFor('ski'),
+    );
+  }
+
+  private renderGuru(): void {
+    if (!unofficial.enabled) {
+      this.guruSlot.replaceChildren();
+      return;
+    }
+    const s = this.slfState;
+    const box = h('input', {
+      type: 'checkbox',
+      checked: s.guru,
+      onchange: () => {
+        s.guru = box.checked;
+        void this.guru.setEnabled(s.guru);
+        this.onStateChange();
+      },
+    });
+    this.guruSlot.replaceChildren(
+      h(
+        'label',
+        { class: 'row', title: 'Ski tours across the Alps with Skitourenguru\'s avalanche risk rating for today. Downloads about 14 MB.' },
+        box,
+        h('span', {}, 'Skitourenguru avalanche risk rating'),
+        info('Daily avalanche risk rating per ski tour across the Alps from Skitourenguru. Unofficial use; downloads ~14 MB.', [
+          { label: 'skitourenguru.com', href: 'https://www.skitourenguru.com' },
+        ]),
+        h('span', { class: 'badge', title: 'Unofficial use of Skitourenguru data' }, 'unofficial'),
+      ),
     );
   }
 
@@ -735,40 +1147,83 @@ export class Panel {
       'snow',
       '❄️ Snow & avalanches',
       true,
-      this.slfBox,
-      h(
-        'label',
-        { class: 'row' },
-        this.eawsBox,
-        h('span', {}, 'Avalanche bulletin AT/IT (EAWS + AINEVA)'),
-        info('Live CAAMLv6 avalanche bulletins for Tyrol, South Tyrol, Trentino (avalanche.report) and Italian Alps (AINEVA, CC BY 4.0). Also feeds route planner danger colouring.', [
-          { label: 'avalanche.report', href: 'https://avalanche.report' },
-          { label: 'AINEVA', href: 'https://aineva.it' },
-          { label: 'EAWS', href: 'https://www.avalanches.org' },
-        ]),
-      ),
-      h(
-        'label',
-        { class: 'row' },
-        this.alpineStationsBox,
-        h('span', {}, 'Live AT/IT mountain stations'),
-        info('Real-time 10-minute summit temperature, wind gusts and snow depth from GeoSphere Austria (TAWES, CC BY 4.0) and South Tyrol Open Data Hub (CC0).', [
-          { label: 'GeoSphere Austria', href: 'https://data.hub.geosphere.at' },
-          { label: 'South Tyrol Weather', href: 'https://weather.provinz.bz.it' },
-        ]),
-      ),
-      this.alpineStationsHint,
-      h(
-        'label',
-        { class: 'row' },
-        this.fieldObsBox,
-        h('span', {}, 'Field observations (Regobs / AvCan MIN)'),
-        info('Live crowdsourced & professional snowpack profiles, danger signs and avalanche observations from Varsom/Regobs (Norway/Global, NLOD) and Avalanche Canada MIN.', [
-          { label: 'Regobs.no', href: 'https://www.regobs.no' },
-          { label: 'Avalanche Canada MIN', href: 'https://avalanche.ca' },
-        ]),
-      ),
-      this.fieldObsHint,
+      this.registerItem({
+        el: this.slfBox,
+        sectionId: 'snow',
+        searchText: 'slf snow map depth new snow avalanche bulletin danger level whiterisk stations imis recent avalanches ski touring winter switzerland',
+        themes: ['ski', 'mountaineering'],
+        coverage: REGION.CH,
+        isActive: () => Boolean(this.slfState.snow || this.slfState.bulletin || this.slfState.stations || this.slfState.avalanches),
+      }),
+      this.registerItem({
+        el: this.guruSlot,
+        sectionId: 'snow',
+        searchText: 'skitourenguru ski touring avalanche risk rating danger level alps winter',
+        themes: ['ski'],
+        coverage: REGION.ALPS,
+        isActive: () => this.slfState.guru,
+      }),
+      this.registerItem({
+        el: h(
+          'label',
+          { class: 'row' },
+          this.eawsBox,
+          h('span', {}, 'Avalanche bulletin AT/IT (EAWS + AINEVA)'),
+          info('Live CAAMLv6 avalanche bulletins for Tyrol, South Tyrol, Trentino (avalanche.report) and Italian Alps (AINEVA, CC BY 4.0). Also feeds route planner danger colouring.', [
+            { label: 'avalanche.report', href: 'https://avalanche.report' },
+            { label: 'AINEVA', href: 'https://aineva.it' },
+            { label: 'EAWS', href: 'https://www.avalanches.org' },
+          ]),
+        ),
+        sectionId: 'snow',
+        searchText: 'avalanche bulletin danger level eaws aineva tyrol austria italy south tyrol trentino ski touring snow',
+        themes: ['ski', 'mountaineering'],
+        coverage: REGION.AT_IT,
+        isActive: () => this.eawsBox.checked,
+      }),
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            this.alpineStationsBox,
+            h('span', {}, 'Live AT/IT mountain stations'),
+            info('Real-time 10-minute summit temperature, wind gusts and snow depth from GeoSphere Austria (TAWES, CC BY 4.0) and South Tyrol Open Data Hub (CC0).', [
+              { label: 'GeoSphere Austria', href: 'https://data.hub.geosphere.at' },
+              { label: 'South Tyrol Weather', href: 'https://weather.provinz.bz.it' },
+            ]),
+          ),
+          this.alpineStationsHint,
+        ),
+        sectionId: 'snow',
+        searchText: 'live mountain weather snow stations wind temperature austria italy south tyrol tawes geosphere ski',
+        themes: ['ski', 'mountaineering'],
+        coverage: REGION.AT_IT,
+        isActive: () => this.alpineStationsBox.checked,
+      }),
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            this.fieldObsBox,
+            h('span', {}, 'Field observations (Regobs / AvCan MIN)'),
+            info('Live crowdsourced & professional snowpack profiles, danger signs and avalanche observations from Varsom/Regobs (Norway/Global, NLOD) and Avalanche Canada MIN.', [
+              { label: 'Regobs.no', href: 'https://www.regobs.no' },
+              { label: 'Avalanche Canada MIN', href: 'https://avalanche.ca' },
+            ]),
+          ),
+          this.fieldObsHint,
+        ),
+        sectionId: 'snow',
+        searchText: 'field observations snowpack avalanche danger signs regobs varsom norway canada min ski touring',
+        themes: ['ski', 'mountaineering'],
+        isActive: () => this.fieldObsBox.checked,
+      }),
       h('div', { class: 'group-title' }, 'Avalanche terrain'),
       ...this.overlayRowsFor('snow'),
     );
@@ -783,7 +1238,7 @@ export class Panel {
       false,
       ...this.overlayRowsFor('hiking'),
       this.sacPart('hiking'),
-      ...this.routes.filter((spec) => spec.topic === 'hiking' && !spec.optional).flatMap((spec) => this.routeRow(spec)),
+      ...this.routes.filter((spec) => spec.topic === 'hiking' && !spec.optional).map((spec) => this.routeRow(spec, 'hiking')),
     );
   }
 
@@ -796,40 +1251,60 @@ export class Panel {
       'paragliding',
       '🪂 Paragliding & airspace',
       false,
-      h(
-        'label',
-        { class: 'row' },
-        this.airspaceBox,
-        h('span', {}, '3D Airspace (OpenAIP)'),
-        info('3D extruded airspace volumes & vertical stack on click. Requires a free OpenAIP API key under Settings.', [
-          { label: 'OpenAIP', href: 'https://www.openaip.net' },
-        ]),
-      ),
-      this.airspaceHint,
-      h(
-        'label',
-        { class: 'row' },
-        this.pgSitesBox,
-        h('span', {}, 'Take-off & landing sites (OSM)'),
-        info('Paragliding launches and landings from OpenStreetMap (sport=free_flying) with wind directions.', [
-          { label: 'OpenStreetMap', href: 'https://www.openstreetmap.org' },
-          { label: 'SHV / FSVL', href: 'https://www.shv-fsvl.ch' },
-        ]),
-      ),
-      this.pgSitesHint,
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            this.airspaceBox,
+            h('span', {}, '3D Airspace (OpenAIP)'),
+            info('3D extruded airspace volumes & vertical stack on click. Requires a free OpenAIP API key under Settings.', [
+              { label: 'OpenAIP', href: 'https://www.openaip.net' },
+            ]),
+          ),
+          this.airspaceHint,
+        ),
+        sectionId: 'paragliding',
+        searchText: '3d airspace openaip paragliding flying aviation ctr tma restricted',
+        themes: ['paragliding'],
+        isActive: () => this.airspaceBox.checked,
+      }),
+      this.registerItem({
+        el: h(
+          'div',
+          {},
+          h(
+            'label',
+            { class: 'row' },
+            this.pgSitesBox,
+            h('span', {}, 'Take-off & landing sites (OSM)'),
+            info('Paragliding launches and landings from OpenStreetMap (sport=free_flying) with wind directions.', [
+              { label: 'OpenStreetMap', href: 'https://www.openstreetmap.org' },
+              { label: 'SHV / FSVL', href: 'https://www.shv-fsvl.ch' },
+            ]),
+          ),
+          this.pgSitesHint,
+        ),
+        sectionId: 'paragliding',
+        searchText: 'paragliding launch take-off landing site startplatz landeplatz flying wind',
+        themes: ['paragliding'],
+        isActive: () => this.pgSitesBox.checked,
+      }),
       ...this.overlayRowsFor('paragliding'),
     );
+  }
+
+  private buildGeology(): HTMLElement {
+    return this.topic('geology', '🪨 Geology', false, ...this.overlayRowsFor('geology'));
   }
 
   /** Every map overlay not listed under a topic (historic & reference maps). */
   private buildMore(): HTMLElement {
     const listed = new Set(Object.values(TOPIC_OVERLAYS).flat());
-    const container = h('div', {});
-    for (const [group, defs] of groupBy(CATALOG.filter((l) => l.role === 'overlay' && !listed.has(l.id)), (l) => l.group)) {
-      container.append(h('div', { class: 'group-title' }, group));
-      for (const def of defs) container.append(this.overlayRow(def));
-    }
-    return this.topic('more', '🧭 Historic & reference maps', false, container);
+    const items = CATALOG.filter((l) => l.role === 'overlay' && !listed.has(l.id)).map((def) => this.overlayRow(def, 'more'));
+    return this.topic('more', '🕰️ Historic & reference', false, ...items);
   }
 
   // ── Stored routes (Camptocamp, Skitourenguru's network, …) ──
@@ -839,7 +1314,7 @@ export class Panel {
   private routeBoxes = new Map<string, HTMLInputElement>();
   private routeHints = new Map<string, HTMLElement>();
 
-  private routeRow(spec: RouteSpec): HTMLElement[] {
+  private routeRow(spec: RouteSpec, sectionId: string): HTMLElement {
     const box = h('input', { type: 'checkbox', onchange: () => this.onRoute(spec.id, box.checked) });
     this.routeBoxes.set(spec.id, box);
     const hint = h('div', { class: 'muted' });
@@ -847,10 +1322,22 @@ export class Panel {
     const swatch = h('i', { class: 'swatch' });
     swatch.style.background = spec.colour;
     const label = h('label', { class: 'row' }, box, swatch, h('span', {}, spec.name), info(`${spec.about ? `${spec.about} ` : ''}${spec.credit}. A copy stored with this site, not updated live; covers ${spec.coverage}. Click a route for details. The route planner follows the lines.`));
-    if (!spec.scale) return [label, hint];
-    const filter = routeFilterUi(spec.scale, null, spec.up({}) === undefined ? 'Height gain measured along the line on the map (takes a moment for many routes)' : 'Height gain as listed by the source', (value) => this.onRouteFilter(spec.id, value));
-    this.filterUis.set(spec.id, filter);
-    return [h('div', { class: 'filter-row' }, label, filter.toggle), filter.body, hint];
+    let el: HTMLElement;
+    if (!spec.scale) {
+      el = h('div', {}, label, hint);
+    } else {
+      const filter = routeFilterUi(spec.scale, null, spec.up({}) === undefined ? 'Height gain measured along the line on the map (takes a moment for many routes)' : 'Height gain as listed by the source', (value) => this.onRouteFilter(spec.id, value));
+      this.filterUis.set(spec.id, filter);
+      el = h('div', {}, h('div', { class: 'filter-row' }, label, filter.toggle), filter.body, hint);
+    }
+    return this.registerItem({
+      el,
+      sectionId,
+      searchText: `${spec.name} ${spec.coverage} ${spec.keywords ?? ''}`,
+      themes: spec.themes,
+      coverage: spec.bounds,
+      isActive: () => box.checked,
+    });
   }
 
   /** Shows a stored route collection as switched on or off (set elsewhere: page address, preset). */
@@ -969,7 +1456,17 @@ export class Panel {
   private sacPart(topic: string): HTMLElement {
     const part = { body: h('div', { class: 'sac-body' }), hint: h('div', { class: 'muted' }), ids: TOPIC_SAC[topic] };
     this.sacParts.push(part);
-    return part.body;
+    return this.registerItem({
+      el: part.body,
+      sectionId: topic,
+      searchText:
+        topic === 'ski'
+          ? 'sac route portal ski touring snowshoe switzerland winter'
+          : 'sac route portal mountain hiking alpine tour via ferrata climbing mountaineering switzerland',
+      themes: topic === 'ski' ? ['ski'] : ['hiking', 'mountaineering'],
+      coverage: REGION.CH,
+      isActive: () => part.ids.some((id) => this.sac.enabled.has(id)),
+    });
   }
 
   /** The discipline checkboxes, or the invitation to switch unofficial data on. */
@@ -984,7 +1481,7 @@ export class Panel {
         );
         continue;
       }
-      const rows = part.ids.flatMap((id) => {
+      const rows = part.ids.flatMap<HTMLElement>((id) => {
         const discipline = SAC_DISCIPLINES[id];
         const swatch = h('i', { class: 'swatch' });
         swatch.style.background = discipline.colour;
@@ -1006,7 +1503,11 @@ export class Panel {
           h('span', {}, `SAC ${discipline.name.toLowerCase()}`),
           info(SAC_NOTES[id] ?? SAC_NOTE, [{ label: 'SAC Tourenportal', href: 'https://www.sac-cas.ch/en/huts-and-tours/sac-route-portal/' }]),
         );
-        if (!discipline.scale) return [label];
+        if (!discipline.scale) {
+          label.classList.add('themed-item');
+          label.style.setProperty('--item-theme', discipline.colour);
+          return [label];
+        }
         const filter = routeFilterUi(discipline.scale, this.sac.filters.get(id) ?? null, 'Height gain measured along the line on the map (takes a moment for many routes)', (value) => {
           this.sac.setFilter(id, value);
           this.onStateChange();
@@ -1060,7 +1561,9 @@ export class Panel {
           }
         };
         this.sacExpands.set(id, { toggle: expandToggle, body: optionsBody, select: colourSelect, setEnabled });
-        return [h('div', { class: 'filter-row' }, label, expandToggle, filter.toggle), optionsBody, filter.body];
+        const rowWrap = h('div', { class: 'themed-item' }, h('div', { class: 'filter-row' }, label, expandToggle, filter.toggle), optionsBody, filter.body);
+        rowWrap.style.setProperty('--item-theme', discipline.colour);
+        return [rowWrap];
       });
       part.body.replaceChildren(...rows, part.hint);
     }
@@ -1082,7 +1585,8 @@ export class Panel {
       void this.guru.setEnabled(false);
     }
     this.renderSac();
-    this.syncOverlay(GURU_PARENT);
+    this.renderGuru();
+    this.applyFilters();
     this.onStateChange();
   }
 
@@ -1185,7 +1689,9 @@ export class Panel {
   /** Rebuild the SLF controls from the current state. */
   syncSlf(): void {
     this.slfBox.replaceChildren(...this.buildSlf());
+    this.renderGuru();
     this.countActive();
+    this.applyFilters();
   }
 
   /** Sunlight mode disables the generic hillshade pass so it does not double-shade or compete with cast shadows. */
@@ -1201,24 +1707,53 @@ export class Panel {
 
   private buildBaseAndTerrain(): HTMLElement {
     const select = h('select', { class: 'wide', onchange: () => this.pickBase(select.value) });
-    select.append(h('option', { value: '' }, 'None (relief only)'));
-    for (const [group, defs] of groupBy(CATALOG.filter((l) => l.role === 'base'), (l) => l.group)) {
-      const optgroup = h('optgroup', { label: group });
-      for (const def of defs) optgroup.append(h('option', { value: def.id }, def.name));
-      select.append(optgroup);
-    }
     this.baseSelect = select;
+    this.syncBaseOptions();
     const made = this.topic(
       'base',
       '🗺️ Base map & terrain',
       true,
-      h('div', { class: 'base-select-row' }, select, this.baseInfoSlot),
-      this.baseParamBox,
+      this.registerItem({
+        el: h('div', {}, h('div', { class: 'base-select-row' }, select, this.baseInfoSlot), this.baseParamBox),
+        sectionId: 'base',
+        searchText: 'base map swisstopo satellite aerial imagery osm opentopo cyclosm usgs austria france germany norway sweden japan',
+        isActive: () => false,
+      }),
       h('div', { class: 'group-title' }, 'Terrain'),
-      ...this.buildTerrainControls(),
+      this.registerItem({
+        el: h('div', { class: 'terrain-controls-block' }, ...this.buildTerrainControls()),
+        sectionId: 'base',
+        searchText: 'terrain 3d vertical exaggeration relief shading hillshade elevation colours water lakes rivers peak names summits',
+        isActive: () => false,
+      }),
     );
     this.sections.set('terrain', made);
     return made;
+  }
+
+  /** Rebuilds the base-map dropdown, hiding regional base maps outside the current view unless All regions is on. */
+  private syncBaseOptions(): void {
+    if (!this.baseSelect) return;
+    let view = null;
+    try {
+      view = groundBounds(this.map, 120);
+    } catch {
+      view = null;
+    }
+    const current = this.layers.baseId ?? '';
+    const fragment = document.createDocumentFragment();
+    fragment.append(h('option', { value: '' }, 'None (relief only)'));
+    for (const [group, defs] of groupBy(CATALOG.filter((l) => l.role === 'base'), (l) => l.group)) {
+      const visibleDefs = defs.filter(
+        (def) => this.showAllRegions || def.id === current || intersectsViewport(def.coverage, view),
+      );
+      if (!visibleDefs.length) continue;
+      const optgroup = h('optgroup', { label: group });
+      for (const def of visibleDefs) optgroup.append(h('option', { value: def.id }, def.name));
+      fragment.append(optgroup);
+    }
+    this.baseSelect.replaceChildren(fragment);
+    this.baseSelect.value = current;
   }
 
   private pickBase(id: string): void {
@@ -1228,6 +1763,7 @@ export class Panel {
   }
 
   syncBase(): void {
+    this.syncBaseOptions();
     this.baseSelect.value = this.layers.baseId ?? '';
     this.applyWater();
     const def = this.layers.baseId ? byId.get(this.layers.baseId) : undefined;
@@ -1248,7 +1784,7 @@ export class Panel {
 
   // ── Overlays ──
 
-  private overlayRow(def: LayerDef): HTMLElement {
+  private overlayRow(def: LayerDef, sectionId: string): HTMLElement {
     const checkbox = h('input', {
       type: 'checkbox',
       onchange: async () => {
@@ -1264,16 +1800,24 @@ export class Panel {
     const extra = h('div', { class: 'row-extra' });
     if (!this.overlayRows.has(def.id)) this.overlayRows.set(def.id, []);
     this.overlayRows.get(def.id)!.push({ extra, checkbox });
+    const displayName = OVERLAY_NAMES[def.id] ?? def.name;
     const meta = layerMeta(def, OVERLAY_NOTES[def.id]);
     const label = h(
       'label',
       { class: 'row' },
       checkbox,
-      h('span', {}, OVERLAY_NAMES[def.id] ?? def.name),
+      h('span', {}, displayName),
       info(meta.text, meta.links),
       def.needsProxy ? h('span', { class: 'badge', title: 'Needs dev server or CORS proxy' }, 'proxy') : null,
     );
-    return h('div', {}, label, extra);
+    return this.registerItem({
+      el: h('div', {}, label, extra),
+      sectionId,
+      searchText: `${displayName} ${def.name} ${def.group} ${def.keywords ?? ''}`,
+      themes: def.themes,
+      coverage: def.coverage,
+      isActive: () => this.layers.overlays.has(def.id),
+    });
   }
 
   syncOverlay(id: string): void {
@@ -1281,18 +1825,13 @@ export class Panel {
     if (!def) return;
     for (const row of this.overlayRows.get(id) ?? []) this.syncOverlayRow(id, def, row);
     this.countActive();
+    this.applyFilters();
   }
 
   private syncOverlayRow(id: string, def: LayerDef, row: { extra: HTMLElement; checkbox: HTMLInputElement }): void {
     const state = this.layers.overlays.get(id);
     row.checkbox.checked = !!state;
     row.extra.replaceChildren();
-    if (id === GURU_PARENT && !state && this.slfState.guru) {
-      // The risk ratings make no sense without the routes they belong to.
-      this.slfState.guru = false;
-      void this.guru.setEnabled(false);
-      this.onStateChange();
-    }
     if (!state) return;
     row.extra.append(slider(state.opacity, 0, 1, 0.05, (v) => this.layers.setOverlayOpacity(id, v), 'Opacity'));
     const control = paramControl(def, state.param, (value) => void this.layers.setOverlayParam(id, value));
@@ -1315,27 +1854,6 @@ export class Panel {
         ),
       );
     }
-    if (id === GURU_PARENT && unofficial.enabled) {
-      const s = this.slfState;
-      const box = h('input', {
-        type: 'checkbox',
-        checked: s.guru,
-        onchange: () => {
-          s.guru = box.checked;
-          void this.guru.setEnabled(s.guru);
-          this.onStateChange();
-        },
-      });
-      row.extra.append(
-        h(
-          'label',
-          { class: 'row sub-option', title: 'Ski tours across the Alps with Skitourenguru\'s avalanche risk rating for today. Downloads about 14 MB.' },
-          box,
-          h('span', {}, 'Skitourenguru risk rating'),
-          h('span', { class: 'badge', title: 'Unofficial use of Skitourenguru data' }, 'unofficial'),
-        ),
-      );
-    }
   }
 
   syncAllOverlays(): void {
@@ -1345,6 +1863,7 @@ export class Panel {
       for (const row of rows) this.syncOverlayRow(id, def, row);
     }
     this.countActive();
+    this.applyFilters();
   }
 
   // ── SLF snow & avalanche ──

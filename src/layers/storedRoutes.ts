@@ -10,6 +10,7 @@ import { groundBounds } from '../viewport';
 import { describeStats, linesOf, mainClimb, trackStats } from '../trackStats';
 import { cellsInView } from './routeCells';
 import { filtersClimb, gradeRank, isActive, passes, type RouteFilter, type Scale } from './routeFilter';
+import type { BBox, MenuTheme } from './regions';
 
 type Properties = Record<string, any>;
 
@@ -21,6 +22,12 @@ export interface RouteSpec {
   colour: string;
   /** Which sidebar topic section this route collection belongs to. */
   topic?: 'ski' | 'hiking';
+  /** Geographic coverage bounding box for viewport filtering. */
+  bounds?: BBox;
+  /** Sidebar themes this route collection belongs to. */
+  themes?: MenuTheme[];
+  /** Extra thematic search keywords. */
+  keywords?: string;
   /** If true, hide in the menu unless its index file lists at least one cell. */
   optional?: boolean;
   /** Folder of the cell files and address of the index. */

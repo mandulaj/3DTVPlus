@@ -66,10 +66,17 @@ input {
   cursor: pointer;
   font-size: 17px;
 }
-.panel-body {
+.panel-card {
   background: var(--bg);
   border-radius: 8px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.panel-body {
+  flex: 1 1 auto;
   overflow-y: auto;
   min-height: 0;
   padding: 4px 0;
@@ -80,7 +87,6 @@ input {
 .panel-footer {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   flex: 0 1 auto;
   min-height: 0;
   max-height: 38%;
@@ -88,12 +94,6 @@ input {
 }
 .panel-footer:empty {
   display: none;
-}
-.tracks-slot:not([hidden]),
-.panel-legends-slot:not([hidden]) {
-  background: var(--bg);
-  border-radius: 8px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
 }
 .tracks-slot > .section,
 .panel-legends-slot > .section {
@@ -103,8 +103,148 @@ input {
   font-size: 14px;
   margin: 8px 12px 6px;
 }
+.menu-filter-bar {
+  padding: 0 12px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.menu-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.menu-search-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 24px 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+}
+.menu-search-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.menu-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+.menu-search-clear {
+  position: absolute;
+  right: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 5px;
+}
+.menu-search-clear:hover {
+  color: inherit;
+}
+.theme-pills {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+}
+.theme-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0;
+  border: 1.5px solid color-mix(in srgb, var(--theme-color, var(--accent)) 45%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--theme-color, var(--accent)) 12%, transparent);
+  font-size: 15px;
+  cursor: pointer;
+  line-height: 1;
+  transition: background 0.12s, border-color 0.12s, transform 0.1s, box-shadow 0.12s;
+}
+.theme-pill:hover {
+  border-color: var(--theme-color, var(--accent));
+  background: color-mix(in srgb, var(--theme-color, var(--accent)) 22%, transparent);
+}
+.theme-pill.on {
+  background: var(--theme-color, var(--accent));
+  border-color: var(--theme-color, var(--accent));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-color, var(--accent)) 30%, transparent);
+}
+.region-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+.region-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+.region-bar .region-count {
+  margin-left: auto;
+  font-size: 11px;
+}
+.filter-reset-btn {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  padding: 1px 6px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.filter-reset-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.menu-no-results {
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.meteo-block,
+.terrain-controls-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .section {
   border-top: 1px solid var(--line);
+}
+.section.themed-section > summary {
+  background: color-mix(in srgb, var(--section-theme) 8%, transparent);
+  border-left: 3px solid color-mix(in srgb, var(--section-theme) 70%, transparent);
+  padding-left: 9px;
+}
+.section.themed-section > summary:hover {
+  background: color-mix(in srgb, var(--section-theme) 14%, transparent);
+}
+.themed-item {
+  background: color-mix(in srgb, var(--item-theme) 8%, transparent);
+  border-left: 2.5px solid color-mix(in srgb, var(--item-theme) 60%, transparent);
+  border-radius: 5px;
+  padding: 2px 6px 2px 6px;
+  transition: background 0.12s;
+}
+.themed-item:hover {
+  background: color-mix(in srgb, var(--item-theme) 14%, transparent);
+}
+.sac-body.themed-item {
+  background: transparent;
+  border-left: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sac-body.themed-item:hover {
+  background: transparent;
 }
 .section > summary {
   cursor: pointer;

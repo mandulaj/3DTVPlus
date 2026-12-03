@@ -203,9 +203,20 @@ export function createMap(container: string): maplibregl.Map {
     maxTileCacheZoomLevels: 6,
   });
 
+  const collapseAttrib = () => {
+    const attrib = map.getContainer().querySelector<HTMLDetailsElement>('.maplibregl-ctrl-attrib');
+    if (attrib) {
+      attrib.classList.remove('maplibregl-compact-show');
+      attrib.open = false;
+    }
+  };
+  collapseAttrib();
+  map.once('load', collapseAttrib);
+
   map.once('style.load', () => {
     // Let distant horizon DEM tiles fall off slightly faster at steep pitch without softening foreground ridges.
     map.setSourceTileLodParams(11, 2, 'dem');
+    collapseAttrib();
   });
 
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');

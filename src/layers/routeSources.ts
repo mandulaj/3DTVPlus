@@ -1,6 +1,7 @@
 // The stored route collections the viewer knows (see storedRoutes.ts): where their files are
 // and how a route of each is described.
 import { gradeRank, SCALES } from './routeFilter';
+import { REGION, type BBox } from './regions';
 import type { RouteSpec } from './storedRoutes';
 
 const ACTIVITY_NAMES: Record<string, string> = {
@@ -19,6 +20,9 @@ function c2cSpec(id: string, activity: string, name: string, colour: string, top
     name,
     colour,
     topic,
+    bounds: REGION.ALPS,
+    themes: topic === 'ski' ? ['ski'] : ['mountaineering'],
+    keywords: topic === 'ski' ? 'ski touring snowshoe camptocamp route alps winter' : 'mountaineering climbing hiking rock ice camptocamp route alps',
     optional,
     cellPath: `./data/camptocamp/${activity}`,
     indexPath: './data/camptocamp/index.json',
@@ -59,13 +63,16 @@ export function networkGrade(value: unknown): { rank: number; label: string } | 
 
 const SAC_PORTAL = 'https://www.sac-cas.ch/en/huts-and-tours/sac-route-portal';
 
-function network(id: string, name: string, colour: string, folder: string, coverage: string, attribution: string, credit: string, about: string): RouteSpec {
+function network(id: string, name: string, colour: string, folder: string, coverage: string, bounds: BBox, attribution: string, credit: string, about: string): RouteSpec {
   return {
     about,
     id,
     name,
     colour,
     topic: 'ski',
+    bounds,
+    themes: ['ski'],
+    keywords: `ski touring backcountry route winter ${coverage.toLowerCase()}`,
     cellPath: `./data/routes/${folder}`,
     indexPath: `./data/routes/${folder}/index.json`,
     readIndex: (json) => ({ fetched: json.fetched, cells: json.cells, size: json.cell }),
@@ -90,6 +97,9 @@ const snowshoe: RouteSpec = {
   name: 'Snowshoe routes Switzerland (open data)',
   colour: '#0891b2',
   topic: 'ski',
+  bounds: REGION.CH,
+  themes: ['ski'],
+  keywords: 'snowshoe winter ski route switzerland swisstopo sac',
   cellPath: './data/routes/ch-snowshoe',
   indexPath: './data/routes/ch-snowshoe/index.json',
   readIndex: (json) => ({ fetched: json.fetched, cells: json.cells, size: json.cell }),
@@ -107,13 +117,13 @@ const snowshoe: RouteSpec = {
 };
 
 export const ROUTE_SOURCES: RouteSpec[] = [
-  network('stg-ch', 'Ski routes Switzerland (open data)', '#0ea5e9', 'stg-ch', 'Switzerland and Liechtenstein', 'Ski routes © <a href="https://www.swisstopo.admin.ch" target="_blank">swisstopo</a> / SAC, via <a href="https://github.com/skitourenguru/Routes" target="_blank">Skitourenguru</a>', 'Ski routes: © swisstopo / SAC (open data), via the Skitourenguru route network', 'The official swisstopo/SAC ski routes as open data (filterable and planner-snappable; replaces the static swisstopo map picture, which remains under More maps).'),
+  network('stg-ch', 'Ski routes Switzerland (open data)', '#0ea5e9', 'stg-ch', 'Switzerland and Liechtenstein', REGION.CH, 'Ski routes © <a href="https://www.swisstopo.admin.ch" target="_blank">swisstopo</a> / SAC, via <a href="https://github.com/skitourenguru/Routes" target="_blank">Skitourenguru</a>', 'Ski routes: © swisstopo / SAC (open data), via the Skitourenguru route network', 'The official swisstopo/SAC ski routes as open data (filterable and planner-snappable; replaces the static swisstopo map picture).'),
   snowshoe,
   c2cSpec('c2c', 'skitouring', 'Camptocamp ski tours', '#ea580c', 'ski', false),
   c2cSpec('c2c-snowshoe', 'snowshoeing', 'Camptocamp snowshoe', '#f59e0b', 'ski', true),
   c2cSpec('c2c-mountain', 'mountain_climbing', 'Camptocamp mountaineering', '#7c3aed', 'hiking', true),
   c2cSpec('c2c-rock', 'rock_climbing', 'Camptocamp rock climbing', '#e11d48', 'hiking', true),
   c2cSpec('c2c-ice', 'ice_climbing', 'Camptocamp ice climbing', '#0284c7', 'hiking', true),
-  network('stg-at', 'Ski routes Austria, Bavaria, South Tyrol', '#0d9488', 'stg-at', 'Austria, Bavaria and South Tyrol', '© ÖAV, DAV, AVS – Ski Touring Routes for Austria, Germany and South Tyrol, <a href="https://creativecommons.org/licenses/by-nd/4.0/" target="_blank">CC BY-ND 4.0</a>', '© ÖAV, DAV, AVS – Ski Touring Routes for Austria, Germany and South Tyrol, CC BY-ND 4.0', 'Ski routes of the alpine clubs, from Skitourenguru\'s route network.'),
-  network('stg-fr', 'Ski routes French Alps, Pyrenees', '#db2777', 'stg-fr', 'French Alps and Pyrenees', 'Ski routes: <a href="https://www.petzl.com" target="_blank">Petzl Foundation</a> with <a href="https://www.skitourenguru.com" target="_blank">Skitourenguru GmbH</a>, <a href="https://creativecommons.org/licenses/by-nd/4.0/" target="_blank">CC BY-ND 4.0</a>', 'Ski routes created and maintained by the Petzl Foundation in cooperation with Skitourenguru GmbH, CC BY-ND 4.0', 'Ski routes from Skitourenguru\'s route network (their smoothed lines).'),
+  network('stg-at', 'Ski routes Austria, Bavaria, South Tyrol', '#0d9488', 'stg-at', 'Austria, Bavaria and South Tyrol', REGION.AT_BY_BZ, '© ÖAV, DAV, AVS – Ski Touring Routes for Austria, Germany and South Tyrol, <a href="https://creativecommons.org/licenses/by-nd/4.0/" target="_blank">CC BY-ND 4.0</a>', '© ÖAV, DAV, AVS – Ski Touring Routes for Austria, Germany and South Tyrol, CC BY-ND 4.0', 'Ski routes of the alpine clubs, from Skitourenguru\'s route network.'),
+  network('stg-fr', 'Ski routes French Alps, Pyrenees', '#db2777', 'stg-fr', 'French Alps and Pyrenees', REGION.FR_ALPS_PYR, 'Ski routes: <a href="https://www.petzl.com" target="_blank">Petzl Foundation</a> with <a href="https://www.skitourenguru.com" target="_blank">Skitourenguru GmbH</a>, <a href="https://creativecommons.org/licenses/by-nd/4.0/" target="_blank">CC BY-ND 4.0</a>', 'Ski routes created and maintained by the Petzl Foundation in cooperation with Skitourenguru GmbH, CC BY-ND 4.0', 'Ski routes from Skitourenguru\'s route network (their smoothed lines).'),
 ];

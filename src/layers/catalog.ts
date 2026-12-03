@@ -1,5 +1,6 @@
 // Declarative catalogue of open map layers. All endpoints are keyless and
 // CORS-enabled unless `needsProxy` is set.
+import { REGION, type BBox, type MenuTheme } from './regions';
 
 export type LayerParam =
   | { kind: 'date'; daysAgo: number }
@@ -37,6 +38,12 @@ export interface LayerDef {
   /** Server sends no CORS headers: only works via dev server or a CORS proxy. */
   needsProxy?: boolean;
   note?: string;
+  /** Geographic coverage bounding box; omitted means global. */
+  coverage?: BBox;
+  /** Sidebar themes this layer belongs to. */
+  themes?: MenuTheme[];
+  /** Extra thematic search keywords (space-separated). */
+  keywords?: string;
 }
 
 const SWISSTOPO = '© <a href="https://www.swisstopo.admin.ch" target="_blank">swisstopo</a>';
@@ -74,13 +81,13 @@ function overlay(def: Omit<LayerDef, 'role' | 'kind'>): LayerDef {
 
 export const CATALOG: LayerDef[] = [
   // ───────────── Base maps ─────────────
-  base({ id: 'ch-map', group: 'Switzerland', name: 'swisstopo national map', tiles: swiss('ch.swisstopo.pixelkarte-farbe', 'jpeg'), maxzoom: 19, attribution: SWISSTOPO }),
-  base({ id: 'ch-map-winter', group: 'Switzerland', name: 'swisstopo national map (winter)', tiles: swiss('ch.swisstopo.pixelkarte-farbe-winter', 'jpeg'), maxzoom: 19, attribution: SWISSTOPO }),
-  base({ id: 'ch-map-grey', group: 'Switzerland', name: 'swisstopo national map (grey)', tiles: swiss('ch.swisstopo.pixelkarte-grau', 'jpeg'), maxzoom: 19, attribution: SWISSTOPO }),
-  base({ id: 'ch-ortho', group: 'Switzerland', name: 'SWISSIMAGE aerial (10 cm)', tiles: swiss('ch.swisstopo.swissimage', 'jpeg'), maxzoom: 20, attribution: SWISSTOPO }),
-  base({ id: 'ch-vt-light', group: 'Switzerland', name: 'swisstopo light base map (vector)', kind: 'style', styleUrl: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.leichte-basiskarte.vt/style.json', attribution: SWISSTOPO }),
-  base({ id: 'ch-vt-base', group: 'Switzerland', name: 'swisstopo base map (vector)', kind: 'style', styleUrl: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.basemap.vt/style.json', attribution: SWISSTOPO }),
-  base({ id: 'ch-vt-winter', group: 'Switzerland', name: 'swisstopo winter base map (vector)', kind: 'style', styleUrl: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.basemap-winter.vt/style.json', attribution: SWISSTOPO }),
+  base({ id: 'ch-map', group: 'Switzerland', name: 'swisstopo national map', tiles: swiss('ch.swisstopo.pixelkarte-farbe', 'jpeg'), maxzoom: 19, attribution: SWISSTOPO, coverage: REGION.CH }),
+  base({ id: 'ch-map-winter', group: 'Switzerland', name: 'swisstopo national map (winter)', tiles: swiss('ch.swisstopo.pixelkarte-farbe-winter', 'jpeg'), maxzoom: 19, attribution: SWISSTOPO, coverage: REGION.CH }),
+  base({ id: 'ch-map-grey', group: 'Switzerland', name: 'swisstopo national map (grey)', tiles: swiss('ch.swisstopo.pixelkarte-grau', 'jpeg'), maxzoom: 19, attribution: SWISSTOPO, coverage: REGION.CH }),
+  base({ id: 'ch-ortho', group: 'Switzerland', name: 'SWISSIMAGE aerial (10 cm)', tiles: swiss('ch.swisstopo.swissimage', 'jpeg'), maxzoom: 20, attribution: SWISSTOPO, coverage: REGION.CH }),
+  base({ id: 'ch-vt-light', group: 'Switzerland', name: 'swisstopo light base map (vector)', kind: 'style', styleUrl: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.leichte-basiskarte.vt/style.json', attribution: SWISSTOPO, coverage: REGION.CH }),
+  base({ id: 'ch-vt-base', group: 'Switzerland', name: 'swisstopo base map (vector)', kind: 'style', styleUrl: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.basemap.vt/style.json', attribution: SWISSTOPO, coverage: REGION.CH }),
+  base({ id: 'ch-vt-winter', group: 'Switzerland', name: 'swisstopo winter base map (vector)', kind: 'style', styleUrl: 'https://vectortiles.geo.admin.ch/styles/ch.swisstopo.basemap-winter.vt/style.json', attribution: SWISSTOPO, coverage: REGION.CH }),
 
   base({ id: 'opentopo', group: 'OpenStreetMap', name: 'OpenTopoMap', tiles: 'https://tile.opentopomap.org/{z}/{x}/{y}.png', maxzoom: 17, attribution: `${OSM}, SRTM | style © <a href="https://opentopomap.org" target="_blank">OpenTopoMap</a> (CC-BY-SA)` }),
   base({ id: 'osm', group: 'OpenStreetMap', name: 'OSM standard', tiles: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', maxzoom: 19, attribution: OSM }),
@@ -102,121 +109,129 @@ export const CATALOG: LayerDef[] = [
   }),
   base({ id: 'gibs-truecolor', group: 'Satellite', name: 'NASA MODIS true colour (daily)', tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/{param}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg', maxzoom: 9, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS' }),
 
-  base({ id: 'at-map', group: 'Neighbours', name: 'Austria basemap.at', tiles: basemapAt('geolandbasemap', 'normal', 'png'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>' }),
-  base({ id: 'at-ok50', group: 'Neighbours', name: 'Austria BEV AustrianMap (ÖK50)', tiles: 'https://maps.bev.gv.at/tiles/karte/{z}/{x}/{y}.png', maxzoom: 16, attribution: '© <a href="https://www.bev.gv.at" target="_blank">BEV</a> (CC BY 4.0)' }),
-  base({ id: 'at-ortho', group: 'Neighbours', name: 'Austria aerial', tiles: basemapAt('bmaporthofoto30cm', 'normal', 'jpeg'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>' }),
-  base({ id: 'fr-plan', group: 'Neighbours', name: 'France IGN Plan', tiles: ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), maxzoom: 19, attribution: '© IGN-F/Géoportail' }),
-  base({ id: 'fr-ortho', group: 'Neighbours', name: 'France IGN aerial', tiles: ign('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), maxzoom: 19, attribution: '© IGN-F/Géoportail' }),
-  base({ id: 'de-topplus', group: 'Neighbours', name: 'Germany TopPlusOpen', tiles: 'https://sgx.geodatenzentrum.de/wmts_topplus_open/tile/1.0.0/web/default/WEBMERCATOR/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.bkg.bund.de" target="_blank">BKG</a>' }),
+  base({ id: 'at-map', group: 'Neighbours', name: 'Austria basemap.at', tiles: basemapAt('geolandbasemap', 'normal', 'png'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>', coverage: REGION.AT }),
+  base({ id: 'at-ok50', group: 'Neighbours', name: 'Austria BEV AustrianMap (ÖK50)', tiles: 'https://maps.bev.gv.at/tiles/karte/{z}/{x}/{y}.png', maxzoom: 16, attribution: '© <a href="https://www.bev.gv.at" target="_blank">BEV</a> (CC BY 4.0)', coverage: REGION.AT }),
+  base({ id: 'at-ortho', group: 'Neighbours', name: 'Austria aerial', tiles: basemapAt('bmaporthofoto30cm', 'normal', 'jpeg'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>', coverage: REGION.AT }),
+  base({ id: 'fr-plan', group: 'Neighbours', name: 'France IGN Plan', tiles: ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), maxzoom: 19, attribution: '© IGN-F/Géoportail', coverage: REGION.FR }),
+  base({ id: 'fr-ortho', group: 'Neighbours', name: 'France IGN aerial', tiles: ign('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), maxzoom: 19, attribution: '© IGN-F/Géoportail', coverage: REGION.FR }),
+  base({ id: 'de-topplus', group: 'Neighbours', name: 'Germany TopPlusOpen', tiles: 'https://sgx.geodatenzentrum.de/wmts_topplus_open/tile/1.0.0/web/default/WEBMERCATOR/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.bkg.bund.de" target="_blank">BKG</a>', coverage: REGION.DE }),
   base({
     id: 'de-by-dtk25', group: 'Neighbours', name: 'Bavaria DTK25 (BayernAtlas)',
     tiles: 'https://geoservices.bayern.de/od/wms/dtk/v1/dtk25?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=by_dtk25&STYLES=&FORMAT=image/png&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
-    maxzoom: 17, attribution: '© <a href="https://www.ldbv.bayern.de" target="_blank">Bayerische Vermessungsverwaltung</a> (CC BY 4.0)',
+    maxzoom: 17, attribution: '© <a href="https://www.ldbv.bayern.de" target="_blank">Bayerische Vermessungsverwaltung</a> (CC BY 4.0)', coverage: REGION.DE_BY,
   }),
   base({
     id: 'it-bz-topo', group: 'Neighbours', name: 'South Tyrol BaseMap topo',
     tiles: 'https://geoservices1.civis.bz.it/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=p_bz-BaseMap:BaseMap&STYLES=&FORMAT=image/png&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
-    maxzoom: 18, attribution: '© Autonome Provinz Bozen (CC0)',
+    maxzoom: 18, attribution: '© Autonome Provinz Bozen (CC0)', coverage: REGION.IT_BZ,
   }),
-  base({ id: 'it-bz-ortho', group: 'Neighbours', name: 'South Tyrol aerial 2023', tiles: 'https://geoservices.buergernetz.bz.it/mapproxy/root/wmts/p_bz-Orthoimagery:Aerial-2023-RGB/EPSG_3857/{z}/{x}/{y}.png', maxzoom: 20, attribution: '© Autonome Provinz Bozen' }),
-  base({ id: 'no-topo', group: 'Neighbours', name: 'Norway Kartverket topo', tiles: 'https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.kartverket.no" target="_blank">Kartverket</a>' }),
+  base({ id: 'it-bz-ortho', group: 'Neighbours', name: 'South Tyrol aerial 2023', tiles: 'https://geoservices.buergernetz.bz.it/mapproxy/root/wmts/p_bz-Orthoimagery:Aerial-2023-RGB/EPSG_3857/{z}/{x}/{y}.png', maxzoom: 20, attribution: '© Autonome Provinz Bozen', coverage: REGION.IT_BZ }),
+  base({ id: 'no-topo', group: 'Neighbours', name: 'Norway Kartverket topo', tiles: 'https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.kartverket.no" target="_blank">Kartverket</a>', coverage: REGION.NO }),
 
-  base({ id: 'se-topo', group: 'Worldwide topo', name: 'Sweden Lantmäteriet topo', tiles: 'https://maps.lantmateriet.se/open/topowebb-ccby/v1/wmts/1.0.0/topowebb/default/3857/{z}/{y}/{x}.png', maxzoom: 15, attribution: '© <a href="https://www.lantmateriet.se" target="_blank">Lantmäteriet</a> (CC BY 4.0)' }),
-  base({ id: 'us-topo', group: 'Worldwide topo', name: 'USA USGS National Map topo', tiles: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', maxzoom: 16, attribution: 'USGS National Map (Public Domain)' }),
-  base({ id: 'jp-gsi', group: 'Worldwide topo', name: 'Japan GSI topo', tiles: 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', maxzoom: 18, attribution: '© <a href="https://maps.gsi.go.jp" target="_blank">GSI Japan</a>' }),
+  base({ id: 'se-topo', group: 'Worldwide topo', name: 'Sweden Lantmäteriet topo', tiles: 'https://maps.lantmateriet.se/open/topowebb-ccby/v1/wmts/1.0.0/topowebb/default/3857/{z}/{y}/{x}.png', maxzoom: 15, attribution: '© <a href="https://www.lantmateriet.se" target="_blank">Lantmäteriet</a> (CC BY 4.0)', coverage: REGION.SE }),
+  base({ id: 'us-topo', group: 'Worldwide topo', name: 'USA USGS National Map topo', tiles: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', maxzoom: 16, attribution: 'USGS National Map (Public Domain)', coverage: REGION.US }),
+  base({ id: 'jp-gsi', group: 'Worldwide topo', name: 'Japan GSI topo', tiles: 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', maxzoom: 18, attribution: '© <a href="https://maps.gsi.go.jp" target="_blank">GSI Japan</a>', coverage: REGION.JP }),
 
   // ───────────── Overlays ─────────────
-  overlay({ id: 'ch-hiking', group: 'Routes (CH)', name: 'Hiking trails', tiles: swiss('ch.swisstopo.swisstlm3d-wanderwege', 'png'), maxzoom: 18, attribution: SWISSTOPO }),
-  overlay({ id: 'ch-winter-hiking', group: 'Routes (CH)', name: 'Winter hiking trails', tiles: swiss('ch.astra.winterwanderwege', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil' }),
+  overlay({ id: 'ch-hiking', group: 'Routes (CH)', name: 'Hiking trails', tiles: swiss('ch.swisstopo.swisstlm3d-wanderwege', 'png'), maxzoom: 18, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['hiking', 'mountaineering'], keywords: 'hiking trail path mountain alpine switzerland wanderweg' }),
+  overlay({ id: 'ch-winter-hiking', group: 'Routes (CH)', name: 'Winter hiking trails', tiles: swiss('ch.astra.winterwanderwege', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil', coverage: REGION.CH, themes: ['ski', 'hiking'], keywords: 'winter hiking snow trail switzerland' }),
   overlay({
     id: 'ch-hiking-closures', group: 'Routes (CH)', name: 'Hiking closures & detours (live)',
     tiles: 'https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ch.astra.wanderland-sperrungen_umleitungen&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
-    maxzoom: 18, attribution: '© ASTRA / SchweizMobil',
+    maxzoom: 18, attribution: '© ASTRA / SchweizMobil', coverage: REGION.CH, themes: ['hiking', 'mountaineering'], keywords: 'hiking trail closure detour alert switzerland',
   }),
-  overlay({ id: 'ch-skitouren', group: 'Routes (CH)', name: 'Ski touring routes', tiles: swiss('ch.swisstopo-karto.skitouren', 'png'), maxzoom: 17, attribution: SWISSTOPO }),
-  overlay({ id: 'ch-snowshoe', group: 'Routes (CH)', name: 'Snowshoe routes', tiles: swiss('ch.swisstopo-karto.schneeschuhrouten', 'png'), maxzoom: 17, attribution: SWISSTOPO }),
-  overlay({ id: 'ch-wanderland', group: 'Routes (CH)', name: 'Hiking in Switzerland', tiles: swiss('ch.astra.wanderland', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil' }),
-  overlay({ id: 'ch-veloland', group: 'Routes (CH)', name: 'Cycling in Switzerland', tiles: swiss('ch.astra.veloland', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil' }),
-  overlay({ id: 'ch-mtbland', group: 'Routes (CH)', name: 'Mountain biking in Switzerland', tiles: swiss('ch.astra.mountainbikeland', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil' }),
-  overlay({ id: 'ch-winter-huts', group: 'Routes (CH)', name: 'Winter accommodation', tiles: swiss('ch.swisstopo.unterkuenfte-winter', 'png'), maxzoom: 18, attribution: SWISSTOPO }),
-  overlay({ id: 'ch-winter-lifts', group: 'Routes (CH)', name: 'Lifts in winter', tiles: swiss('ch.swisstopo.bahnen-winter', 'png'), maxzoom: 18, attribution: SWISSTOPO }),
+  overlay({ id: 'ch-skitouren', group: 'Routes (CH)', name: 'Ski touring routes', tiles: swiss('ch.swisstopo-karto.skitouren', 'png'), maxzoom: 17, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['ski'], keywords: 'ski touring backcountry swisstopo route winter map' }),
+  overlay({ id: 'ch-snowshoe', group: 'Routes (CH)', name: 'Snowshoe routes', tiles: swiss('ch.swisstopo-karto.schneeschuhrouten', 'png'), maxzoom: 17, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['ski'], keywords: 'snowshoe winter ski route swisstopo map' }),
+  overlay({ id: 'ch-wanderland', group: 'Routes (CH)', name: 'Hiking in Switzerland', tiles: swiss('ch.astra.wanderland', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil', coverage: REGION.CH, themes: ['hiking'], keywords: 'hiking wanderland trail schweizmobil switzerland' }),
+  overlay({ id: 'ch-veloland', group: 'Routes (CH)', name: 'Cycling in Switzerland', tiles: swiss('ch.astra.veloland', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil', coverage: REGION.CH, themes: ['cycling'], keywords: 'cycling bike bicycle road veloland schweizmobil switzerland' }),
+  overlay({ id: 'ch-mtbland', group: 'Routes (CH)', name: 'Mountain biking in Switzerland', tiles: swiss('ch.astra.mountainbikeland', 'png'), maxzoom: 18, attribution: '© ASTRA / SchweizMobil', coverage: REGION.CH, themes: ['cycling'], keywords: 'mtb mountain bike cycling trail schweizmobil switzerland' }),
+  overlay({ id: 'ch-winter-huts', group: 'Routes (CH)', name: 'Winter accommodation', tiles: swiss('ch.swisstopo.unterkuenfte-winter', 'png'), maxzoom: 18, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['ski', 'mountaineering'], keywords: 'winter hut shelter accommodation ski touring switzerland' }),
+  overlay({ id: 'ch-winter-lifts', group: 'Routes (CH)', name: 'Lifts in winter', tiles: swiss('ch.swisstopo.bahnen-winter', 'png'), maxzoom: 18, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['ski'], keywords: 'ski lift cable car gondola resort winter switzerland' }),
 
-  overlay({ id: 'ch-slope30', group: 'Avalanche terrain', name: 'Slope > 30° (swisstopo)', tiles: swiss('ch.swisstopo.hangneigung-ueber_30', 'png'), maxzoom: 17, opacity: 0.6, attribution: SWISSTOPO }),
-  overlay({ id: 'ch-slope-classes', group: 'Avalanche terrain', name: 'Slope classes (swisstopo)', tiles: swiss('ch.swisstopo-karto.hangneigung', 'png'), maxzoom: 17, opacity: 0.6, attribution: SWISSTOPO }),
-  overlay({ id: 'topo-slope', group: 'Avalanche terrain', name: 'Slope angle (DEM, global)', tiles: 'topo://slope/{z}/{x}/{y}', minzoom: 8, maxzoom: 15, opacity: 0.6, attribution: 'Computed from Mapterhorn DEM' }),
-  overlay({ id: 'topo-aspect', group: 'Avalanche terrain', name: 'Slope aspect (DEM, global)', tiles: 'topo://aspect/{z}/{x}/{y}', minzoom: 8, maxzoom: 15, opacity: 0.55, attribution: 'Computed from Mapterhorn DEM' }),
-  overlay({ id: 'ch-protect-forest', group: 'Avalanche terrain', name: 'Avalanche protection forest', tiles: swiss('ch.bafu.silvaprotect-lawinen', 'png'), maxzoom: 18, opacity: 0.6, attribution: '© BAFU' }),
-  overlay({ id: 'slf-cat', group: 'Avalanche terrain', name: 'Classified avalanche terrain CAT (SLF)', tiles: slfMap('ch.slf.global-terrainclassification-cat'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)' }),
-  overlay({ id: 'slf-ath', group: 'Avalanche terrain', name: 'Avalanche terrain hazard ATH (SLF)', tiles: slfMap('ch.slf.global-terrainclassification-ath'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)' }),
-  overlay({ id: 'slf-slope', group: 'Avalanche terrain', name: 'Slope angle (SLF, global)', tiles: slfMap('ch.slf.globalslope'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)' }),
-  overlay({ id: 'fr-slopes', group: 'Avalanche terrain', name: 'Mountain slopes (France IGN)', tiles: ign('GEOGRAPHICALGRIDSYSTEMS.SLOPES.MOUNTAIN', 'image/png'), maxzoom: 17, opacity: 0.6, attribution: '© IGN-F/Géoportail' }),
-  overlay({ id: 'no-varsom-runout', group: 'Avalanche terrain', name: 'Steepness & avalanche runout (Norway Varsom)', tiles: 'https://gis3.nve.no/arcgis/rest/services/wmts/Bratthet_med_utlop_2024/MapServer/tile/{z}/{y}/{x}', maxzoom: 16, opacity: 0.65, attribution: '© <a href="https://www.varsom.no" target="_blank">NVE / Varsom</a> (NLOD)' }),
-  overlay({ id: 'jp-slope', group: 'Avalanche terrain', name: 'Slope gradient (Japan GSI)', tiles: 'https://cyberjapandata.gsi.go.jp/xyz/slopemap/{z}/{x}/{y}.png', maxzoom: 15, opacity: 0.55, attribution: '© <a href="https://maps.gsi.go.jp" target="_blank">GSI Japan</a>' }),
-  overlay({ id: 'ch-permafrost', group: 'Avalanche terrain', name: 'Permafrost potential (CH)', tiles: swiss('ch.bafu.permafrost', 'png'), maxzoom: 17, opacity: 0.6, attribution: '© BAFU / swisstopo' }),
+  overlay({ id: 'ch-slope30', group: 'Avalanche terrain', name: 'Slope > 30° (swisstopo)', tiles: swiss('ch.swisstopo.hangneigung-ueber_30', 'png'), maxzoom: 17, opacity: 0.6, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope steepness 30 degrees angle snow terrain switzerland' }),
+  overlay({ id: 'ch-slope-classes', group: 'Avalanche terrain', name: 'Slope classes (swisstopo)', tiles: swiss('ch.swisstopo-karto.hangneigung', 'png'), maxzoom: 17, opacity: 0.6, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope steepness classes angle snow terrain switzerland' }),
+  overlay({ id: 'topo-slope', group: 'Avalanche terrain', name: 'Slope angle (DEM, global)', tiles: 'topo://slope/{z}/{x}/{y}', minzoom: 8, maxzoom: 15, opacity: 0.6, attribution: 'Computed from Mapterhorn DEM', themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope steepness angle dem global snow terrain' }),
+  overlay({ id: 'topo-aspect', group: 'Avalanche terrain', name: 'Slope aspect (DEM, global)', tiles: 'topo://aspect/{z}/{x}/{y}', minzoom: 8, maxzoom: 15, opacity: 0.55, attribution: 'Computed from Mapterhorn DEM', themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope aspect orientation north south dem global snow' }),
+  overlay({ id: 'ch-protect-forest', group: 'Avalanche terrain', name: 'Avalanche protection forest', tiles: swiss('ch.bafu.silvaprotect-lawinen', 'png'), maxzoom: 18, opacity: 0.6, attribution: '© BAFU', coverage: REGION.CH, themes: ['ski', 'mountaineering'], keywords: 'ski avalanche forest trees protection snow switzerland' }),
+  overlay({ id: 'slf-cat', group: 'Avalanche terrain', name: 'Classified avalanche terrain CAT (SLF)', tiles: slfMap('ch.slf.global-terrainclassification-cat'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)', themes: ['ski', 'mountaineering'], keywords: 'ski avalanche terrain cat slf snow hazard' }),
+  overlay({ id: 'slf-ath', group: 'Avalanche terrain', name: 'Avalanche terrain hazard ATH (SLF)', tiles: slfMap('ch.slf.global-terrainclassification-ath'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)', themes: ['ski', 'mountaineering'], keywords: 'ski avalanche terrain ath slf snow hazard' }),
+  overlay({ id: 'slf-slope', group: 'Avalanche terrain', name: 'Slope angle (SLF, global)', tiles: slfMap('ch.slf.globalslope'), maxzoom: 16, opacity: 0.6, needsProxy: true, attribution: '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a> (unofficial use)', themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope steepness slf global snow' }),
+  overlay({ id: 'fr-slopes', group: 'Avalanche terrain', name: 'Mountain slopes (France IGN)', tiles: ign('GEOGRAPHICALGRIDSYSTEMS.SLOPES.MOUNTAIN', 'image/png'), maxzoom: 17, opacity: 0.6, attribution: '© IGN-F/Géoportail', coverage: REGION.FR, themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope steepness france ign snow' }),
+  overlay({ id: 'no-varsom-runout', group: 'Avalanche terrain', name: 'Steepness & avalanche runout (Norway Varsom)', tiles: 'https://gis3.nve.no/arcgis/rest/services/wmts/Bratthet_med_utlop_2024/MapServer/tile/{z}/{y}/{x}', maxzoom: 16, opacity: 0.65, attribution: '© <a href="https://www.varsom.no" target="_blank">NVE / Varsom</a> (NLOD)', coverage: REGION.NO, themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope steepness runout norway varsom snow' }),
+  overlay({ id: 'jp-slope', group: 'Avalanche terrain', name: 'Slope gradient (Japan GSI)', tiles: 'https://cyberjapandata.gsi.go.jp/xyz/slopemap/{z}/{x}/{y}.png', maxzoom: 15, opacity: 0.55, attribution: '© <a href="https://maps.gsi.go.jp" target="_blank">GSI Japan</a>', coverage: REGION.JP, themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope gradient japan gsi' }),
+  overlay({ id: 'ch-permafrost', group: 'Avalanche terrain', name: 'Permafrost potential (CH)', tiles: swiss('ch.bafu.permafrost', 'png'), maxzoom: 17, opacity: 0.6, attribution: '© BAFU / swisstopo', coverage: REGION.CH, themes: ['mountaineering', 'geology'], keywords: 'permafrost rockfall alpine climbing glacier geology switzerland' }),
 
-  overlay({ id: 'ch-wildlife', group: 'Protected areas (CH)', name: 'Wildlife quiet zones', tiles: swiss('ch.bafu.wrz-wildruhezonen_portal', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU' }),
-  overlay({ id: 'ch-huntingban', group: 'Protected areas (CH)', name: 'Hunting ban areas', tiles: swiss('ch.bafu.wrz-jagdbanngebiete_select', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU' }),
+  overlay({ id: 'ch-wildlife', group: 'Protected areas (CH)', name: 'Wildlife quiet zones', tiles: swiss('ch.bafu.wrz-wildruhezonen_portal', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU', coverage: REGION.CH, themes: ['ski', 'hiking', 'mountaineering'], keywords: 'wildlife quiet zone protected nature winter ski touring switzerland' }),
+  overlay({ id: 'ch-huntingban', group: 'Protected areas (CH)', name: 'Hunting ban areas', tiles: swiss('ch.bafu.wrz-jagdbanngebiete_select', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU', coverage: REGION.CH, themes: ['hiking', 'mountaineering', 'ski'], keywords: 'hunting ban protected wildlife nature hiking switzerland' }),
 
-  overlay({ id: 'ch-geology', group: 'Thematic (CH)', name: 'Geology (GeoCover CH)', tiles: swiss('ch.swisstopo.geologie-geocover', 'png'), maxzoom: 16, opacity: 0.7, attribution: SWISSTOPO }),
+  overlay({ id: 'ch-geology', group: 'Geology', name: 'Geology (GeoCover CH)', tiles: swiss('ch.swisstopo.geologie-geocover', 'png'), maxzoom: 16, opacity: 0.7, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['geology'], keywords: 'geology rock stone lithology formation age granite limestone gneiss fault geocover switzerland' }),
   overlay({
     id: 'global-geology',
-    group: 'Thematic (CH)',
+    group: 'Geology',
     name: 'Geology — World & US (Macrostrat)',
     tiles: 'https://tiles.macrostrat.org/carto/{z}/{x}/{y}.png',
     maxzoom: 14,
     opacity: 0.7,
     attribution: '© <a href="https://macrostrat.org" target="_blank">Macrostrat</a> / USGS (CC BY 4.0)',
     note: 'Global geological map (full USGS coverage in the US, Europe & worldwide). Right-click any point for exact rock type, formation and age.',
+    themes: ['geology'],
+    keywords: 'geology rock stone lithology formation age usgs macrostrat granite basalt limestone tectonic world us',
   }),
   overlay({
-    id: 'ch-photos', group: 'Thematic (CH)', name: 'Historic aerial photos (year)',
+    id: 'ch-photos', group: 'Historic & reference', name: 'Historic aerial photos (year)',
     // "blankless" (map.ts) drops the empty white tiles served where a year has no photos, so the map shows through.
     tiles: `blankless://${swiss('ch.swisstopo.swissimage-product', 'jpeg', '{param}').replace('https://', '')}`,
     maxzoom: 19, param: { kind: 'select', options: photoYears, default: '1946' }, attribution: SWISSTOPO,
     note: 'Each year covers only the parts of Switzerland flown that year; the map shows through elsewhere.',
+    coverage: REGION.CH, keywords: 'historic aerial photo old glacier time switzerland',
   }),
-  overlay({ id: 'ch-historic', group: 'Thematic (CH)', name: 'Historic maps (journey through time)', tiles: swiss('ch.swisstopo.zeitreihen', 'png', '{param}'), maxzoom: 18, param: { kind: 'select', options: zeitreihenYears, default: '19001231' }, attribution: SWISSTOPO }),
-  overlay({ id: 'ch-icao', group: 'Paragliding & aviation', name: 'ICAO aeronautical chart (CH)', tiles: swiss('ch.bazl.luftfahrtkarten-icao', 'png'), maxzoom: 12, attribution: '© BAZL / swisstopo' }),
-  overlay({ id: 'ch-glider', group: 'Paragliding & aviation', name: 'Glider chart (CH)', tiles: swiss('ch.bazl.segelflugkarte', 'png'), maxzoom: 13, opacity: 0.85, attribution: '© BAZL / swisstopo' }),
-  overlay({ id: 'ch-obstacles', group: 'Paragliding & aviation', name: 'Aviation obstacles & cables (CH)', tiles: swiss('ch.bazl.luftfahrthindernis', 'png'), maxzoom: 18, attribution: '© BAZL / swisstopo' }),
-  overlay({ id: 'kk7-skyways', group: 'Paragliding & aviation', name: 'Skyways (thermal.kk7.ch)', tiles: 'https://thermal.kk7.ch/tiles/skyways_all/{z}/{x}/{y}.png', scheme: 'tms', maxzoom: 14, opacity: 0.75, attribution: '© <a href="https://thermal.kk7.ch" target="_blank">thermal.kk7.ch</a> (CC BY-NC-SA)' }),
-  overlay({ id: 'kk7-thermals', group: 'Paragliding & aviation', name: 'Thermals (thermal.kk7.ch)', tiles: 'https://thermal.kk7.ch/tiles/thermals_all/{z}/{x}/{y}.png', scheme: 'tms', maxzoom: 14, opacity: 0.75, attribution: '© <a href="https://thermal.kk7.ch" target="_blank">thermal.kk7.ch</a> (CC BY-NC-SA)' }),
-  overlay({ id: 'ch-boundaries', group: 'Thematic (CH)', name: 'Municipal boundaries', tiles: swiss('ch.swisstopo.swissboundaries3d-gemeinde-flaeche.fill', 'png'), maxzoom: 18, attribution: SWISSTOPO }),
+  overlay({ id: 'ch-historic', group: 'Historic & reference', name: 'Historic maps (journey through time)', tiles: swiss('ch.swisstopo.zeitreihen', 'png', '{param}'), maxzoom: 18, param: { kind: 'select', options: zeitreihenYears, default: '19001231' }, attribution: SWISSTOPO, coverage: REGION.CH, keywords: 'historic map siegfried dufour old zeitreihen switzerland' }),
+  overlay({ id: 'ch-icao', group: 'Paragliding & aviation', name: 'ICAO aeronautical chart (CH)', tiles: swiss('ch.bazl.luftfahrtkarten-icao', 'png'), maxzoom: 12, attribution: '© BAZL / swisstopo', coverage: REGION.CH, themes: ['paragliding'], keywords: 'paragliding flying airspace icao aviation chart switzerland' }),
+  overlay({ id: 'ch-glider', group: 'Paragliding & aviation', name: 'Glider chart (CH)', tiles: swiss('ch.bazl.segelflugkarte', 'png'), maxzoom: 13, opacity: 0.85, attribution: '© BAZL / swisstopo', coverage: REGION.CH, themes: ['paragliding'], keywords: 'paragliding flying glider airspace segelflug switzerland' }),
+  overlay({ id: 'ch-obstacles', group: 'Paragliding & aviation', name: 'Aviation obstacles & cables (CH)', tiles: swiss('ch.bazl.luftfahrthindernis', 'png'), maxzoom: 18, attribution: '© BAZL / swisstopo', coverage: REGION.CH, themes: ['paragliding'], keywords: 'paragliding cable wire obstacle powerline aviation switzerland' }),
+  overlay({ id: 'kk7-skyways', group: 'Paragliding & aviation', name: 'Skyways (thermal.kk7.ch)', tiles: 'https://thermal.kk7.ch/tiles/skyways_all/{z}/{x}/{y}.png', scheme: 'tms', maxzoom: 14, opacity: 0.75, attribution: '© <a href="https://thermal.kk7.ch" target="_blank">thermal.kk7.ch</a> (CC BY-NC-SA)', themes: ['paragliding'], keywords: 'paragliding xc skyway flying thermal kk7 soar' }),
+  overlay({ id: 'kk7-thermals', group: 'Paragliding & aviation', name: 'Thermals (thermal.kk7.ch)', tiles: 'https://thermal.kk7.ch/tiles/thermals_all/{z}/{x}/{y}.png', scheme: 'tms', maxzoom: 14, opacity: 0.75, attribution: '© <a href="https://thermal.kk7.ch" target="_blank">thermal.kk7.ch</a> (CC BY-NC-SA)', themes: ['paragliding'], keywords: 'paragliding thermal updraft flying kk7 soar' }),
+  overlay({ id: 'ch-boundaries', group: 'Historic & reference', name: 'Municipal boundaries', tiles: swiss('ch.swisstopo.swissboundaries3d-gemeinde-flaeche.fill', 'png'), maxzoom: 18, attribution: SWISSTOPO, coverage: REGION.CH, keywords: 'municipal boundary border canton reference switzerland' }),
 
-  overlay({ id: 'osm-pistes', group: 'OpenStreetMap overlays', name: 'Ski pistes (OpenSnowMap)', tiles: 'https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | <a href="https://www.opensnowmap.org" target="_blank">OpenSnowMap</a>` }),
-  overlay({ id: 'wmt-hiking', group: 'OpenStreetMap overlays', name: 'Hiking routes (Waymarked Trails)', tiles: 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | <a href="https://waymarkedtrails.org" target="_blank">Waymarked Trails</a>` }),
-  overlay({ id: 'wmt-cycling', group: 'OpenStreetMap overlays', name: 'Cycling routes (Waymarked Trails)', tiles: 'https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | Waymarked Trails` }),
-  overlay({ id: 'wmt-mtb', group: 'OpenStreetMap overlays', name: 'MTB routes (Waymarked Trails)', tiles: 'https://tile.waymarkedtrails.org/mtb/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | Waymarked Trails` }),
-  overlay({ id: 'wmt-slopes', group: 'OpenStreetMap overlays', name: 'Winter sport slopes (Waymarked Trails)', tiles: 'https://tile.waymarkedtrails.org/slopes/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | Waymarked Trails` }),
-  overlay({ id: 'openrailway', group: 'OpenStreetMap overlays', name: 'Railways (OpenRailwayMap)', tiles: 'https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', maxzoom: 19, attribution: `${OSM} | <a href="https://www.openrailwaymap.org" target="_blank">OpenRailwayMap</a> (CC-BY-SA)` }),
+  overlay({ id: 'osm-pistes', group: 'OpenStreetMap overlays', name: 'Ski pistes (OpenSnowMap)', tiles: 'https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | <a href="https://www.opensnowmap.org" target="_blank">OpenSnowMap</a>`, themes: ['ski'], keywords: 'ski piste resort alpine winter slopes lift' }),
+  overlay({ id: 'wmt-hiking', group: 'OpenStreetMap overlays', name: 'Hiking routes (Waymarked Trails)', tiles: 'https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | <a href="https://waymarkedtrails.org" target="_blank">Waymarked Trails</a>`, themes: ['hiking', 'mountaineering'], keywords: 'hiking trail route waymarked mountaineering footpath' }),
+  overlay({ id: 'wmt-cycling', group: 'OpenStreetMap overlays', name: 'Cycling routes (Waymarked Trails)', tiles: 'https://tile.waymarkedtrails.org/cycling/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | Waymarked Trails`, themes: ['cycling'], keywords: 'cycling bike bicycle route waymarked' }),
+  overlay({ id: 'wmt-mtb', group: 'OpenStreetMap overlays', name: 'MTB routes (Waymarked Trails)', tiles: 'https://tile.waymarkedtrails.org/mtb/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | Waymarked Trails`, themes: ['cycling'], keywords: 'mtb mountain bike cycling route waymarked' }),
+  overlay({ id: 'wmt-slopes', group: 'OpenStreetMap overlays', name: 'Winter sport slopes (Waymarked Trails)', tiles: 'https://tile.waymarkedtrails.org/slopes/{z}/{x}/{y}.png', maxzoom: 18, attribution: `${OSM} | Waymarked Trails`, themes: ['ski'], keywords: 'ski winter slopes piste sledding waymarked' }),
+  overlay({ id: 'openrailway', group: 'Historic & reference', name: 'Railways (OpenRailwayMap)', tiles: 'https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', maxzoom: 19, attribution: `${OSM} | <a href="https://www.openrailwaymap.org" target="_blank">OpenRailwayMap</a> (CC-BY-SA)`, keywords: 'railway train rail transit reference' }),
 
   overlay({
     id: 'no-trails', group: 'Global routes (live)', name: 'Norway hiking & ski trails (Kartverket)',
     tiles: 'https://wms.geonorge.no/skwms1/wms.friluftsruter2?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Fotrute,Skiloype&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
     maxzoom: 17, attribution: '© <a href="https://www.kartverket.no" target="_blank">Kartverket</a> (CC BY 4.0)',
+    coverage: REGION.NO, themes: ['hiking', 'mountaineering', 'ski'], keywords: 'norway hiking ski trail route kartverket',
   }),
   overlay({
     id: 'us-trails', group: 'Global routes (live)', name: 'USA National Digital Trails (USGS)',
     tiles: 'https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:27,28,29,30&f=image',
     maxzoom: 16, attribution: 'USGS National Map (Public Domain)',
+    coverage: REGION.US, themes: ['hiking', 'mountaineering'], keywords: 'usa usgs hiking trail route backcountry',
   }),
 
   overlay({
     id: 'ch-radar', group: 'Snow & weather (global)', name: 'MeteoSwiss 1 km precipitation radar (CH)',
     tiles: 'https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ch.meteoschweiz.radarmessung-niederschlag&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
     maxzoom: 15, opacity: 0.72, attribution: '© <a href="https://www.meteoswiss.admin.ch" target="_blank">MeteoSwiss</a> (Swiss OGD)',
+    coverage: REGION.CH, themes: ['ski', 'hiking', 'mountaineering', 'cycling', 'paragliding'], keywords: 'weather rain snow precipitation radar meteoswiss switzerland',
   }),
   overlay({
     id: 'copernicus-gfsc', group: 'Snow & weather (global)', name: 'Copernicus HR Snow Cover (Europe)',
     tiles: 'https://cryo.land.copernicus.eu/wms/GFSC/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GFSC&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
     maxzoom: 13, opacity: 0.65, attribution: '© <a href="https://land.copernicus.eu" target="_blank">Copernicus CLMS HR-S&amp;I</a>',
+    coverage: REGION.EU, themes: ['ski', 'mountaineering'], keywords: 'snow cover satellite ski avalanche winter europe copernicus',
   }),
   overlay({
     id: 'copernicus-sws', group: 'Snow & weather (global)', name: 'Copernicus SAR Wet Snow (High Mountains)',
     tiles: 'https://cryo.land.copernicus.eu/wms/SWS/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=SWS&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
     maxzoom: 13, opacity: 0.65, attribution: '© <a href="https://land.copernicus.eu" target="_blank">Copernicus CLMS HR-S&amp;I</a>',
+    coverage: REGION.EU, themes: ['ski', 'mountaineering'], keywords: 'wet snow spring ski avalanche satellite europe copernicus',
   }),
-  overlay({ id: 'gibs-snow', group: 'Snow & weather (global)', name: 'MODIS snow cover NDSI (daily)', tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_NDSI_Snow_Cover/default/{param}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxzoom: 8, opacity: 0.7, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS' }),
+  overlay({ id: 'gibs-snow', group: 'Snow & weather (global)', name: 'MODIS snow cover NDSI (daily)', tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_NDSI_Snow_Cover/default/{param}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxzoom: 8, opacity: 0.7, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS', themes: ['ski', 'mountaineering'], keywords: 'snow cover satellite modis nasa ski winter global' }),
 ];
 
 export const DEFAULT_BASE = 'ch-map';

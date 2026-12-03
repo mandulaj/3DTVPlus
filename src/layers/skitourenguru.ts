@@ -1,6 +1,7 @@
 // Skitourenguru: ski tours across the Alps with that service's avalanche risk rating for today.
 // Data is fetched live from skitourenguru.com (their web app's own files); it is their content,
 // shown here unofficially, and no substitute for their site or for the avalanche bulletin.
+import { RANK, offer } from '../clickRouter';
 import type * as maplibregl from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
@@ -97,7 +98,9 @@ export class Skitourenguru {
     this.bound = true;
     this.map.on('click', ID, (event) => {
       const p = event.features?.[0]?.properties;
-      if (!p || interaction.drawing) return;
+      if (p && !interaction.drawing) offer(event, RANK.line + 0.05, () => show(event, p));
+    });
+    const show = (event: maplibregl.MapMouseEvent, p: Record<string, any>): void => {
       const risk = Number(p.risk);
       const level = risk < 0 ? 'not rated today' : risk < 1 ? 'low' : risk < 2 ? 'elevated' : 'high';
       const colour = risk < 0 ? COLOURS.none : risk < 1 ? COLOURS.low : risk < 2 ? COLOURS.elevated : COLOURS.high;
@@ -120,7 +123,7 @@ export class Skitourenguru {
             `<div class="muted">Source: Skitourenguru (scale 0–3). Unofficial copy, not a safety tool.</div></div>`,
         )
         .addTo(this.map);
-    });
+    };
     this.map.on('mouseenter', ID, () => interaction.setHover(this.map, ID, true));
     this.map.on('mouseleave', ID, () => interaction.setHover(this.map, ID, false));
   }

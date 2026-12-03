@@ -1,6 +1,7 @@
 // Avalanche terrain check on the map: pick an area (drawn, or a strip along the route in the
 // planner), choose the danger level (today's SLF bulletin, or by hand) and see every 10 m cell
 // classed after the Graphical Reduction Method, with the ground avalanches from above could reach.
+import { ESC, onEscape } from '../clickRouter';
 import type * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource, ImageSource } from 'maplibre-gl';
 import { heightGrid } from '../elevation';
@@ -106,8 +107,12 @@ export class TerrainCheck {
     });
     window.addEventListener('keydown', (event) => {
       if (!this.drawing) return;
-      if (event.key === 'Escape') this.finishDrawing(false);
-      else if (event.key === 'Enter') this.finishDrawing(true);
+      if (event.key === 'Enter') this.finishDrawing(true);
+    });
+    onEscape(ESC.drawing, () => {
+      if (!this.drawing) return false;
+      this.finishDrawing(false);
+      return true;
     });
   }
 

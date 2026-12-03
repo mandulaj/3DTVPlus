@@ -1,5 +1,6 @@
 // Click on a swisstopo ski or snowshoe route: look the route up at geo.admin.ch and show its
 // details with a link to the SAC route portal (the route network on these layers is the SAC's).
+import { RANK, offer, ticket } from '../clickRouter';
 import { previewRoute } from '../routePreview';
 import type * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
@@ -39,15 +40,15 @@ export function enableRouteInfo(map: maplibregl.Map, layers: LayerManager, popup
     return Object.keys(ROUTE_LAYERS).filter((id) => layers.overlays.has(id));
   }
 
-  map.on('click', async (event) => {
+  // The map picture has to be asked what lies under the click: pins and vector lines answer first,
+  // and where the lookup finds no route the click goes on to whatever lies below (bulletin region …).
+  map.on('click', (event) => {
+    if (active().length && map.getZoom() >= 10 && !interaction.drawing) offer(event, RANK.lookup, (pass) => void lookup(event, pass));
+  });
+  const lookup = async (event: maplibregl.MapMouseEvent, pass: () => void): Promise<void> => {
     const wanted = active();
-    if (!wanted.length || map.getZoom() < 10 || interaction.drawing) return;
+    const current = ticket();
     const { x, y } = event.point;
-    // Vector point/line layers take priority over async raster identify.
-    const vectorLayers = map
-      .getLayersOrder()
-      .filter((id) => ['slf-stations', 'slf-avalanches', 'guru-routes', 'sac-routes-casing', 'sac-climbing', 'plan-line-casing'].includes(id) || /^routes-.*-(casing|point)$/.test(id));
-    if (vectorLayers.length && map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: vectorLayers }).length) return;
     const token = ++request;
     controller?.abort();
     controller = new AbortController();
@@ -70,15 +71,16 @@ export function enableRouteInfo(map: maplibregl.Map, layers: LayerManager, popup
     let results: RouteResult[];
     try {
       const response = await fetch(`${IDENTIFY}?${query}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
-      if (!response.ok) return;
+      if (!response.ok) return pass();
       results = (await response.json()).results ?? [];
     } catch {
-      return; // lookup service unreachable or aborted: the map still works
+      if (token === request && current()) pass(); // lookup service unreachable: the map still works
+      return;
     }
-    if (token !== request) return;
+    if (token !== request || !current()) return;
     // Many drawn segments carry no description: prefer one that does.
     const described = results.map((r) => ({ r, p: r.properties ?? r.attributes ?? {} })).filter(({ p }) => p.target_name || p.url_sac_en);
-    if (!described.length) return;
+    if (!described.length) return pass();
     // Several routes here: the one with a portal page first, the others listed to switch to.
     described.sort((x, y) => Number(Boolean(y.p.url_sac_en)) - Number(Boolean(x.p.url_sac_en)));
     const titleOf = (p: Record<string, string | number | null>) => [p.target_name, p.target_altitude && `${p.target_altitude} m`].filter(Boolean).join(', ');
@@ -121,7 +123,7 @@ export function enableRouteInfo(map: maplibregl.Map, layers: LayerManager, popup
       if (stats && slot && token === request && mine === shown) slot.textContent = `Line: ${describeStats(stats)}`;
     };
     await show(0);
-  });
+  };
 
   function showHighlight(geometry: GeoJSON.Geometry | undefined): void {
     const data: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: geometry ? [{ type: 'Feature', properties: {}, geometry }] : [] };

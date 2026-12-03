@@ -1,4 +1,5 @@
 // User-imported custom map layers (GeoJSON, KML, KMZ, GeoTIFF, georeferenced rasters) stored in browser IndexedDB.
+import { RANK, offer } from '../clickRouter';
 import * as maplibregl from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
@@ -313,10 +314,12 @@ export class CustomLayers {
         .slice(0, 12)
         .map(([k, v]) => `<tr><td class="muted">${escapeHtml(k)}</td><td>${escapeHtml(v)}</td></tr>`)
         .join('');
-      this.popup
-        .setLngLat(event.lngLat)
-        .setHTML(`<div class="popup"><h3>${escapeHtml(title)}</h3>${rows ? `<table>${rows}</table>` : ''}<div class="muted">Custom layer: ${escapeHtml(layerName)}</div></div>`)
-        .addTo(this.map);
+      offer(event, feature.geometry.type === 'Point' ? RANK.pin : feature.geometry.type.endsWith('Polygon') ? RANK.area : RANK.line, () =>
+        this.popup
+          .setLngLat(event.lngLat)
+          .setHTML(`<div class="popup"><h3>${escapeHtml(title)}</h3>${rows ? `<table>${rows}</table>` : ''}<div class="muted">Custom layer: ${escapeHtml(layerName)}</div></div>`)
+          .addTo(this.map),
+      );
     };
     const enter = () => interaction.setHover(this.map, layerId, true);
     const leave = () => interaction.setHover(this.map, layerId, false);

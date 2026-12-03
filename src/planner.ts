@@ -1,6 +1,7 @@
 // Route planner: click points on the map, legs follow paths where a path is close enough and run
 // straight otherwise. A bottom widget shows distance, ascent, descent and an elevation profile,
 // and exports GPX. Dropped tracks can be opened in it and edited the same way.
+import { ESC, RANK, offer, onEscape } from './clickRouter';
 import * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
 import { elevations } from './elevation';
@@ -324,6 +325,17 @@ export class Planner {
     );
 
     map.on('click', (event) => this.onClick(event));
+    // Escape: ends drawing; pressed again (or when not drawing) it clears the profile selection.
+    onEscape(ESC.drawing, () => {
+      if (!this.opened || !this.drawing) return false;
+      this.finish();
+      return true;
+    });
+    onEscape(ESC.selection, () => {
+      if (!this.opened || !this.selection) return false;
+      this.select(null);
+      return true;
+    });
     map.on('mousemove', (event) => this.onMove(event));
     map.on('mouseout', () => this.clearPreview());
     map.on('dragstart', () => (this.hoverSavedView = null));
@@ -336,8 +348,7 @@ export class Planner {
     window.addEventListener('keydown', (event) => {
       if (!this.opened || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       const key = event.key.toLowerCase();
-      if (this.drawing && (key === 'escape' || key === 'enter')) this.finish();
-      else if (key === 'escape' && this.selection) this.select(null);
+      if (this.drawing && key === 'enter') this.finish();
       else if (this.readonly) return;
       else if ((event.ctrlKey || event.metaKey) && key === 'z' && !event.shiftKey) {
         event.preventDefault();
@@ -426,6 +437,7 @@ export class Planner {
   /** Show a track with its profile and statistics, without edit handles. "Edit" switches to editing. */
   view(name: string, coords: Point[], trackId: string | null = null, recorded: Recorded | null = null): void {
     this.link(trackId);
+    this.previewing = false;
     // Only usable if it lines up with the points point for point.
     this.recorded = recorded && [recorded.ele, recorded.time].every((list) => !list || list.length === coords.length) ? recorded : null;
     this.recordedHeights.checked = false;
@@ -448,11 +460,16 @@ export class Planner {
    * A route clicked on the map, shown like a track: from there it can be named, saved or edited.
    * Not while a route of one's own is being edited: that would throw it away.
    */
-  showRoute(name: string, coords: Point[]): boolean {
-    if (this.opened && !this.readonly && this.points.length) return false;
+  showRoute(name: string, coords: Point[], asked = false): 'shown' | 'editing' | 'viewing' {
+    if (this.opened && !this.readonly && this.points.length) return 'editing';
+    // A track opened from the list (or a shared one) stays until the user asks for the route's profile.
+    if (this.opened && this.readonly && !this.previewing && !asked) return 'viewing';
     this.view(name, coords);
-    return true;
+    this.previewing = true;
+    return 'shown';
   }
+  /** The viewer shows a route clicked on the map, not a track of the user's: the next click may replace it. */
+  private previewing = false;
 
   /** From viewing to editing the same track. */
   private edit(): void {
@@ -621,8 +638,11 @@ export class Planner {
     if (!this.map.getLayer(LINE)) return;
     const { x, y } = event.point;
     if (this.map.queryRenderedFeatures([[x - 7, y - 7], [x + 7, y + 7]], { layers: [`${LINE}-casing`] }).length) {
-      this.checkpoint();
-      this.insert(at);
+      // The route being edited comes before anything lying under it.
+      offer(event, RANK.tool, () => {
+        this.checkpoint();
+        this.insert(at);
+      });
     }
   }
 

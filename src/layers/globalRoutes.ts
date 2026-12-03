@@ -1,6 +1,7 @@
 // Live 0-MB global outdoor route & condition APIs:
 // - New Zealand DOC Tracks (ArcGIS REST GeoJSON, CC BY 4.0)
 // - Camptocamp live /outings condition reports (FR/CH/IT/ES, CC BY-SA)
+import { RANK, offer } from '../clickRouter';
 import * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
 import { interaction } from '../interaction';
@@ -65,10 +66,12 @@ export class NzDocTracks {
         const f = e.features?.[0];
         if (!f || interaction.drawing) return;
         const p = f.properties ?? {};
-        this.popup
-          .setLngLat(e.lngLat)
-          .setHTML(`<div class="popup"><h3>${escapeHtml(p.DESCRIPTION ?? p.OBJECTID ?? 'DOC Track')}</h3><div class="muted">${escapeHtml(p.TRACK_CATEGORY ?? '')}</div><div class="muted">Source: NZ Department of Conservation</div></div>`)
-          .addTo(this.map);
+        offer(e, RANK.line, () =>
+          this.popup
+            .setLngLat(e.lngLat)
+            .setHTML(`<div class="popup"><h3>${escapeHtml(p.DESCRIPTION ?? p.OBJECTID ?? 'DOC Track')}</h3><div class="muted">${escapeHtml(p.TRACK_CATEGORY ?? '')}</div><div class="muted">Source: NZ Department of Conservation</div></div>`)
+            .addTo(this.map),
+        );
       });
       this.map.on('mouseenter', DOC_LINE, () => interaction.setHover(this.map, DOC_LINE, true));
       this.map.on('mouseleave', DOC_LINE, () => interaction.setHover(this.map, DOC_LINE, false));

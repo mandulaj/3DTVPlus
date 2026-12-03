@@ -1,6 +1,7 @@
 // Reusable WebGL symbol layer and HiDPI canvas sprite helpers for point overlays.
 // Canvas-drawn sprites render emojis, pills, badges, and peak labels natively on GPU
 // without DOM markers, layout reflows, or external glyph font downloads.
+import { RANK, offer } from '../clickRouter';
 import * as maplibregl from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
@@ -383,7 +384,7 @@ export class SymbolPointLayer<T> {
         if (typeof id !== 'string') return;
         const data = this.items.get(id);
         if (data === undefined) return;
-        this.opts.onClick(data, event);
+        offer(event, RANK.pin, () => this.opts.onClick(data, event));
       });
       this.map.on('mouseenter', this.opts.id, () => interaction.setHover(this.map, this.opts.id, true));
       this.map.on('mouseleave', this.opts.id, () => interaction.setHover(this.map, this.opts.id, false));

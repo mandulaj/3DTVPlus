@@ -1,6 +1,7 @@
 // Routes kept as files next to the page (public/data/…), cut into cells and loaded for the area
 // in view: Camptocamp, Skitourenguru's route network, swisstopo's snowshoe routes. What differs
 // between the sources (where the files are, how a route is described) is in a RouteSpec.
+import { RANK, offer, ticket } from '../clickRouter';
 import { previewRoute } from '../routePreview';
 import type * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
@@ -58,8 +59,6 @@ export interface RouteSpec {
 }
 
 const MIN_ZOOM = 9;
-/** Layers of the SAC routes: where one of those is clicked too, its popup is shown instead. */
-const SAC_LAYERS = ['sac-routes-casing', 'sac-climbing'];
 const escapeHtml = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const NO_LINES: [number, number][][] = [];
@@ -311,9 +310,12 @@ function openPopup(map: maplibregl.Map, popup: maplibregl.Popup, event: maplibre
   const sources = registry.get(map) ?? [];
   const found = sources.flatMap((source) => source.hitsAt(x, y).map((route) => ({ source, route }))).slice(0, 12);
   if (!found.length) return;
-  // Where an SAC route is under the click too, its popup is shown instead.
-  const sac = SAC_LAYERS.filter((id) => map.getLayer(id));
-  if (sac.length && map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: sac }).length) return;
+  // Where a pin or a live SAC route is under the click too, that is shown instead.
+  offer(event, found.every((entry) => entry.route.geometry.type === 'Point') ? RANK.pin + 0.05 : RANK.line, () => showRoutes(map, popup, event, sources, found));
+}
+
+function showRoutes(map: maplibregl.Map, popup: maplibregl.Popup, event: maplibregl.MapMouseEvent, sources: StoredRoutes[], found: { source: StoredRoutes; route: GeoJSON.Feature }[]): void {
+  const current = ticket();
   const key = (entry: (typeof found)[number]) => `${entry.source.spec.id}:${Number(entry.route.id)}`;
   const credits = [...new Set(found.map((entry) => entry.source.spec.credit))];
   popup
@@ -341,6 +343,7 @@ function openPopup(map: maplibregl.Map, popup: maplibregl.Popup, event: maplibre
   void (async () => {
     for (const entry of found) {
       const text = await entry.source.measured(entry.route);
+      if (!current()) return;
       const slot = popup.getElement()?.querySelector(`[data-track="${key(entry)}"]`);
       if (text && slot) slot.textContent = text;
     }

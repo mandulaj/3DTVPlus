@@ -40,7 +40,7 @@ function createMockMap() {
 }
 
 describe('SymbolPointLayer', () => {
-  it('lazily mounts source and symbol layer, updates features, and handles clicks', () => {
+  it('lazily mounts source and symbol layer, updates features, and handles clicks', async () => {
     const { map, sources, layers } = createMockMap();
     const clicked: string[] = [];
     const layer = new SymbolPointLayer<{ label: string }>(map, {
@@ -63,11 +63,13 @@ describe('SymbolPointLayer', () => {
     // Click dispatches matching item data
     interaction.setMode('explore');
     map.emit('click', 'test-symbols', { features: [{ properties: { id: 'b' } }] });
+    await new Promise<void>((done) => queueMicrotask(done)); // clicks are answered once every layer has had its say
     expect(clicked).toEqual(['Summit B']);
 
     // Click is suppressed while drawing
     interaction.setMode('draw-route');
     map.emit('click', 'test-symbols', { features: [{ properties: { id: 'a' } }] });
+    await new Promise<void>((done) => queueMicrotask(done));
     expect(clicked).toEqual(['Summit B']);
     interaction.setMode('explore');
 

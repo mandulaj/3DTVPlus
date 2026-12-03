@@ -1,3 +1,4 @@
+import { ESC, onEscape } from './clickRouter';
 import './ui/style.css';
 import * as maplibregl from 'maplibre-gl';
 import { createMap, readHash, watchVectorSource, writeHash } from './map';
@@ -354,7 +355,14 @@ map.once('load', async () => {
   tracks.onShare = (name, coords) => void shareTrack(name, coords);
   void openSharedTrack(planner);
   tracks.onEdit = (id, name, coords) => planner.load(name, coords, id);
-  routePreview.open = (name, line) => void planner.showRoute(name, line);
+  routePreview.open = (name, line, asked) => planner.showRoute(name, line, asked);
+  routePreview.popup = () => (slf.popup.isOpen() ? slf.popup.getElement() ?? null : null);
+  routePreview.refuse = (message) => toast(message, 'info');
+  onEscape(ESC.popup, () => {
+    if (!slf.popup.isOpen()) return false;
+    slf.popup.remove();
+    return true;
+  });
   tracks.onView = (id, name, coords, recorded) => planner.view(name, coords, id, recorded);
   slf.onSnowChange = () => planner.refresh();
   slf.onBulletinChange = () => planner.refresh();

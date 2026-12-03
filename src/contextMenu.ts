@@ -1,4 +1,5 @@
 // Right-click on the map: what is here (coordinates, height, place) and what to do from here.
+import { supersede } from './clickRouter';
 import type * as maplibregl from 'maplibre-gl';
 import { googleEarthUrl, googleMapsDirectionsUrl } from './cameraMath';
 import { conditionLinksFor } from './layers/conditionLinks';
@@ -83,6 +84,7 @@ export function enableContextMenu(
   canvas.addEventListener('touchcancel', cancel);
 
   function open(lngLat: maplibregl.LngLat): void {
+    supersede(); // answers still on their way for an earlier click must not replace this
     const token = ++request;
     const { lng, lat } = lngLat;
     here = { lng, lat, height: null };

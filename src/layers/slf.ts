@@ -1,4 +1,5 @@
 // Live snow and avalanche data from WSL-SLF (https://www.slf.ch, https://whiterisk.ch).
+import { RANK, offer } from '../clickRouter';
 import * as maplibregl from 'maplibre-gl';
 import type { ImageSource, MapGeoJSONFeature } from 'maplibre-gl';
 import { interaction } from '../interaction';
@@ -793,15 +794,8 @@ export class SlfLayers {
     this.map.on('click', layerId, (e) => {
       const feature = e.features?.[0];
       if (!feature || interaction.drawing) return;
-      // Points and route lines on top win over the bulletin polygon underneath.
-      if (layerId === 'slf-bulletin') {
-        const higher = this.map
-          .getLayersOrder()
-          .filter((id) => ['slf-stations', 'slf-avalanches', 'guru-routes', 'sac-routes-casing', 'sac-climbing', 'plan-line-casing'].includes(id) || /^routes-.*-(casing|point)$/.test(id));
-        const { x, y } = e.point;
-        if (higher.length && this.map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]], { layers: higher }).length) return;
-      }
-      this.popup.setLngLat(e.lngLat).setHTML(html(feature)).addTo(this.map);
+      // Points and route lines on top win over the bulletin region underneath.
+      offer(e, layerId === 'slf-bulletin' ? RANK.wideArea : RANK.pin, () => this.popup.setLngLat(e.lngLat).setHTML(html(feature)).addTo(this.map));
     });
     this.map.on('mouseenter', layerId, () => interaction.setHover(this.map, layerId, true));
     this.map.on('mouseleave', layerId, () => interaction.setHover(this.map, layerId, false));

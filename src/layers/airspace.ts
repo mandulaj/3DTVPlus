@@ -1,4 +1,5 @@
 // 3D extruded airspace volumes & vertical stack inspector (OpenAIP API, user-supplied free key).
+import { RANK, offer, ticket } from '../clickRouter';
 import type * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
 import { elevations } from '../elevation';
@@ -136,11 +137,14 @@ export class AirspaceLayer {
     );
     if (!this.bound) {
       this.bound = true;
-      this.map.on('click', EXTRUSION, async (e) => {
+      this.map.on('click', EXTRUSION, (e) => {
         if (interaction.drawing || !e.features?.length) return;
         const { x, y } = e.point;
         const hits = this.map.queryRenderedFeatures([x, y], { layers: [EXTRUSION] });
-        if (!hits.length) return;
+        if (hits.length) offer(e, RANK.area, () => void show(e, hits));
+      });
+      const show = async (e: maplibregl.MapMouseEvent, hits: maplibregl.MapGeoJSONFeature[]): Promise<void> => {
+        const current = ticket();
         const ground = (await elevations([[e.lngLat.lng, e.lngLat.lat]]).catch(() => [0]))[0] ?? 0;
         const seen = new Set<string>();
         const entries: VerticalAirspaceEntry[] = [];
@@ -158,6 +162,7 @@ export class AirspaceLayer {
             ceilingLabel: String(p.ceilingLabel ?? ''),
           });
         }
+        if (!current()) return; // another click was answered while the ground height was looked up
         const { entries: sorted, clearanceM } = sortVerticalStack(entries, ground);
         const rows = sorted
           .map((a) => `<tr><td><b>${escapeHtml(a.name)}</b></td><td>${escapeHtml(a.floorLabel)} → ${escapeHtml(a.ceilingLabel)}</td></tr>`)
@@ -167,7 +172,7 @@ export class AirspaceLayer {
           .setLngLat(e.lngLat)
           .setHTML(`<div class="popup"><h3>Airspace stack</h3>${aglNote}<table>${rows}</table><div class="muted">Source: OpenAIP (verify official charts)</div></div>`)
           .addTo(this.map);
-      });
+      };
       this.map.on('mouseenter', EXTRUSION, () => interaction.setHover(this.map, EXTRUSION, true));
       this.map.on('mouseleave', EXTRUSION, () => interaction.setHover(this.map, EXTRUSION, false));
     }

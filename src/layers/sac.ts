@@ -1,6 +1,7 @@
 // SAC route portal: route lines for every discipline, loaded for the area in view from the portal's
 // own public map service, with links back to the portal. Content © Swiss Alpine Club SAC; full route
 // descriptions stay on sac-cas.ch (where a membership login applies).
+import { RANK, offer, ticket } from '../clickRouter';
 import { previewRoute } from '../routePreview';
 import type * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
@@ -399,11 +400,15 @@ export class SacRoutes {
       this.map.on('mouseleave', id, () => interaction.setHover(this.map, id, false));
     }
 
-    this.map.on('click', async (event) => {
+    this.map.on('click', (event) => {
       if (!this.enabled.size || !this.map.getLayer(LINE_LAYERS[0]) || interaction.drawing) return;
       const { x, y } = event.point;
       const hits = this.map.queryRenderedFeatures([[x - 6, y - 6], [x + 6, y + 6]], { layers: [LINE_LAYERS[0], POINTS] });
       if (!hits.length) return;
+      offer(event, hits.some((f) => f.layer.id === POINTS) ? RANK.pin : RANK.liveLine, () => void show(event, hits));
+    });
+    const show = async (event: maplibregl.MapMouseEvent, hits: maplibregl.MapGeoJSONFeature[]): Promise<void> => {
+      const current = ticket();
       const token = ++this.clickToken;
       this.clickAbort?.abort();
       const controller = (this.clickAbort = new AbortController());
@@ -416,7 +421,7 @@ export class SacRoutes {
         const response = await fetch(`${API}/route/search?lang=en&output_lang=en&id=${ids.join(',')}`, { signal });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
-        if (token !== this.clickToken) return;
+        if (token !== this.clickToken || !current()) return;
         const rows = ((data.results ?? []) as any[]).map((route) => {
           const discipline = SAC_DISCIPLINES[route.type as SacDiscipline];
           const destination = [text(route.destination_poi?.display_name), route.destination_poi?.altitude && `${Math.round(route.destination_poi.altitude)} m`].filter(Boolean).join(', ');
@@ -454,10 +459,10 @@ export class SacRoutes {
         }
         void this.measure(ids);
       } catch (err) {
-        if (token !== this.clickToken || (err as Error).name === 'AbortError') return;
+        if (token !== this.clickToken || !current() || (err as Error).name === 'AbortError') return;
         this.popup.setHTML('<div class="popup">Route details could not be loaded.</div>');
       }
-    });
+    };
   }
 
   /** Marks the given routes on the map (their variants too); none clears the marking. */

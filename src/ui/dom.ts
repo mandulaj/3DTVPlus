@@ -1,3 +1,4 @@
+import { ESC, onEscape } from '../clickRouter';
 type Child = Node | string | null | undefined | false;
 type Attrs = Record<string, unknown>;
 
@@ -108,8 +109,10 @@ if (typeof document !== 'undefined') {
     if (activeTip.contains(t) || activeAnchor?.contains(t)) return;
     closeInfoPop();
   });
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && activeTip) closeInfoPop();
+  onEscape(ESC.bubble, () => {
+    if (!activeTip) return false;
+    closeInfoPop();
+    return true;
   });
 }
 

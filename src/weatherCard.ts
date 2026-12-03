@@ -1,5 +1,6 @@
 // "Weather & conditions" for one place: opens beside the map when a forecast pill is clicked (or
 // from the right-click menu). Weather from Open-Meteo, snow depth and avalanche bulletin from SLF.
+import { ESC, onEscape } from './clickRouter';
 import { CLOUD_HOURLY_FIELDS, CLOUD_LEVELS, estimateCloudBaseM, resolveCloudProfile } from './layers/cloud3d';
 import { conditionLinksFor } from './layers/conditionLinks';
 import type { SlfLayers } from './layers/slf';
@@ -51,8 +52,10 @@ export class WeatherCard {
 
   constructor(private slf: SlfLayers) {
     document.body.append(this.root);
-    window.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && !this.root.hidden && !(event.target instanceof HTMLInputElement)) this.close();
+    onEscape(ESC.card, () => {
+      if (this.root.hidden) return false;
+      this.close();
+      return true;
     });
   }
 

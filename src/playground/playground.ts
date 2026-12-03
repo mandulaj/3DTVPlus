@@ -1,5 +1,6 @@
 // Playground: paint snow on a mountainside and let it go. A toy for seeing how terrain steers a
 // flow (src/playground/flow.ts); nothing here says anything about real avalanche danger.
+import { ESC, onEscape } from '../clickRouter';
 import type * as maplibregl from 'maplibre-gl';
 import type { ImageSource } from 'maplibre-gl';
 import { heightGrid } from '../elevation';
@@ -97,8 +98,10 @@ export class Playground {
       if (down && this.painting) at(event);
     });
     window.addEventListener('pointerup', () => (down = false));
-    window.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && this.painting) this.setPainting(false);
+    onEscape(ESC.tool, () => {
+      if (!this.painting) return false;
+      this.setPainting(false);
+      return true;
     });
   }
 

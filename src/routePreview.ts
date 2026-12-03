@@ -7,8 +7,15 @@ import { joinLines, metres } from './trackStats';
 type Point = [number, number];
 
 export const routePreview = {
-  /** Set by main.ts: shows the line in the planner (unless a route is being edited there). */
-  open: (_name: string, _line: Point[]): void => {},
+  /**
+   * Set by main.ts: shows the line in the planner's viewer. It declines while a route is being
+   * edited there, and (unless `asked`) while a track of the user's is being viewed.
+   */
+  open: (_name: string, _line: Point[], _asked: boolean): 'shown' | 'editing' | 'viewing' => 'shown',
+  /** Set by main.ts: the open map popup's element, to offer "Show profile" in when not shown at once. */
+  popup: (): HTMLElement | null => null,
+  /** Set by main.ts: says why a profile cannot be shown. */
+  refuse: (_message: string): void => {},
 };
 
 const lengthOf = (line: Point[]) => line.reduce((sum, point, i) => (i ? sum + metres(line[i - 1], point) : 0), 0);
@@ -34,5 +41,22 @@ let latest = 0;
 export async function previewRoute(name: string, lines: Point[][]): Promise<void> {
   const token = ++latest;
   const line = await routeLine(lines);
-  if (line && line.length > 1 && token === latest) routePreview.open(name, line);
+  if (!line || line.length < 2 || token !== latest) return;
+  const box = routePreview.popup()?.querySelector('.popup');
+  box?.querySelector('.show-profile')?.remove();
+  if (routePreview.open(name, line, false) === 'shown' || !box || typeof document === 'undefined') return;
+  // Something of the user's own is in the viewer: do not replace it unasked.
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = '〰 Show profile';
+  button.title = `Open "${name}" in the track viewer (profile, statistics, save or edit)`;
+  button.addEventListener('click', () => {
+    const result = routePreview.open(name, line, true);
+    if (result === 'shown') links.remove();
+    else routePreview.refuse('Finish or close the route you are editing first: showing this one would replace it.');
+  });
+  const links = document.createElement('div');
+  links.className = 'popup-links show-profile';
+  links.append(button);
+  box.append(links);
 }

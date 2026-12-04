@@ -241,6 +241,17 @@ export class Panel {
           isActive: () => false,
         });
         this.applyFilters();
+      } else if (topic === 'geology') {
+        this.registerItem({
+          el: block,
+          sectionId: 'geology',
+          searchText: `geology cross-section profile atlas rock ${block.textContent ?? ''}`,
+          themes: ['geology'],
+          coverage: REGION.CH,
+          isActive: () => Boolean(block.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked),
+        });
+        this.applyFilters();
+        this.countActive();
       }
     } else {
       this.settingsSection?.before(block);

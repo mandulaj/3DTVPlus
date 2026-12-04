@@ -27,7 +27,7 @@ import { SunController } from './sun/sun';
 import { Panel } from './ui/panel';
 import { formatSlfHash, formatTerrainHash, parseSlfHash, parseTerrainHash } from './urlState';
 import { SunControls } from './ui/sunControls';
-import { h, toast } from './ui/dom';
+import { h, info, toast } from './ui/dom';
 import { unofficial } from './unofficial';
 import { enableRouteInfo } from './layers/routes';
 import { Skitourenguru } from './layers/skitourenguru';
@@ -35,6 +35,7 @@ import { Huts } from './layers/huts';
 import { Gipfelbuch } from './layers/gipfelbuch';
 import { routePreview } from './routePreview';
 import { ROUTE_SOURCES } from './layers/routeSources';
+import { GeoProfiles } from './layers/geoProfiles';
 import { StoredRoutes } from './layers/storedRoutes';
 import { Webcams } from './layers/webcams';
 import { AirspaceLayer } from './layers/airspace';
@@ -557,6 +558,35 @@ map.once('load', async () => {
   document.body.append(mapyLogo);
   const showMapyLogo = () => (mapyLogo.hidden = !layers.baseId?.startsWith('mapy-'));
   showMapyLogo();
+  // Geological cross-sections: lines on the map, the atlas plate on a click.
+  const geoProfiles = new GeoProfiles(map, slf.popup);
+  geoProfiles.onError = toast;
+  Object.assign(window, { geoProfiles });
+  const profilesBox = h('input', {
+    type: 'checkbox',
+    onchange: () => {
+      void geoProfiles.setEnabled(profilesBox.checked);
+      writeHash({ gp: profilesBox.checked ? '1' : null });
+      panel.countActive();
+    },
+  });
+  panel.addTo(
+    'geology',
+    h(
+      'label',
+      { class: 'row' },
+      profilesBox,
+      h('span', {}, 'Geological cross-sections (CH)'),
+      info('Where the cross-sections of the Geological Atlas of Switzerland 1:25000 run. Click a line to see the section: the atlas\'s own plate, in a card over the map.', [
+        { label: 'swisstopo', href: 'https://www.swisstopo.admin.ch/en/geological-atlas-of-switzerland-1-25000' },
+      ]),
+    ),
+  );
+  if (hash.get('gp')) {
+    profilesBox.checked = true;
+    void geoProfiles.setEnabled(true);
+    panel.countActive();
+  }
   const geologyAge = new GeologyAgeLayer(map);
   const syncOverlayLegends = () => {
     panel.setLegend('topo-slope', layers.overlays.has('topo-slope') ? SLOPE_LEGEND : null);

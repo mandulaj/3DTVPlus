@@ -26,7 +26,7 @@ export interface PinSpriteOptions {
   /** Optional numeric badge in the bottom-right corner (e.g. grouped count > 1). */
   count?: number;
   /** Shape: 'circle' (default) or 'pill' (auto-sized to label width). */
-  shape?: 'circle' | 'pill';
+  shape?: 'circle' | 'pill' | 'square';
 }
 
 export interface PeakSpriteOptions {
@@ -128,7 +128,9 @@ export function ensurePinSprite(map: maplibregl.Map, opts: PinSpriteOptions): st
     // Main pin circle
     ctx.fillStyle = opts.bg;
     ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    // Square with rounded corners: tells one report source from another at a glance.
+    if (shape === 'square') ctx.roundRect(cx - r, cy - r, size, size, 7);
+    else ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.shadowColor = 'transparent';

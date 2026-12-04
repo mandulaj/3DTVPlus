@@ -197,6 +197,7 @@ export class SkitourReports {
         label: '🎿',
         border: steep ? '#fbbf24' : '#ffffff',
         stem: true,
+        shape: 'square',
         dot: dot?.colour,
         count,
       });

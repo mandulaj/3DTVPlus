@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Fetches recent Skitour.fr ski-touring & pente raide outings via the official REST API
 // into public/data/skitour.json for static hosting on GitHub Pages.
-// Usage: SKITOUR_API_KEY=... node scripts/fetch-skitour.mjs [days=14]
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// Usage: SKITOUR_API_KEY=... [DATA_DIR=…] node scripts/fetch-skitour.mjs [days=14]
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 const API = 'https://skitour.fr/api';
 const KEY = process.env.SKITOUR_API_KEY?.trim() ?? '';
 const DAYS = Math.max(1, Math.min(30, Number(process.argv[2] ?? 14) || 14));
-const OUT = resolve('public/data/skitour.json');
+const OUT = resolve(process.env.DATA_DIR || 'public/data', 'skitour.json');
 
 if (!KEY) {
   console.log('SKITOUR_API_KEY is not set; skipping Skitour.fr fetch.');
@@ -134,5 +134,7 @@ if (byId.size === 0 && list.length > 0) {
 
 const outings = [...byId.values()].sort((a, b) => (b.date > a.date ? 1 : b.id - a.id));
 mkdirSync(dirname(OUT), { recursive: true });
-writeFileSync(OUT, JSON.stringify({ updated: new Date().toISOString(), days: DAYS, outings }));
+// Written beside the file, then renamed: a web server never hands out half a file.
+writeFileSync(`${OUT}.tmp`, JSON.stringify({ updated: new Date().toISOString(), days: DAYS, outings }));
+renameSync(`${OUT}.tmp`, OUT);
 console.log(`Fetched ${list.length} raw items; saved ${outings.length} Skitour.fr outings (${DAYS}d window) to ${OUT}`);

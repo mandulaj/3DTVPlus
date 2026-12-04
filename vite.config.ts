@@ -18,5 +18,16 @@ export default defineConfig({
   preview: { proxy },
   // Classic (not module) workers: a module worker cannot start when the page is opened as a file.
   worker: { format: 'iife' },
-  build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
+  build: {
+    target: 'es2022',
+    chunkSizeWarningLimit: 4000,
+    rollupOptions: {
+      output: {
+        // The PDF reader's worker comes as .mjs, which many web servers (nginx's stock list among
+        // them) hand out as application/octet-stream: browsers then refuse to run it. As .js it
+        // works on any static server.
+        assetFileNames: (asset) => (asset.names?.some((name) => name.endsWith('.mjs')) ? 'assets/[name]-[hash].js' : 'assets/[name]-[hash][extname]'),
+      },
+    },
+  },
 });

@@ -2116,7 +2116,7 @@ export class Panel {
       onchange: async () => {
         if (checkbox.checked && def.needsProxy && !(await this.layers.proxyAvailable())) {
           checkbox.checked = false;
-          this.layers.onError(`"${def.name}" has no CORS headers. Run via "npm run dev" or set a CORS proxy under Settings.`);
+          this.layers.onError(`"${def.name}" has no CORS headers. It needs a proxy: on the page's own server (proxy/slf-map/, see README) or a prefix under Settings.`);
           return;
         }
         await this.layers.setOverlay(def.id, checkbox.checked);
@@ -2134,7 +2134,7 @@ export class Panel {
       checkbox,
       h('span', {}, displayName),
       info(meta.text, meta.links),
-      def.needsProxy ? h('span', { class: 'badge', title: 'Needs dev server or CORS proxy' }, 'proxy') : null,
+      def.needsProxy ? h('span', { class: 'badge', title: 'Needs a proxy: on the page\'s own server or set under Settings' }, 'proxy') : null,
     );
     return this.registerItem({
       el: h('div', {}, label, extra),
@@ -2438,7 +2438,7 @@ export class Panel {
       h('div', { class: 'group-title' }, 'Offline backcountry PWA'),
       h('div', { class: 'row' }, downloadBtn, clearCacheBtn),
       offlineStatus,
-      h('label', { class: 'row' }, h('span', {}, 'CORS proxy prefix'), info('Only for layers marked "proxy" (SLF terrain maps). The tile URL is appended to this prefix. Not needed under "npm run dev".')),
+      h('label', { class: 'row' }, h('span', {}, 'CORS proxy prefix'), info('Only for layers marked "proxy" (SLF terrain maps). The tile URL is appended to this prefix. Not needed when the page\'s own server forwards proxy/slf-map/ (see README).')),
       input,
     ));
   }

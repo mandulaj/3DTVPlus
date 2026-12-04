@@ -17,6 +17,13 @@ SINGLEFILE=1 npm run build   # one self-contained dist/index.html instead
 
 `npm run deploy` runs the tests, builds and publishes `dist/` to the `gh-pages` branch (GitHub Pages).
 
+Any other server can serve the same build: check out the `gh-pages` branch and update it on a schedule.
+It carries the page and the condition reports the GitHub workflows refresh, so the server needs neither
+Node nor the fetch scripts. A server that should not depend on GitHub for fresh reports can fetch them itself:
+`scripts/refresh-reports.sh <folder>` (Node 18+, no packages) writes both files there. A worked example (nginx,
+update script, the fetch in a Docker container from cron) is the `map.mandula.cz` part of the
+[stargate](https://github.com/mandulaj/stargate) server setup.
+
 `dist/` works from any static file server (`python -m http.server --directory dist`).
 It only pulls tiles and data from the public services listed below.
 
@@ -153,8 +160,13 @@ downloaded first. Shadows are computed from zoom 7 to 15 (about 3 m ground resol
 
 SLF's avalanche terrain maps (CAT, ATH, slope) send no CORS headers and have no published licence;
 they are included for personal use. They work under `npm run dev` / `npm run preview` (built-in proxy).
-In the static build, enter a CORS proxy prefix under *Settings* to enable them; the tile URL is appended
+On a plain static host, enter a CORS proxy prefix under *Settings* to enable them; the tile URL is appended
 to that prefix. All other layers need no proxy.
+
+On your own server no setting is needed: the page asks for
+`proxy/slf-map/mapcache/wmts/1.0.0/…` next to itself and uses that path when it answers with a picture.
+Forward it to `https://map.slf.ch/mapcache/wmts/…` (that host and path only, GET only, cached). The nginx
+configuration for this is kept in one place, the stargate setup linked above.
 
 ## Data sources and attribution
 

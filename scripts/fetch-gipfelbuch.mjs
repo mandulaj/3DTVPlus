@@ -4,13 +4,14 @@
 // the public list (the same request the site's own "load more" makes) and, for reports not seen
 // before, the report page for its coordinates. Only a short excerpt is kept; the report itself is
 // read on gipfelbuch.ch through the link.
-// Usage: node scripts/fetch-gipfelbuch.mjs [days=30]
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+// Usage: [DATA_DIR=…] node scripts/fetch-gipfelbuch.mjs [days=30]
+import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SITE = 'https://www.gipfelbuch.ch';
-const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../public/data/gipfelbuch.json');
+// DATA_DIR: where the file lives when the script runs away from the repository (on a server).
+const OUT = resolve(process.env.DATA_DIR || resolve(dirname(fileURLToPath(import.meta.url)), '../public/data'), 'gipfelbuch.json');
 const DAYS = Number(process.argv[2]) || 30;
 const PAGE = 66;
 const MAX_PAGES = 30;
@@ -97,7 +98,9 @@ async function main() {
   }
   reports.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.id - a.id));
   await mkdir(dirname(OUT), { recursive: true });
-  await writeFile(OUT, JSON.stringify({ updated: new Date().toISOString(), days: DAYS, source: 'gipfelbuch.ch', reports }));
+  // Written beside the file, then renamed: a web server never hands out half a file.
+  await writeFile(`${OUT}.tmp`, JSON.stringify({ updated: new Date().toISOString(), days: DAYS, source: 'gipfelbuch.ch', reports }));
+  await rename(`${OUT}.tmp`, OUT);
   console.log(`${reports.length} reports since ${cutoff} (${fetched} report pages read, ${unplaced} without a position)`);
 }
 

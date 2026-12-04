@@ -5,7 +5,9 @@ import { KEY_PROVIDERS, byId, defaultParam, type KeyProvider, type LayerDef } fr
 
 const PROXY_KEY = 'terrain-viewer.corsProxy';
 const KEY_PREFIX = 'terrain-viewer.apiKey.';
-const DEV_PROXY = '/proxy/slf-map';
+// A proxy living next to the page: `vite dev`/`vite preview`, or a server that forwards this
+// path to map.slf.ch. Relative to the page, so it also works when the page sits in a subfolder.
+const DEV_PROXY = new URL('proxy/slf-map', document.baseURI).href;
 const DEV_PROXY_HOST = 'https://map.slf.ch';
 
 export interface OverlayState {
@@ -67,7 +69,7 @@ export class LayerManager {
   }
   private sessionKeys = new Map<KeyProvider, string>();
 
-  /** True when the page is served by `vite dev`/`vite preview`, which proxy map.slf.ch. */
+  /** True when the page's own server forwards `proxy/slf-map/` to map.slf.ch (`vite dev`/`vite preview` do). */
   hasDevProxy(): Promise<boolean> {
     this.devProxy ??= fetch(`${DEV_PROXY}/mapcache/wmts/1.0.0/ch.slf.globalslope/default/GoogleMapsCompatible/8/89/133.png`)
       .then((r) => r.ok && (r.headers.get('content-type') ?? '').startsWith('image/'))

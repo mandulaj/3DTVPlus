@@ -220,6 +220,8 @@ map.once('load', async () => {
     weather.setEnabled(true);
   }
   panel.onPeaks = (on) => peaks.setEnabled(on);
+  peaks.avoid = () => weather.pills();
+  weather.onSpots = () => peaks.refresh();
   if (terrain.peaks) peaks.setEnabled(true);
   const customLayers = new CustomLayers(map, slf.popup);
   customLayers.onError = toast;

@@ -38,6 +38,10 @@ const dateValue = (d: Date) => {
 const minutesOf = (d: Date) => fields(d).minutes;
 const clock = (minutes: number) => `${pad(Math.floor(minutes / 60))}:${pad(Math.round(minutes) % 60)}`;
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+const NIGHT = '#1b2440';
+const TWILIGHT = '#6b6fa8';
+const DAY = '#f6dc8c';
+const GOLDEN = '#f08a24';
 
 /** Bottom bar: sunlight toggle, date, time-of-day slider, play, shadow strength. */
 export class SunControls {
@@ -50,6 +54,7 @@ export class SunControls {
   private zoneTimer: number | undefined;
   private readout = h('span', { class: 'muted readout' });
   private track = h('div', { class: 'daylight' });
+  private marks = h('div', { class: 'sun-marks' });
   private playButton: HTMLButtonElement;
   private playTimer: number | undefined;
   private controls: HTMLElement;
@@ -75,7 +80,7 @@ export class SunControls {
       { class: 'sun-controls' },
       this.date,
       this.playButton,
-      h('div', { class: 'time-wrap' }, this.track, this.time),
+      h('div', { class: 'time-wrap' }, this.track, this.marks, this.time),
       this.clockLabel,
       this.zoneLabel,
       now,
@@ -190,18 +195,68 @@ export class SunControls {
     const direction = COMPASS[Math.round(info.azimuth / 45) % 8];
     this.readout.textContent =
       info.altitude < -0.8 ? `Sun below horizon (${info.altitude.toFixed(0)}°)` : `Sun ${info.altitude.toFixed(1)}° high, ${direction} (${info.azimuth.toFixed(0)}°)`;
+    this.showMarks(info);
     // Daylight band behind the slider, for the map centre on the chosen day.
     if (info.sunrise && info.sunset) {
       const from = (minutesOf(info.sunrise) / 1440) * 100;
       const to = (minutesOf(info.sunset) / 1440) * 100;
+      const dawn = info.dawn ? (minutesOf(info.dawn) / 1440) * 100 : from - 2;
+      const dusk = info.dusk ? (minutesOf(info.dusk) / 1440) * 100 : to + 2;
+      // Golden hours: none on a day the sun never climbs 6° (then the whole day is golden).
+      const goldenEnd = info.goldenEnd ? (minutesOf(info.goldenEnd) / 1440) * 100 : (from + to) / 2;
+      const goldenStart = info.goldenStart ? (minutesOf(info.goldenStart) / 1440) * 100 : (from + to) / 2;
       this.track.style.background =
-        from < to
-          ? `linear-gradient(90deg, #1b2440 ${from - 2}%, #f3c969 ${from + 2}%, #f3c969 ${to - 2}%, #1b2440 ${to + 2}%)`
+        from < to && dawn < from && dusk > to && from < goldenEnd && goldenEnd <= goldenStart && goldenStart < to
+          ? // Blended like the light itself: night into twilight around first light, deepest gold at
+            // sunrise paling into day over the golden hour; the same back in the evening.
+            `linear-gradient(90deg, ${NIGHT} ${dawn - 1.5}%, ${TWILIGHT} ${(dawn + from) / 2}%, ${GOLDEN} ${from + 0.4}%, ${DAY} ${goldenEnd + 1.5}%, ${DAY} ${goldenStart - 1.5}%, ${GOLDEN} ${to - 0.4}%, ${TWILIGHT} ${(to + dusk) / 2}%, ${NIGHT} ${dusk + 1.5}%)`
+          : from < to
+            ? `linear-gradient(90deg, #1b2440 ${from - 2}%, #f3c969 ${from + 2}%, #f3c969 ${to - 2}%, #1b2440 ${to + 2}%)`
           : `linear-gradient(90deg, #f3c969 ${to - 2}%, #1b2440 ${to + 2}%, #1b2440 ${from - 2}%, #f3c969 ${from + 2}%)`;
-      this.track.title = `Sunrise ${clock(minutesOf(info.sunrise))}, sunset ${clock(minutesOf(info.sunset))} (${zone ?? 'your local time zone'})`;
+      const golden = info.goldenEnd && info.goldenStart ? `; golden hours until ${clock(minutesOf(info.goldenEnd))} and from ${clock(minutesOf(info.goldenStart))}` : '';
+      this.track.title = `Sunrise ${clock(minutesOf(info.sunrise))}, sunset ${clock(minutesOf(info.sunset))}${golden} (${zone ?? 'your local time zone'})`;
     } else {
       this.track.style.background = info.altitude > 0 ? '#f3c969' : '#1b2440';
     }
+  }
+
+  private marksKey = '';
+
+  /** Marks on the time bar: first light, sunrise, sunset, last light, each with its time. A click goes there. */
+  private showMarks(info: SunInfo): void {
+    const wanted: [Date | null, string, string, boolean][] = [
+      [info.dawn, 'dawn', 'First light (sun 6° below the horizon)', false],
+      [info.sunrise, 'sunrise', 'Sunrise', true],
+      [info.goldenEnd, 'golden', 'Morning golden hour ends (sun 6° high)', false],
+      [info.goldenStart, 'golden', 'Evening golden hour begins (sun 6° high)', false],
+      [info.sunset, 'sunset', 'Sunset', true],
+      [info.dusk, 'dusk', 'Last light (sun 6° below the horizon)', false],
+    ];
+    const shown = wanted.filter((mark): mark is [Date, string, string, boolean] => mark[0] !== null).map(([at, kind, name, main]) => ({ minutes: minutesOf(at), kind, name, main }));
+    const key = shown.map((m) => `${m.kind}${m.minutes}`).join();
+    if (key === this.marksKey) return; // the same day and place: nothing moved
+    this.marksKey = key;
+    this.marks.replaceChildren(
+      ...shown.map((mark) => {
+        const el = h(
+          'button',
+          {
+            type: 'button',
+            class: `sun-mark ${mark.kind}${mark.main ? ' main' : ''}`,
+            title: `${mark.name} ${clock(mark.minutes)}: click to go there`,
+            onclick: () => {
+              this.stop();
+              this.time.value = String(mark.minutes);
+              this.commit();
+            },
+          },
+          h('i', {}),
+          h('span', {}, mark.main ? `${mark.kind === 'sunrise' ? '↑' : '↓'}${clock(mark.minutes)}` : ''),
+        );
+        el.style.left = `${(mark.minutes / 1440) * 100}%`;
+        return el;
+      }),
+    );
   }
 
   private togglePlay(): void {

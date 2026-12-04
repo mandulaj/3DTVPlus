@@ -42,6 +42,26 @@ export const REGION = {
   NZ: [166.0, -47.5, 179.0, -34.0] as BBox,
 } as const;
 
+// Rough outline of Switzerland (lng, lat), for choices that hold inside the country only, not in
+// the borderlands the CH box takes in (Swiss aerial pictures end at the border).
+const SWISS_OUTLINE: [number, number][] = [
+  [5.96, 46.13], [6.07, 46.42], [6.14, 46.6], [6.45, 46.77], [6.43, 46.93], [6.87, 47.1], [7.03, 47.37], [7.4, 47.5], [7.6, 47.6], [8.4, 47.6],
+  [8.6, 47.81], [8.9, 47.66], [9.55, 47.55], [9.67, 47.38], [9.53, 47.07], [9.88, 47.02], [10.1, 46.85], [10.49, 46.94], [10.47, 46.55], [10.13, 46.61],
+  [10.06, 46.23], [9.55, 46.3], [9.3, 46.5], [9.25, 46.23], [9.0, 45.82], [8.45, 46.25], [8.44, 46.46], [7.87, 45.92], [7.04, 45.93], [6.8, 46.14],
+  [6.78, 46.42], [6.25, 46.32], [6.3, 46.25],
+];
+
+/** Whether a point lies in Switzerland (to a few kilometres at the border). */
+export function inSwitzerland(lng: number, lat: number): boolean {
+  let inside = false;
+  for (let i = 0, j = SWISS_OUTLINE.length - 1; i < SWISS_OUTLINE.length; j = i++) {
+    const [xi, yi] = SWISS_OUTLINE[i];
+    const [xj, yj] = SWISS_OUTLINE[j];
+    if (yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
 export type MenuTheme = 'ski' | 'hiking' | 'mountaineering' | 'cycling' | 'paragliding' | 'geology';
 
 export const MENU_THEMES: readonly { id: MenuTheme; icon: string; label: string; colour: string }[] = [

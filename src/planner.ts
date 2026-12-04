@@ -16,7 +16,7 @@ import { placeName } from './places';
 import type { Recorded } from './tracks';
 import { MODES, controlPoints, cumulativeTimes, type Mode } from './routeMath';
 import { ANGLES, GRADES, SPEEDS, angleColour, buildGpx, gradeColour } from './plannerExport';
-import { ASPECT_DIRS, ASPECT_HEX } from './layers/topoOverlays';
+import { ASPECT_DIRS, ASPECT_HEX, aspectPolarWheelSvg } from './layers/topoOverlays';
 import { fetchRouteMeteo, meteoColorHex, METEO_MODELS, type MeteoModel, type RouteMeteoSample } from './layers/meteoOverlay';
 import { analyzeRouteSamples, aspectFromGradient, checkWildlifeHits, computeDailySunHours, computeRouteSunlit, extractContiguousRuns, solarIncidence, SUN_HOURS_STEPS, sunHoursColour, type Aspect } from './routeAnalysis';
 import { FlyoverController } from './flyover';
@@ -1765,13 +1765,9 @@ export class Planner {
       this.chart.append(legend);
     }
     if (mode === 'aspect') {
-      const legend = h('span', { class: 'plan-grades', title: 'Compass aspect of the ground along the route (flat <10° shown in grey)' });
-      ASPECT_DIRS.forEach((dir, idx) => {
-        const swatch = h('i', {}, dir);
-        swatch.style.background = ASPECT_HEX[idx];
-        swatch.style.color = idx === 3 ? '#111' : '#fff';
-        legend.append(swatch);
-      });
+      // Aspect runs in a circle (north-west meets north again): the key is a compass wheel, not a row.
+      const legend = h('span', { class: 'plan-rose', title: 'Compass aspect of the ground along the route: the colour of the direction the slope faces (flat <10° shown in grey)' });
+      legend.innerHTML = aspectPolarWheelSvg(46);
       this.chart.append(legend);
     }
     if (mode === 'gradient') {

@@ -8,6 +8,9 @@ import type { LookAround } from './lookAround';
 const SOURCE = 'water'; // OpenFreeMap vector tiles (map.ts): they also carry OpenStreetMap peaks
 const PROBE = 'peaks-probe'; // invisible layer: keeps the peak data loaded
 const MAX_LABELS = 48;
+// Room a weather pill and a peak label take around their common anchor, in px: no label nearer than this to a pill.
+const CLEAR_X = 170;
+const CLEAR_Y = 42;
 const SUMMIT_EYE_HEIGHT = 25; // metres above the summit: clear of the terrain mesh
 const RAD = Math.PI / 180;
 
@@ -25,6 +28,8 @@ export class PeakLabels {
   private cachedDistances = new Map<string, string>();
   private lastCamera: { lng: number; lat: number; alt: number } | null = null;
   private timer: number | undefined;
+  /** Set by the app: places on the map (weather pills) whose labels the peak names keep clear of. */
+  avoid: () => [number, number][] = () => [];
 
   constructor(
     private map: maplibregl.Map,
@@ -59,6 +64,11 @@ export class PeakLabels {
     } else {
       this.clear();
     }
+  }
+
+  /** What is to be kept clear of has changed. */
+  refresh(): void {
+    this.schedule(50, false);
   }
 
   private schedule(delay = 250, checkCameraMoved = false): void {
@@ -96,6 +106,10 @@ export class PeakLabels {
       this.lastCamera = { lng: camera.lngLat.lng, lat: camera.lngLat.lat, alt: camera.altitude };
     }
 
+    // Weather pills stand where a peak label would (a summit's pill names the summit itself): no label under or beside one.
+    const taken = this.avoid().map((at) => map.project(at));
+    const clashes = (x: number, y: number) => taken.some((pill) => Math.abs(x - pill.x) < CLEAR_X && Math.abs(y - pill.y) < CLEAR_Y);
+
     // Peaks in view, highest first; the same peak arrives once per tile it was loaded in.
     const found = new Map<string, Peak & { x: number; y: number }>();
     for (const feature of map.querySourceFeatures(SOURCE, { sourceLayer: vectorLayers.peak })) {
@@ -107,7 +121,7 @@ export class PeakLabels {
       const key = `${name}@${lngLat[0].toFixed(3)},${lngLat[1].toFixed(3)}`;
       if (found.has(key)) continue;
       const { x, y } = map.project(lngLat);
-      if (x < 0 || y < 0 || x > width || y > height) continue;
+      if (x < 0 || y < 0 || x > width || y > height || clashes(x, y)) continue;
       found.set(key, { key, name, ele, lngLat, x, y });
     }
 

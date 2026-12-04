@@ -95,9 +95,84 @@ function registerBlanklessProtocol(): void {
   });
 }
 
+const UPSCALE_FROM = 13; // below this a missing tile means "outside the map", not "no finer picture"
+const UPSCALE_LEVELS = 6; // how far up a coarser tile is looked for
+const UPSCALE_FLOOR = 10;
+
+/** The address `upscale://` tiles are asked under, for a tile address with {z}, {x}, {y}. */
+export function upscaled(tiles: string): string {
+  return `upscale://{z}/{x}/{y}/${tiles.replace('{z}', '[z]').replace('{x}', '[x]').replace('{y}', '[y]')}`;
+}
+
+/** The part of a coarser tile that a tile `levels` zooms further in covers, as a square in the coarser tile's px. */
+export function quadrant(x: number, y: number, levels: number, size: number): { left: number; top: number; side: number } {
+  const across = 2 ** levels;
+  const side = size / across;
+  return { left: (x % across) * side, top: (y % across) * side, side };
+}
+
+/**
+ * `upscale://z/x/y/address`: the tile at the address, or, where the map has no tile that far
+ * zoomed in, the matching part of the nearest coarser tile, enlarged. The map then gets blurrier
+ * instead of blank when zoomed in past what a place was mapped at. (MapLibre does this itself
+ * beyond a layer's last zoom level, but not where single tiles are missing before it.)
+ */
+function registerUpscaleProtocol(): void {
+  const coarser = new Map<string, Promise<ImageBitmap | null>>();
+  const fetchCoarser = (url: string): Promise<ImageBitmap | null> => {
+    const hit = coarser.get(url);
+    if (hit) {
+      coarser.delete(url);
+      coarser.set(url, hit); // most recently used last
+      return hit;
+    }
+    // Shared by the up to 4^n tiles under it: not tied to one of their requests being dropped.
+    const made = fetch(url, { signal: AbortSignal.timeout(15000) })
+      .then((response) => (response.ok ? response.blob() : null))
+      .then((blob) => (blob ? createImageBitmap(blob) : null))
+      .catch(() => {
+        coarser.delete(url); // a failed attempt is not remembered
+        return null;
+      });
+    coarser.set(url, made);
+    if (coarser.size > 96) coarser.delete(coarser.keys().next().value!);
+    return made;
+  };
+  const missing = (status: number) => new Error(`Tile ${status === 0 ? 404 : status}`);
+
+  maplibregl.addProtocol('upscale', async (params, abortController) => {
+    const match = /^upscale:\/\/(\d+)\/(\d+)\/(\d+)\/(.+)$/s.exec(params.url);
+    if (!match) throw new Error(`bad upscale url ${params.url}`);
+    const [z, x, y] = match.slice(1, 4).map(Number);
+    const at = (tz: number, tx: number, ty: number) => match[4].replace('[z]', String(tz)).replace('[x]', String(tx)).replace('[y]', String(ty));
+    // Some servers answer "no such tile" without the header that lets a page read the answer: the
+    // browser then reports a failed request, which is taken as a missing tile too.
+    const response = await fetch(at(z, x, y), { signal: abortController.signal }).catch((error: Error) => {
+      if (error.name === 'AbortError' || abortController.signal.aborted) throw error;
+      return null;
+    });
+    if (response?.ok) return { data: await createImageBitmap(await response.blob()) };
+    const status = response?.status ?? 0;
+    if ((status !== 404 && status !== 0) || z < UPSCALE_FROM) throw missing(status);
+    for (let up = 1; up <= UPSCALE_LEVELS && z - up >= UPSCALE_FLOOR; up++) {
+      const tile = await fetchCoarser(at(z - up, x >> up, y >> up));
+      if (abortController.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      if (!tile) continue;
+      const part = quadrant(x, y, up, tile.width);
+      const canvas = new OffscreenCanvas(tile.width, tile.height);
+      const context = canvas.getContext('2d')!;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(tile, part.left, part.top, part.side, part.side, 0, 0, tile.width, tile.height);
+      return { data: canvas.transferToImageBitmap() };
+    }
+    throw missing(404);
+  });
+}
+
 export function createMap(container: string): maplibregl.Map {
   restoreLastView();
   registerBlanklessProtocol();
+  registerUpscaleProtocol();
   maplibregl.setWorkerUrl(URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' })));
 
   const dem = {

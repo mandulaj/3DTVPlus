@@ -14,16 +14,16 @@ export type RGB = readonly [number, number, number];
 
 export const LIGHT = {
   /** Skylight by day, as a share of full daylight: how light a cast shadow stays. */
-  ambientDay: 0.3,
+  ambientDay: 0.4,
   ambientNight: 0.03,
   /** Sun altitudes (degrees) between which the skylight fades. */
   ambientFade: [-8, 2.5],
   /** Sunlight left at the horizon, and the altitude from which it is at full strength. */
-  directLow: 0.32,
+  directLow: 0.68,
   directFull: 14,
   /** Cosine of incidence below which a sunlit slope starts to darken, and how dark it may get from its angle alone. */
   grazing: 0.14,
-  slopeShade: 0.45,
+  slopeShade: 0.4,
   /** How much the skylight depends on a slope facing the bright part of the sky (it keeps the relief readable in shadow and after sunset). */
   skyRelief: [0.12, 0.42],
   /** Height of the bright part of the sky above the horizon, degrees. */

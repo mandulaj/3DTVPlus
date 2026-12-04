@@ -1,6 +1,6 @@
 import type * as maplibregl from 'maplibre-gl';
 import type { LayerSpecification, SourceSpecification, StyleSpecification } from 'maplibre-gl';
-import { DEFAULT_GLYPHS, SLOT } from '../map';
+import { upscaled, DEFAULT_GLYPHS, SLOT } from '../map';
 import { KEY_PROVIDERS, byId, defaultParam, type KeyProvider, type LayerDef } from './catalog';
 
 const PROXY_KEY = 'terrain-viewer.corsProxy';
@@ -98,9 +98,11 @@ export class LayerManager {
   }
 
   private rasterSource(def: LayerDef, url: string): SourceSpecification {
+    // Base maps fall back to a coarser tile where a place has none this far in: blurry beats blank.
+    const plain = def.role === 'base' && /^https?:\/\//.test(url) && !def.scheme && typeof OffscreenCanvas !== 'undefined';
     return {
       type: 'raster',
-      tiles: [url],
+      tiles: [plain ? upscaled(url) : url],
       tileSize: def.tileSize ?? 256,
       ...(def.scheme ? { scheme: def.scheme } : {}),
       minzoom: def.minzoom ?? 0,

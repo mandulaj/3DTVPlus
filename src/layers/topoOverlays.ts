@@ -33,7 +33,9 @@ export const ASPECT_RGB: [number, number, number][] = [
 export const ASPECT_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 export const ASPECT_HEX = ['#2563eb', '#06b6d4', '#22c55e', '#eab308', '#f97316', '#ef4444', '#d946ef', '#6366f1'] as const;
 
-function aspectPolarWheelSvg(): string {
+/** The eight aspect colours as a compass wheel, north at the top; `size` in px (letters are left out of a small one's north-east … north-west). */
+export function aspectPolarWheelSvg(size = 108): string {
+  const small = size < 70;
   const cx = 56;
   const cy = 56;
   const rOut = 48;
@@ -56,10 +58,10 @@ function aspectPolarWheelSvg(): string {
     const textCol = i === 3 ? '#111' : '#fff';
     return (
       `<path d="M${xi1},${yi1}L${x0},${y0}A${rOut},${rOut} 0 0,1 ${x1},${y1}L${xi0},${yi0}A${rIn},${rIn} 0 0,0 ${xi1},${yi1}Z" fill="${ASPECT_HEX[i]}" stroke="#1e2430" stroke-width="1"/>` +
-      `<text x="${lx}" y="${ly}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${textCol}">${dir}</text>`
+      (small && dir.length > 1 ? '' : `<text x="${lx}" y="${small ? (Number(ly) + 2).toFixed(1) : ly}" text-anchor="middle" font-size="${small ? 17 : 9.5}" font-weight="700" fill="${textCol}">${dir}</text>`)
     );
   }).join('');
-  return `<svg class="aspect-polar-legend" viewBox="0 0 112 112" width="108" height="108" role="img" aria-label="Slope aspect compass wheel">${wedges}<circle cx="${cx}" cy="${cy}" r="${rIn}" fill="var(--bg, #18202c)" stroke="#1e2430" stroke-width="1"/></svg>`;
+  return `<svg class="aspect-polar-legend" viewBox="0 0 112 112" width="${size}" height="${size}" role="img" aria-label="Slope aspect compass wheel">${wedges}<circle cx="${cx}" cy="${cy}" r="${rIn}" fill="var(--bg, #18202c)" stroke="#1e2430" stroke-width="1"/></svg>`;
 }
 
 export const ASPECT_LEGEND: Legend = {

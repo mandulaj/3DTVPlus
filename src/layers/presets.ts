@@ -8,6 +8,8 @@ export interface Preset {
   id: string;
   name: string;
   base: string;
+  /** Base map used instead when the map is centred outside Switzerland (for presets that work anywhere). */
+  baseElsewhere?: string;
   overlays: { id: string; opacity?: number }[];
   /** SAC route portal disciplines to draw. */
   sac?: SacDiscipline[];
@@ -74,7 +76,7 @@ export const PRESETS: Preset[] = [
   { id: 'geology-ch', themes: ['geology'], name: '🪨 Geology (CH)', base: 'ch-map-grey', overlays: [{ id: 'ch-geology', opacity: 0.7 }], topic: 'geology' },
   { id: 'geology-world', themes: ['geology'], name: '🪨 Geology (World & US)', base: 'opentopo', overlays: [{ id: 'global-geology', opacity: 0.7 }], topic: 'geology' },
   { id: 'pistes', themes: ['ski'], name: '🎿 Ski pistes (worldwide)', base: 'opentopo', overlays: [{ id: 'osm-pistes' }], topic: 'ski' },
-  { id: 'aerial-ch', name: '🛰️ Aerial CH', base: 'ch-ortho', overlays: [] },
+  { id: 'aerial-ch', name: '🛰️ Aerial picture only', base: 'ch-ortho', baseElsewhere: 'esri-imagery', overlays: [] },
   { id: 'historic-photos-ch', name: '🕰️ Historic photos CH (1946)', base: 'ch-map', overlays: [{ id: 'ch-photos' }], topic: 'more' },
 ];
 
@@ -90,6 +92,19 @@ export const THEME_ROUTES: Record<MenuTheme, { overlays?: string[]; routes?: str
   cycling: { overlays: ['ch-veloland', 'ch-mtbland', 'wmt-cycling', 'wmt-mtb'] },
   paragliding: { overlays: ['kk7-skyways'] },
   geology: {},
+};
+
+/**
+ * The preset a theme button brings when it is the first thing switched on: the activity's map and
+ * conditions. These are Swiss maps, so only with Switzerland in view (geology has one for elsewhere).
+ */
+export const THEME_PRESETS: Record<MenuTheme, { swiss: string; elsewhere?: string }> = {
+  ski: { swiss: 'ski-touring-ch' },
+  hiking: { swiss: 'hiking-ch' },
+  mountaineering: { swiss: 'mountaineering-ch' },
+  cycling: { swiss: 'biking-ch' },
+  paragliding: { swiss: 'paragliding-ch' },
+  geology: { swiss: 'geology-ch', elsewhere: 'geology-world' },
 };
 
 /** The kind of tour whose condition reports a theme button switches on with it. */

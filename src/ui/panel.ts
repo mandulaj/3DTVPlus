@@ -5,7 +5,7 @@ import { layerMeta } from '../layers/layerInfo';
 import type { LayerManager } from '../layers/manager';
 import { SAC_DISCIPLINES, type SacDiscipline, type SacRoutes } from '../layers/sac';
 import type { Skitourenguru } from '../layers/skitourenguru';
-import { PRESETS, THEME_REPORTS, THEME_ROUTES, type Preset } from '../layers/presets';
+import { PRESETS, THEME_PRESETS, THEME_REPORTS, THEME_ROUTES, type Preset } from '../layers/presets';
 import { SNOW_PRODUCTS, STATION_TYPES, type Legend, type SlfLayers, type SnowProduct, type StationType } from '../layers/slf';
 import { WATER_LAYERS } from '../map';
 import { unofficial } from '../unofficial';
@@ -17,7 +17,7 @@ import { REPORT_ACTIVITIES, REPORT_SPANS, reportLegend, type ReportTheme } from 
 import { skitourLegend } from '../layers/skitour';
 import type { CustomLayers } from '../layers/customLayers';
 import { METEO_MODELS, METEO_VARS, type MeteoModel, type MeteoVar } from '../layers/meteoOverlay';
-import { MENU_THEMES, REGION, THEME_COLOURS, intersectsViewport, matchesQuery, matchesThemes, type BBox, type MenuTheme } from '../layers/regions';
+import { MENU_THEMES, REGION, THEME_COLOURS, inSwitzerland, intersectsViewport, matchesQuery, matchesThemes, type BBox, type MenuTheme } from '../layers/regions';
 import { groundBounds } from '../viewport';
 import { renderLegendBox } from './legends';
 import { h, info, slider } from './dom';
@@ -398,7 +398,7 @@ export class Panel {
             btn.classList.toggle('on', on);
             btn.setAttribute('aria-pressed', String(on));
             this.applyFilters();
-            void this.setThemeRoutes(t.id, on);
+            void this.themePressed(t.id, on);
           },
         },
         t.icon,
@@ -441,7 +441,8 @@ export class Panel {
             clearBtn.hidden = true;
             const wereOn = [...this.activeThemes];
             this.activeThemes.clear();
-            for (const theme of wereOn) void this.setThemeRoutes(theme, false);
+            if (this.themePreset) void this.clearThemePreset();
+            else for (const theme of wereOn) void this.setThemeRoutes(theme, false);
             for (const p of pills) {
               p.classList.remove('on');
               p.setAttribute('aria-pressed', 'false');
@@ -1722,6 +1723,65 @@ export class Panel {
     this.applyFilters();
   }
 
+  /** A theme button brought a whole preset: taken away again when the last button is released. */
+  private themePreset = false;
+
+  /** Whether any layer beyond the base map is on (peak names and the weather do not count). */
+  private nothingOn(): boolean {
+    const s = this.slfState;
+    return (
+      this.layers.overlays.size === 0 &&
+      this.sac.enabled.size === 0 &&
+      ![...this.routeBoxes.values()].some((box) => box.checked) &&
+      !this.reportsOn &&
+      !s.snow &&
+      !s.bulletin &&
+      !s.stations &&
+      !s.avalanches &&
+      !s.guru
+    );
+  }
+
+  /**
+   * A theme button was pressed or released. The first one pressed on an empty map brings its
+   * activity's preset (map, conditions, routes); further ones add their routes to it. Releasing
+   * one takes its routes away; releasing the last takes the preset away too.
+   */
+  private async themePressed(theme: MenuTheme, on: boolean): Promise<void> {
+    let view = null;
+    try {
+      view = groundBounds(this.map, 120);
+    } catch {
+      view = null;
+    }
+    if (on && this.activeThemes.size === 1 && this.nothingOn()) {
+      const choice = THEME_PRESETS[theme];
+      const preset = PRESETS.find((p) => p.id === (intersectsViewport(REGION.CH, view, 0) ? choice.swiss : choice.elsewhere));
+      if (preset) {
+        await this.applyPreset(preset);
+        // What the preset switched on of this theme's routes is the theme's to switch off again.
+        const wanted = THEME_ROUTES[theme];
+        for (const id of wanted.overlays ?? []) if (this.layers.overlays.has(id)) this.themeOwned.add(`o:${id}`);
+        for (const id of wanted.routes ?? []) if (this.routeBoxes.get(id)?.checked) this.themeOwned.add(`r:${id}`);
+        for (const d of wanted.sac ?? []) if (this.sac.enabled.has(d)) this.themeOwned.add(`s:${d}`);
+        if (this.reportsOn) this.themeOwned.add('p:reports');
+        this.themePreset = true;
+        return;
+      }
+    }
+    if (!on && this.activeThemes.size === 0 && this.themePreset) {
+      await this.clearThemePreset();
+      return;
+    }
+    await this.setThemeRoutes(theme, on);
+  }
+
+  /** Takes away what a theme button's preset brought: the base map stays, everything on it goes. */
+  private async clearThemePreset(): Promise<void> {
+    this.themePreset = false;
+    await this.applyPreset({ id: '', name: '', base: this.layers.baseId ?? '', overlays: [] });
+  }
+
   /** Switches a theme's route layers on with its button, and off again those the button switched on. */
   private async setThemeRoutes(theme: MenuTheme, on: boolean): Promise<void> {
     const wanted = THEME_ROUTES[theme];
@@ -1820,6 +1880,7 @@ export class Panel {
       onchange: () => {
         const preset = PRESETS.find((p) => p.id === select.value);
         select.value = ''; // acts as a menu: the layers below show what is active
+        this.themePreset = false; // chosen by hand: not the theme buttons' to take away
         if (preset) void this.applyPreset(preset);
       },
     });
@@ -1834,7 +1895,9 @@ export class Panel {
 
   async applyPreset(preset: Preset): Promise<void> {
     const token = ++this.presetToken;
-    await this.layers.setBase(preset.base);
+    const centre = this.map.getCenter();
+    const swiss = !preset.baseElsewhere || inSwitzerland(centre.lng, centre.lat);
+    await this.layers.setBase((swiss ? preset.base : (preset.baseElsewhere ?? preset.base)) || null);
     if (token !== this.presetToken) return;
     // Presets bring their own map: elevation colours and drawn water would only cover it. Peak names help on all of them.
     this.terrain.water = false;

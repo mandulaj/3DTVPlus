@@ -99,7 +99,7 @@ export const CATALOG: LayerDef[] = [
   base({ id: 'mapy-outdoor', group: 'Mapy.com (API key)', name: 'Mapy.com outdoor', tiles: mapy('outdoor'), tileSize: 256, maxzoom: 19, attribution: MAPY, needsKey: 'mapy' }),
   base({ id: 'mapy-winter', group: 'Mapy.com (API key)', name: 'Mapy.com winter', tiles: mapy('winter'), tileSize: 256, maxzoom: 19, attribution: MAPY, needsKey: 'mapy' }),
 
-  base({ id: 'esri-imagery', group: 'Satellite', name: 'Esri World Imagery', tiles: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', maxzoom: 19, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' }),
+  base({ id: 'esri-imagery', group: 'Satellite', name: 'Esri World Imagery', tiles: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false', maxzoom: 19, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' }),
   base({ id: 's2cloudless', group: 'Satellite', name: 'Sentinel-2 cloudless 2024 (EOX)', tiles: 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg', maxzoom: 15, attribution: '<a href="https://s2maps.eu" target="_blank">Sentinel-2 cloudless</a> by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2024), CC BY-NC-SA 4.0' }),
   base({
     id: 'gibs-hls', group: 'Satellite', name: 'Satellite by date, incl. winter (NASA HLS, 30 m)',

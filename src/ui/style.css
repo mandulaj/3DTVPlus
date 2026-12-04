@@ -465,7 +465,9 @@ input[type='range'] {
   flex: 1 1 380px;
   width: 380px;
   min-width: 120px;
-  height: 24px;
+  height: 30px;
+  padding-top: 6px; /* room for the sunrise and sunset times above the bar */
+  box-sizing: border-box;
   display: flex;
   align-items: center;
 }
@@ -473,10 +475,67 @@ input[type='range'] {
   position: absolute;
   left: 7px;
   right: 7px;
-  top: 9px;
+  top: 15px;
   height: 6px;
   border-radius: 3px;
   opacity: 0.85;
+}
+/* First light, sunrise, sunset, last light on the time bar: a tick each, the two main ones with their time above. */
+.sun-marks {
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+#sunbar .sun-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  pointer-events: none;
+}
+.sun-mark i {
+  position: absolute;
+  left: -1px;
+  top: 13px;
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--fg);
+  opacity: 0.55;
+}
+.sun-mark.golden i {
+  background: #f08a24;
+  opacity: 0.9;
+}
+.sun-mark.main i {
+  top: 11px;
+  height: 14px;
+  background: var(--sun);
+  opacity: 1;
+}
+.sun-mark span {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  transform: translateX(-50%);
+  padding: 0 3px;
+  font-size: 10px;
+  line-height: 13px;
+  white-space: nowrap;
+  color: var(--fg);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.sun-mark span:empty {
+  width: 10px;
+  height: 12px;
+  top: 12px;
 }
 .time-slider {
   position: relative;
@@ -1082,6 +1141,14 @@ body.planner-open #sunbar {
   top: -1px;
   display: flex;
   gap: 2px;
+}
+.plan-rose {
+  position: absolute;
+  right: 4px;
+  top: 0;
+  line-height: 0;
+  pointer-events: auto;
+  filter: drop-shadow(0 0 2px var(--bg));
 }
 .plan-grades i {
   font-style: normal;
@@ -1734,6 +1801,11 @@ body.planner-open #panel {
 .weather-text {
   display: flex;
   flex-direction: column;
+}
+.weather-text small {
+  font-weight: 400;
+  font-size: 10.5px;
+  opacity: 0.85;
 }
 .weather-values {
   display: flex;

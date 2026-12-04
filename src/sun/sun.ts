@@ -21,6 +21,12 @@ export interface SunInfo {
   altitude: number; // degrees above horizon
   sunrise: Date | null;
   sunset: Date | null;
+  /** First and last light: the sun 6° below the horizon (civil dawn and dusk). */
+  dawn: Date | null;
+  dusk: Date | null;
+  /** Golden hours: from sunrise until the sun stands 6° high, and from there down to sunset. */
+  goldenEnd: Date | null;
+  goldenStart: Date | null;
 }
 
 type RGB = [number, number, number];
@@ -81,7 +87,9 @@ export class SunController {
     const pos = SunCalc.getPosition(this.time, lat, lng);
     const times = SunCalc.getTimes(this.time, lat, lng);
     // suncalc 2: degrees, azimuth clockwise from north, altitude refraction-corrected
-    return { azimuth: pos.azimuth, altitude: pos.altitude, sunrise: times.sunrise, sunset: times.sunset };
+    // Where the sun does not reach an altitude that day (polar summer or winter) there is no such time.
+    const real = (d: Date | null | undefined) => (d && Number.isFinite(d.getTime()) ? d : null);
+    return { azimuth: pos.azimuth, altitude: pos.altitude, sunrise: real(times.sunrise), sunset: real(times.sunset), dawn: real(times.dawn), dusk: real(times.dusk), goldenEnd: real(times.goldenHourEnd), goldenStart: real(times.goldenHour) };
   }
 
   /** Whether the live picture can stand in for the shadow tiles here. */

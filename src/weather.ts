@@ -134,6 +134,14 @@ export class Weather {
   enabled = false;
   day = 0;
   onChange: () => void = () => {};
+  /** The pills on the map changed (others may want to keep clear of them). */
+  onSpots: () => void = () => {};
+
+  /** Where forecast pills stand on the map now. */
+  pills(): [number, number][] {
+    return this.enabled ? [...this.markers.values()].map((marker) => marker.getLngLat().toArray() as [number, number]) : [];
+  }
+
   /** A forecast pill was clicked. */
   onOpen: (spot: Spot) => void = () => {};
   /** Set by the app: avalanche danger over the area in view (null: none published there). */
@@ -170,6 +178,7 @@ export class Weather {
       this.abort?.abort();
       for (const marker of this.markers.values()) marker.remove();
       this.markers.clear();
+      this.onSpots();
     }
   }
 
@@ -302,6 +311,7 @@ export class Weather {
       marker.getElement().classList.toggle('open', spot.key === this.openKey);
     }
     this.shown = spots.map((s) => this.cache.get(s.key)).filter((f): f is Forecast => Boolean(f));
+    this.onSpots();
     this.renderDays();
     // The avalanche bulletin for the same view arrives on its own and is added to the row.
     try {
@@ -327,7 +337,8 @@ export class Weather {
       h(
         'span',
         { class: 'weather-text' },
-        h('b', {}, spot.name),
+        // A summit's pill stands in for its peak label: it carries the height too.
+        h('b', {}, spot.name, spot.ele !== undefined ? h('small', {}, ` ${Math.round(spot.ele)} m`) : null),
         h('span', { class: 'weather-values' }, h('i', {}, `${Math.round(f.min[i])}°`), h('i', {}, `${Math.round(f.max[i])}°`), h('span', { class: 'weather-wind' }, arrow, `${Math.round(f.wind[i])}`)),
       ),
     );

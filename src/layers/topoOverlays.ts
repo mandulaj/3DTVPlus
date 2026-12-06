@@ -1,22 +1,37 @@
 // Client-side global topography overlays computed directly from Mapterhorn Terrarium DEM tiles:
-// - topo://slope/{z}/{x}/{y}  (30-35° yellow, 35-40° orange, 40-45° red, >45° purple)
+// - topo://slope/{z}/{x}/{y}  (5° increments from 30° to 55°+: yellow -> orange -> red -> crimson -> purple -> deep indigo)
 // - topo://aspect/{z}/{x}/{y} (8-sector compass aspect wheel on slopes >= 10°)
 import * as maplibregl from 'maplibre-gl';
-import { DEM_TILES } from '../map';
+import { fetchDemTileOrFallback } from '../demCache';
 import type { Legend } from './slf';
 
 const N = 256;
 const CIRCUMFERENCE = 40075016.686;
 const RAD = Math.PI / 180;
 
+export const SLOPE_BANDS: readonly { min: number; max: number; hex: string; label: string; rgba: [number, number, number, number] }[] = [
+  { min: 30, max: 35, hex: '#ffe14d', label: '30–35°', rgba: [255, 225, 77, 210] },
+  { min: 35, max: 40, hex: '#ff9800', label: '35–40°', rgba: [255, 152, 0, 220] },
+  { min: 40, max: 45, hex: '#f44336', label: '40–45°', rgba: [244, 67, 54, 228] },
+  { min: 45, max: 50, hex: '#c2185b', label: '45–50°', rgba: [194, 24, 91, 232] },
+  { min: 50, max: 55, hex: '#8e24aa', label: '50–55°', rgba: [142, 36, 170, 236] },
+  { min: 55, max: 90, hex: '#311b92', label: '55°+', rgba: [49, 27, 146, 242] },
+];
+
+/** Map a slope angle in degrees to its 5°-granularity RGBA colour, or null below 30°. */
+export function slopeRgba(deg: number): [number, number, number, number] | null {
+  if (!Number.isFinite(deg) || deg < 30) return null;
+  if (deg < 35) return SLOPE_BANDS[0].rgba;
+  if (deg < 40) return SLOPE_BANDS[1].rgba;
+  if (deg < 45) return SLOPE_BANDS[2].rgba;
+  if (deg < 50) return SLOPE_BANDS[3].rgba;
+  if (deg < 55) return SLOPE_BANDS[4].rgba;
+  return SLOPE_BANDS[5].rgba;
+}
+
 export const SLOPE_LEGEND: Legend = {
-  title: 'Slope angle (DEM)',
-  entries: [
-    { color: '#ffe14d', label: '30–35°' },
-    { color: '#ff9800', label: '35–40°' },
-    { color: '#f44336', label: '40–45°' },
-    { color: '#9c27b0', label: '>45°' },
-  ],
+  title: 'Slope angle (DEM, 5° steps)',
+  entries: SLOPE_BANDS.map((b) => ({ color: b.hex, label: b.label })),
 };
 
 export const ASPECT_RGB: [number, number, number][] = [
@@ -81,24 +96,43 @@ function loadDemHeights(z: number, x: number, y: number): Promise<Float32Array |
     demCache.set(key, hit);
     return hit;
   }
-  const url = DEM_TILES.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
-  const p = fetch(url, { signal: AbortSignal.timeout(12000) })
-    .then((r) => (r.ok ? r.blob() : null))
-    .then(async (blob) => {
-      if (!blob) return null;
-      const bmp = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const p = fetchDemTileOrFallback(z, x, y)
+    .then((tile) => {
+      if (!tile) return null;
+      const { bmp, u0, v0, span } = tile;
       const size = bmp.width;
       const canvas = new OffscreenCanvas(size, size);
       const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
       ctx.drawImage(bmp, 0, 0);
-      bmp.close();
       const px = ctx.getImageData(0, 0, size, size).data;
-      const f = Math.max(1, size / N);
+
+      // Bilinear height sampling on unpacked Terrarium heights (handles z12 fallback cleanly without byte carry corruption)
+      const unpack = (ix: number, iy: number) => {
+        const cx = Math.max(0, Math.min(size - 1, ix));
+        const cy = Math.max(0, Math.min(size - 1, iy));
+        const o = (cy * size + cx) * 4;
+        return px[o] * 256 + px[o + 1] + px[o + 2] / 256 - 32768;
+      };
       const out = new Float32Array(N * N);
       for (let j = 0; j < N; j++) {
+        const sy = (v0 + ((j + 0.5) / N) * span) * size - 0.5;
+        const iy = Math.floor(sy);
+        const fy = sy - iy;
         for (let i = 0; i < N; i++) {
-          const o = (Math.floor(j * f) * size + Math.floor(i * f)) * 4;
-          out[j * N + i] = px[o] * 256 + px[o + 1] + px[o + 2] / 256 - 32768;
+          const sx = (u0 + ((i + 0.5) / N) * span) * size - 0.5;
+          const ix = Math.floor(sx);
+          const fx = sx - ix;
+          if (span === 1 && size >= N) {
+            out[j * N + i] = unpack(Math.round(sx), Math.round(sy));
+          } else {
+            const h00 = unpack(ix, iy);
+            const h10 = unpack(ix + 1, iy);
+            const h01 = unpack(ix, iy + 1);
+            const h11 = unpack(ix + 1, iy + 1);
+            const top = h00 + (h10 - h00) * fx;
+            const bot = h01 + (h11 - h01) * fx;
+            out[j * N + i] = top + (bot - top) * fy;
+          }
         }
       }
       return out;
@@ -127,34 +161,42 @@ export function registerTopoProtocol(): void {
       const count = 2 ** z;
       const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / count))) * 180) / Math.PI;
       const cellM = (CIRCUMFERENCE * Math.cos(lat * RAD)) / (count * N);
-      const twoCell = 2 * cellM;
+      const eightCell = 8 * cellM;
       for (let j = 0; j < N; j++) {
         const j0 = j > 0 ? j - 1 : 0;
         const j1 = j < N - 1 ? j + 1 : N - 1;
         for (let i = 0; i < N; i++) {
           const i0 = i > 0 ? i - 1 : 0;
           const i1 = i < N - 1 ? i + 1 : N - 1;
-          const dzdx = (heights[j * N + i1] - heights[j * N + i0]) / twoCell;
-          const dzdy = (heights[j0 * N + i] - heights[j1 * N + i]) / twoCell; // +y north
+          // Horn 3×3 weighted gradient (smoother & more accurate for 5° bands than 2-point central difference)
+          const zNW = heights[j0 * N + i0];
+          const zN = heights[j0 * N + i];
+          const zNE = heights[j0 * N + i1];
+          const zW = heights[j * N + i0];
+          const zE = heights[j * N + i1];
+          const zSW = heights[j1 * N + i0];
+          const zS = heights[j1 * N + i];
+          const zSE = heights[j1 * N + i1];
+          const dzdx = (zNE + 2 * zE + zSE - (zNW + 2 * zW + zSW)) / eightCell;
+          const dzdy = (zNW + 2 * zN + zNE - (zSW + 2 * zS + zSE)) / eightCell; // +y north
           const deg = Math.atan(Math.hypot(dzdx, dzdy)) / RAD;
           const o = (j * N + i) * 4;
           if (mode === 'slope') {
-            if (deg < 30) continue;
-            if (deg < 35) {
-              rgba[o] = 255; rgba[o + 1] = 225; rgba[o + 2] = 77; rgba[o + 3] = 215;
-            } else if (deg < 40) {
-              rgba[o] = 255; rgba[o + 1] = 152; rgba[o + 2] = 0; rgba[o + 3] = 225;
-            } else if (deg < 45) {
-              rgba[o] = 244; rgba[o + 1] = 67; rgba[o + 2] = 54; rgba[o + 3] = 230;
-            } else {
-              rgba[o] = 156; rgba[o + 1] = 39; rgba[o + 2] = 176; rgba[o + 3] = 235;
-            }
+            const col = slopeRgba(deg);
+            if (!col) continue;
+            rgba[o] = col[0];
+            rgba[o + 1] = col[1];
+            rgba[o + 2] = col[2];
+            rgba[o + 3] = col[3];
           } else {
             if (deg < 10) continue;
             const aspectDeg = ((Math.atan2(-dzdx, -dzdy) / RAD) + 360) % 360;
             const sector = Math.round(aspectDeg / 45) % 8;
             const rgb = ASPECT_RGB[sector];
-            rgba[o] = rgb[0]; rgba[o + 1] = rgb[1]; rgba[o + 2] = rgb[2]; rgba[o + 3] = 185;
+            rgba[o] = rgb[0];
+            rgba[o + 1] = rgb[1];
+            rgba[o + 2] = rgb[2];
+            rgba[o + 3] = 185;
           }
         }
       }

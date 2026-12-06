@@ -29,6 +29,8 @@ export const METEO_VARS = {
   temperature_2m: { name: 'Temperature (2 m)', unit: '°C' },
   wind_speed_10m: { name: 'Wind speed (10 m)', unit: 'km/h' },
   precipitation: { name: 'Precipitation', unit: 'mm/h' },
+  snow_depth: { name: 'Snow depth (model)', unit: 'cm' },
+  freezing_level_height: { name: 'Freezing level (0 °C)', unit: 'm' },
   cloud_cover: { name: '3D Clouds (altitude)', unit: '%' },
 } as const;
 export type MeteoVar = keyof typeof METEO_VARS;
@@ -59,6 +61,22 @@ const RAMPS: Record<MeteoVar, Stop[]> = {
     [3, 16, 185, 129, 205],
     [8, 245, 158, 11, 220],
     [18, 217, 70, 239, 235],
+  ],
+  snow_depth: [
+    [0, 0, 0, 0, 0],
+    [5, 214, 240, 255, 145],
+    [25, 141, 211, 255, 180],
+    [60, 56, 161, 243, 205],
+    [120, 29, 95, 214, 220],
+    [220, 142, 36, 170, 232],
+  ],
+  freezing_level_height: [
+    [0, 99, 102, 241, 195],
+    [1000, 37, 99, 235, 190],
+    [1800, 6, 182, 212, 185],
+    [2600, 34, 197, 94, 185],
+    [3400, 234, 179, 8, 195],
+    [4200, 239, 68, 68, 205],
   ],
   cloud_cover: [
     [0, 255, 255, 255, 0],
@@ -118,6 +136,8 @@ interface GridCache {
   wind: number[][];
   windDir: number[][];
   precip: number[][];
+  snowDepth: number[][]; // cm
+  freezingLevel: number[][]; // m
   cloud: number[][];
 }
 
@@ -237,7 +257,12 @@ export class MeteoOverlay {
       return;
     }
     const b = groundBounds(this.map, 90);
-    if (this.grid && Date.now() - this.grid.fetched < CACHE_TTL_MS && this.grid.key.startsWith(`${this.model}:`) && coversViewport(this.grid.bounds, b)) {
+    const needsSnowVars = this.variable === 'snow_depth' || this.variable === 'freezing_level_height';
+    const effectiveModel =
+      needsSnowVars && (this.model === 'meteofrance_seamless' || (this.variable === 'freezing_level_height' && this.model === 'ecmwf_ifs025'))
+        ? 'best_match'
+        : this.model;
+    if (this.grid && Date.now() - this.grid.fetched < CACHE_TTL_MS && this.grid.key.startsWith(`${effectiveModel}:`) && coversViewport(this.grid.bounds, b)) {
       this.draw();
       return;
     }
@@ -252,12 +277,12 @@ export class MeteoOverlay {
     const east = Math.min(180, b.east + padLng);
     const south = Math.max(-80, b.south - padLat);
     const north = Math.min(80, b.north + padLat);
-    const key = `${this.model}:${west.toFixed(1)},${south.toFixed(1)},${east.toFixed(1)},${north.toFixed(1)}`;
+    const key = `${effectiveModel}:${west.toFixed(1)},${south.toFixed(1)},${east.toFixed(1)},${north.toFixed(1)}`;
 
     const token = ++this.request;
     this.abort?.abort();
     const controller = (this.abort = new AbortController());
-    this.onHint(`Loading ${METEO_MODELS[this.model].name} grid…`);
+    this.onHint(`Loading ${METEO_MODELS[effectiveModel].name} grid…`);
 
     const lats: string[] = [];
     const lngs: string[] = [];
@@ -273,11 +298,11 @@ export class MeteoOverlay {
     const q = new URLSearchParams({
       latitude: lats.join(','),
       longitude: lngs.join(','),
-      hourly: 'temperature_2m,wind_speed_10m,wind_direction_10m,precipitation',
+      hourly: 'temperature_2m,wind_speed_10m,wind_direction_10m,precipitation,snow_depth,freezing_level_height',
       forecast_days: '3',
       timezone: 'UTC',
     });
-    if (this.model !== 'best_match') q.set('models', this.model);
+    if (effectiveModel !== 'best_match') q.set('models', effectiveModel);
 
     try {
       const res = await fetch(`${API}?${q}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
@@ -300,6 +325,8 @@ export class MeteoOverlay {
         wind: list.map((p) => p.hourly?.wind_speed_10m ?? []),
         windDir: list.map((p) => p.hourly?.wind_direction_10m ?? []),
         precip: list.map((p) => p.hourly?.precipitation ?? []),
+        snowDepth: list.map((p) => (p.hourly?.snow_depth ?? []).map((v: number | null) => (typeof v === 'number' ? v * 100 : NaN))),
+        freezingLevel: list.map((p) => p.hourly?.freezing_level_height ?? []),
         cloud: list.map((p) => p.hourly?.cloud_cover ?? []),
       };
       this.onHint(null);
@@ -332,7 +359,11 @@ export class MeteoOverlay {
           ? g.wind
           : variable === 'precipitation'
             ? g.precip
-            : g.cloud;
+            : variable === 'snow_depth'
+              ? g.snowDepth
+              : variable === 'freezing_level_height'
+                ? g.freezingLevel
+                : g.cloud;
     const vals = series.map((s) => Number(s[hIdx] ?? NaN));
 
     const img = this.ctx.createImageData(CANVAS_SIZE, CANVAS_SIZE);

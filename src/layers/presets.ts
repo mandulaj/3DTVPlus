@@ -3,6 +3,7 @@ import type { SacDiscipline } from './sac';
 import type { SnowProduct, StationType } from './slf';
 import type { MenuTheme } from './regions';
 import type { ReportTheme } from './gipfelbuch';
+import type { EstimatedSnowState } from '../snow/snowModel';
 
 export interface Preset {
   id: string;
@@ -28,10 +29,21 @@ export interface Preset {
   /** Menu section the preset belongs to: opened when it is applied. */
   topic?: string;
   slf?: { snow?: SnowProduct; snowOpacity?: number; bulletin?: boolean; bulletinOpacity?: number; stations?: StationType; avalanches?: boolean };
+  /** Optional computed 3D Estimated Snow state. */
+  estimatedSnow?: Partial<EstimatedSnowState>;
 }
 
 /** A preset switches on everything that belongs to its activity, and everything else off. */
 export const PRESETS: Preset[] = [
+  {
+    id: 'winter-aerial', themes: ['ski'],
+    name: '❄️ Winter aerial (Estimated snow)',
+    base: 'ch-ortho',
+    baseElsewhere: 'esri-imagery',
+    overlays: [],
+    topic: 'snow',
+    estimatedSnow: { enabled: true, mode: 'live', source: 'auto' },
+  },
   {
     id: 'ski-touring-ch', reports: 'snow', weather: true, themes: ['ski'],
     name: '⛷️ Ski touring',

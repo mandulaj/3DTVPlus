@@ -7,10 +7,13 @@ import { SAC_DISCIPLINES, type SacDiscipline, type SacRoutes } from '../layers/s
 import type { Skitourenguru } from '../layers/skitourenguru';
 import { PRESETS, THEME_PRESETS, THEME_REPORTS, THEME_ROUTES, type Preset } from '../layers/presets';
 import { SNOW_PRODUCTS, STATION_TYPES, type Legend, type SlfLayers, type SnowProduct, type StationType } from '../layers/slf';
+import { SNOWGRID_PRODUCTS, type SnowgridProduct } from '../layers/snowgrid';
 import { WATER_LAYERS } from '../map';
+import { DEFAULT_SNOW_STATE, type EstimatedSnowState } from '../snow/snowModel';
 import { unofficial } from '../unofficial';
 import type { RouteColourMode, RouteFilter } from '../layers/routeFilter';
 import type { RouteSpec } from '../layers/storedRoutes';
+import { buildEstimatedSnowControls, type EstimatedSnowUi } from './estimatedSnowControls';
 import { routeFilterUi, type RouteFilterUi } from './routeFilterUi';
 import { routeColourLegend, routeOptionsUi, type RouteOptionsUi } from './routeOptions';
 import { REPORT_ACTIVITIES, REPORT_SPANS, reportLegend, type ReportTheme } from '../layers/gipfelbuch';
@@ -68,7 +71,8 @@ function section(title: string, open: boolean, ...children: (Node | null)[]): HT
 const TOPIC_OVERLAYS: Record<string, string[]> = {
   skiMaps: ['ch-skitouren', 'ch-snowshoe'],
   ski: ['ch-winter-hiking', 'ch-winter-huts', 'ch-winter-lifts', 'ch-wildlife', 'osm-pistes', 'wmt-slopes'],
-  snow: ['topo-slope', 'topo-aspect', 'ch-slope30', 'ch-slope-classes', 'slf-cat', 'slf-ath', 'slf-slope', 'fr-slopes', 'no-varsom-runout', 'jp-slope', 'ch-protect-forest', 'ch-permafrost', 'copernicus-gfsc', 'copernicus-sws', 'gibs-snow'],
+  snowModels: ['gibs-viirs-snow', 'gibs-modis-8day', 'gibs-amsr2-swe', 'gibs-snow', 'dwd-snowfall', 'us-snodas-depth', 'us-snodas-swe', 'no-senorge-depth', 'no-senorge-fresh', 'copernicus-gfsc', 'copernicus-sws'],
+  snow: ['topo-slope', 'topo-aspect', 'ch-slope30', 'ch-slope-classes', 'slf-cat', 'slf-ath', 'slf-slope', 'fr-slopes', 'no-varsom-runout', 'jp-slope', 'ch-protect-forest', 'ch-permafrost', 'ch-glaciers'],
   hiking: ['ch-hiking', 'ch-hiking-closures', 'ch-wanderland', 'wmt-hiking', 'ch-huntingban'],
   cycling: ['ch-veloland', 'ch-mtbland', 'wmt-cycling', 'wmt-mtb'],
   global: ['no-trails', 'us-trails'],
@@ -280,6 +284,42 @@ export class Panel {
   onImport: () => void = () => {};
   onGeologyByAge: (on: boolean) => void = () => {};
   geologyByAge = false;
+  onEstSnowChange: (patch: Partial<EstimatedSnowState>, opts?: { refreshLive?: boolean }) => void = () => {};
+  onEstSnowRefresh: () => void = () => {};
+  onSnowgridChange: (product: SnowgridProduct | '', date: string, opacity: number) => void = () => {};
+  onSnowgridOpacity: (opacity: number) => void = () => {};
+  private estSnowUi!: EstimatedSnowUi;
+  private estSnowState: EstimatedSnowState = { ...DEFAULT_SNOW_STATE };
+  private snowgridProduct: SnowgridProduct | '' = '';
+  private snowgridDate = '';
+  private snowgridOpacity = 0.72;
+  private snowgridButtons!: HTMLElement;
+  private snowgridExtra!: HTMLElement;
+  private snowgridDateInput!: HTMLInputElement;
+  private snowgridOpacitySlider!: HTMLInputElement;
+
+  syncEstSnow(state: EstimatedSnowState, liveSummary: string, liveBusy: boolean): void {
+    this.estSnowState = { ...state };
+    this.estSnowUi?.sync(state, liveSummary, liveBusy);
+    this.countActive();
+    this.applyFilters();
+  }
+
+  syncSnowgrid(product: SnowgridProduct | '', date: string, opacity: number): void {
+    this.snowgridProduct = product;
+    this.snowgridDate = date;
+    this.snowgridOpacity = opacity;
+    if (this.snowgridButtons) {
+      for (const btn of this.snowgridButtons.children) {
+        btn.classList.toggle('on', (btn as HTMLElement).dataset.key === product);
+      }
+    }
+    if (this.snowgridExtra) this.snowgridExtra.hidden = !product;
+    if (this.snowgridDateInput) this.snowgridDateInput.value = date;
+    if (this.snowgridOpacitySlider) this.snowgridOpacitySlider.value = String(opacity);
+    this.countActive();
+    this.applyFilters();
+  }
 
   constructor(
     private root: HTMLElement,
@@ -819,7 +859,7 @@ export class Panel {
   } {
     const seenShared = new Set<string>();
     const allBoxes = [...made.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter((box) => {
-      if (box.classList.contains('section-toggle') || box.closest('.check-manual')) return false;
+      if (box.classList.contains('section-toggle') || box.closest('.check-manual, .sub-controls')) return false;
       const shared = box.dataset.shared;
       if (shared) {
         if (seenShared.has(shared)) return false;
@@ -1230,11 +1270,87 @@ export class Panel {
     );
   }
 
+  private buildSnowgrid(): HTMLElement {
+    const buttons = h('div', { class: 'segmented', role: 'group', 'aria-label': 'GeoSphere SNOWGRID map' });
+    this.snowgridButtons = buttons;
+    const choices: [SnowgridProduct | '', string, string][] = [
+      ['', 'Off', 'No SNOWGRID overlay'],
+      ['snow_depth', 'Depth', SNOWGRID_PRODUCTS.snow_depth.name],
+      ['swe_tot', 'SWE', SNOWGRID_PRODUCTS.swe_tot.name],
+    ];
+    for (const [key, label, title] of choices) {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          title,
+          'data-key': key,
+          class: key === this.snowgridProduct ? 'on' : '',
+          onclick: () => {
+            this.snowgridProduct = key;
+            for (const b of buttons.children) b.classList.toggle('on', (b as HTMLElement).dataset.key === key);
+            this.snowgridExtra.hidden = !key;
+            this.onSnowgridChange(this.snowgridProduct, this.snowgridDate, this.snowgridOpacity);
+            this.countActive();
+          },
+        },
+        label,
+      );
+      buttons.append(btn);
+    }
+    this.snowgridOpacitySlider = slider(this.snowgridOpacity, 0, 1, 0.05, (v) => {
+      this.snowgridOpacity = v;
+      this.onSnowgridOpacity(v);
+    }, 'Opacity');
+    this.snowgridDateInput = h('input', {
+      type: 'date',
+      value: this.snowgridDate,
+      max: new Date().toISOString().slice(0, 10),
+      title: 'Date (empty = latest)',
+      onchange: () => {
+        this.snowgridDate = this.snowgridDateInput.value;
+        if (this.snowgridProduct) this.onSnowgridChange(this.snowgridProduct, this.snowgridDate, this.snowgridOpacity);
+      },
+    });
+    this.snowgridExtra = h('div', { class: 'row-extra', hidden: !this.snowgridProduct }, this.snowgridOpacitySlider, this.snowgridDateInput);
+    return h(
+      'div',
+      {},
+      h(
+        'div',
+        { class: 'row' },
+        h('span', {}, 'SNOWGRID snow model (AT)'),
+        info('1 km daily Austrian snow depth & snow water equivalent (SWE) from GeoSphere Austria (CC BY 4.0). Also colours Austrian route profiles and feeds Estimated snow.', [
+          { label: 'GeoSphere Data Hub', href: 'https://data.hub.geosphere.at' },
+        ]),
+      ),
+      buttons,
+      this.snowgridExtra,
+    );
+  }
+
   private buildSnow(): HTMLElement {
+    this.estSnowUi = buildEstimatedSnowControls(this.map, this.layers, this.estSnowState, {
+      onChange: (patch, opts) => {
+        this.estSnowState = { ...this.estSnowState, ...patch };
+        this.onEstSnowChange(patch, opts);
+      },
+      onRefreshLive: () => this.onEstSnowRefresh(),
+      onSwitchBase: (baseId) => this.pickBase(baseId),
+    });
+
     const made = this.topic(
       'snow',
       '❄️ Snow & avalanches',
       true,
+      this.registerItem({
+        el: this.estSnowUi.root,
+        sectionId: 'snow',
+        searchText: 'estimated snow cover realistic winter aerial 3d terrain depth snowline snowgrid slf weather melt gully drift ski',
+        themes: ['ski', 'mountaineering'],
+        isActive: () => this.estSnowState.enabled,
+      }),
+      h('div', { class: 'group-title' }, 'Live snow cover & models'),
       this.registerItem({
         el: this.slfBox,
         sectionId: 'snow',
@@ -1243,6 +1359,16 @@ export class Panel {
         coverage: REGION.CH,
         isActive: () => Boolean(this.slfState.snow || this.slfState.bulletin || this.slfState.stations || this.slfState.avalanches),
       }),
+      this.registerItem({
+        el: this.buildSnowgrid(),
+        sectionId: 'snow',
+        searchText: 'geosphere austria snowgrid snow depth swe 1km model winter ski touring at',
+        themes: ['ski', 'mountaineering'],
+        coverage: REGION.AT,
+        isActive: () => Boolean(this.snowgridProduct),
+      }),
+      ...this.overlayRowsFor('snowModels', 'snow'),
+      h('div', { class: 'group-title' }, 'Bulletins & observations'),
       this.registerItem({
         el: this.guruSlot,
         sectionId: 'snow',
@@ -1278,15 +1404,16 @@ export class Panel {
             { class: 'row' },
             this.alpineStationsBox,
             h('span', {}, 'Live AT/IT mountain stations'),
-            info('Real-time 10-minute summit temperature, wind gusts and snow depth from GeoSphere Austria (TAWES, CC BY 4.0) and South Tyrol Open Data Hub (CC0).', [
+            info('Real-time summit temperature, wind gusts and live snow depth (HS) from GeoSphere Austria (TAWES), Euregio avalanche.report (Tyrol/South Tyrol/Trentino), and South Tyrol Weather.', [
               { label: 'GeoSphere Austria', href: 'https://data.hub.geosphere.at' },
+              { label: 'avalanche.report', href: 'https://avalanche.report/weather/stations' },
               { label: 'South Tyrol Weather', href: 'https://weather.provinz.bz.it' },
             ]),
           ),
           this.alpineStationsHint,
         ),
         sectionId: 'snow',
-        searchText: 'live mountain weather snow stations wind temperature austria italy south tyrol tawes geosphere ski',
+        searchText: 'live mountain weather snow depth stations wind temperature austria italy south tyrol trentino euregio tawes geosphere ski',
         themes: ['ski', 'mountaineering'],
         coverage: REGION.AT_IT,
         isActive: () => this.alpineStationsBox.checked,
@@ -1315,7 +1442,7 @@ export class Panel {
       h('div', { class: 'group-title' }, 'Avalanche terrain'),
       ...this.overlayRowsFor('snow'),
     );
-    made.querySelector('summary')?.append(info('SLF data covers Switzerland; EAWS + AINEVA cover Tyrol & Italian Alps; Regobs/MIN cover global & Canadian field observations.'));
+    made.querySelector('summary')?.append(info('Estimated snow works worldwide; SLF covers Switzerland, SNOWGRID covers Austria, and VIIRS/MODIS/SNODAS/seNorge provide satellite & regional snow models.'));
     return made;
   }
 
@@ -1749,7 +1876,9 @@ export class Panel {
       !s.bulletin &&
       !s.stations &&
       !s.avalanches &&
-      !s.guru
+      !s.guru &&
+      !this.estSnowState.enabled &&
+      !this.snowgridProduct
     );
   }
 
@@ -1977,6 +2106,11 @@ export class Panel {
     void this.slf.setStations(s.stations || null);
     void this.slf.setAvalanches(s.avalanches);
     this.syncSlf();
+    if (preset.estimatedSnow) {
+      this.onEstSnowChange({ ...DEFAULT_SNOW_STATE, ...preset.estimatedSnow });
+    } else if (this.estSnowState.enabled) {
+      this.onEstSnowChange({ enabled: false });
+    }
     this.showThemes(preset.themes ?? []);
     if (preset.topic) this.openSection(preset.topic);
     this.onStateChange();
@@ -2091,6 +2225,7 @@ export class Panel {
   syncBase(): void {
     this.syncBaseOptions();
     this.baseSelect.value = this.layers.baseId ?? '';
+    this.estSnowUi?.syncBase();
     this.applyWater();
     const def = this.layers.baseId ? byId.get(this.layers.baseId) : undefined;
     if (def) {
@@ -2215,31 +2350,34 @@ export class Panel {
     }
     markSnow();
     const snowDate = h('input', { type: 'date', value: s.snowDate, max: new Date().toISOString().slice(0, 10), title: 'Date (empty = latest)' });
-    const applySnow = () => {
-      s.snowDate = snowDate.value;
-      void this.slf.setSnowMap(s.snow || null, s.snowDate || undefined, s.snowOpacity);
-      changed();
-    };
-    snowDate.onchange = applySnow;
     const snowOpacity = slider(s.snowOpacity, 0, 1, 0.05, (v) => {
       s.snowOpacity = v;
       this.slf.setSnowOpacity(v);
     }, 'Opacity');
+    const bulletinOpacity = slider(s.bulletinOpacity, 0, 1, 0.05, (v) => {
+      s.bulletinOpacity = v;
+      this.slf.setBulletinOpacity(v);
+    }, 'Opacity');
+    const snowExtra = h('div', { class: 'row-extra', hidden: !s.snow }, snowOpacity, snowDate);
+    const bulletinExtra = h('div', { class: 'row-extra', hidden: !s.bulletin }, bulletinOpacity);
+    const applySnow = () => {
+      s.snowDate = snowDate.value;
+      snowExtra.hidden = !s.snow;
+      void this.slf.setSnowMap(s.snow || null, s.snowDate || undefined, s.snowOpacity);
+      changed();
+    };
+    snowDate.onchange = applySnow;
 
     const bulletin = h('input', {
       type: 'checkbox',
       checked: s.bulletin,
       onchange: () => {
         s.bulletin = bulletin.checked;
+        bulletinExtra.hidden = !s.bulletin;
         void this.slf.setBulletin(s.bulletin, s.bulletinOpacity);
         changed();
       },
     });
-    const bulletinOpacity = slider(s.bulletinOpacity, 0, 1, 0.05, (v) => {
-      s.bulletinOpacity = v;
-      this.slf.setBulletinOpacity(v);
-    }, 'Opacity');
-
     const stations = h('select', { class: 'wide' }, h('option', { value: '' }, 'Stations: off'));
     for (const [key, type] of Object.entries(STATION_TYPES)) stations.append(h('option', { value: key, selected: s.stations === key }, `Stations: ${type.name}`));
     stations.onchange = () => {
@@ -2270,7 +2408,7 @@ export class Panel {
         ]),
       ),
       snowButtons,
-      h('div', { class: 'row-extra' }, snowOpacity, snowDate),
+      snowExtra,
       h(
         'label',
         { class: 'row' },
@@ -2280,7 +2418,7 @@ export class Panel {
           { label: 'WhiteRisk Bulletin', href: 'https://whiterisk.ch/en/conditions' },
         ]),
       ),
-      h('div', { class: 'row-extra' }, bulletinOpacity),
+      bulletinExtra,
       h(
         'div',
         { class: 'base-select-row' },

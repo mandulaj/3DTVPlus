@@ -6,7 +6,8 @@
 import type * as maplibregl from 'maplibre-gl';
 import type { CanvasSource } from 'maplibre-gl';
 import * as SunCalc from 'suncalc';
-import { DEM_TILES, SLOT } from '../map';
+import { fetchDemBitmap, latToMercY, lngToMercX, mercXToLng, mercYToLat } from '../demCache';
+import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
 import { LIGHT, LIGHT_GLSL } from './light';
 
@@ -20,13 +21,6 @@ const MIN_Z = 4;
 const MAX_Z = 12; // elevation tiles exist everywhere up to here
 const COARSER = 3; // zoom levels between the two blocks
 const RAD = Math.PI / 180;
-const CIRCUMFERENCE = 40075016.686;
-const BITMAP_CACHE_LIMIT = 96;
-
-const lngToMercX = (lng: number) => (lng + 180) / 360;
-const latToMercY = (lat: number) => (1 - Math.log(Math.tan(lat * RAD) + 1 / Math.cos(lat * RAD)) / Math.PI) / 2;
-const mercXToLng = (mx: number) => mx * 360 - 180;
-const mercYToLat = (my: number) => Math.atan(Math.sinh(Math.PI * (1 - 2 * my))) / RAD;
 
 const VERT = `#version 300 es
 in vec2 a_pos;
@@ -196,7 +190,6 @@ export class GpuShadows {
   private demCtx: CanvasRenderingContext2D;
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
 
-  private bitmaps = new Map<string, Promise<ImageBitmap | null>>();
   private region: Region | null = null;
   private loading: { key: string; done: Promise<boolean> } | null = null;
   private mounted = false;
@@ -321,7 +314,7 @@ export class GpuShadows {
     for (let col = 0; col < ACROSS; col++) {
       for (let row = 0; row < ACROSS; row++) {
         const y = block.y + row;
-        tiles.push({ col, row, bmp: y < 0 || y >= n ? Promise.resolve(null) : this.fetchBitmap(block.z, (((block.x + col) % n) + n) % n, y) });
+        tiles.push({ col, row, bmp: y < 0 || y >= n ? Promise.resolve(null) : fetchDemBitmap(block.z, (((block.x + col) % n) + n) % n, y) });
       }
     }
     const loaded = await Promise.all(tiles.map((t) => t.bmp));
@@ -463,31 +456,5 @@ export class GpuShadows {
       },
       SLOT.shadow,
     );
-  }
-
-  private fetchBitmap(z: number, x: number, y: number): Promise<ImageBitmap | null> {
-    const key = `${z}/${x}/${y}`;
-    const hit = this.bitmaps.get(key);
-    if (hit) {
-      this.bitmaps.delete(key);
-      this.bitmaps.set(key, hit);
-      return hit;
-    }
-    const url = DEM_TILES.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y));
-    const p = fetch(url, { signal: AbortSignal.timeout(12000) })
-      .then((r) => (r.ok ? r.blob() : null))
-      .then((blob) => (blob ? createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }) : null))
-      .catch(() => null)
-      .then((bmp) => {
-        // Never poison the cache with a transient failure.
-        if (!bmp && this.bitmaps.get(key) === p) this.bitmaps.delete(key);
-        return bmp;
-      });
-    this.bitmaps.set(key, p);
-    if (this.bitmaps.size > BITMAP_CACHE_LIMIT) {
-      const oldestKey = this.bitmaps.keys().next().value!;
-      this.bitmaps.delete(oldestKey);
-    }
-    return p;
   }
 }

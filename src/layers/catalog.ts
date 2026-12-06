@@ -11,6 +11,7 @@ export const KEY_PROVIDERS = {
   mapy: { name: 'Mapy.com', help: 'Free key from developer.mapy.com' },
   windy: { name: 'Windy webcams', help: 'Free Webcams API key from api.windy.com (webcams with preview pictures)' },
   openaip: { name: 'OpenAIP', help: 'Free API key from openaip.net (3D airspace volumes & vertical stack)' },
+  cdse: { name: 'Copernicus CDSE', help: 'Free Sentinel Hub Instance ID from dataspace.copernicus.eu (20 m HR-WSI snow cover & SAR wet snow)' },
 } as const;
 export type KeyProvider = keyof typeof KEY_PROVIDERS;
 
@@ -160,6 +161,11 @@ export const CATALOG: LayerDef[] = [
   overlay({ id: 'no-varsom-runout', group: 'Avalanche terrain', name: 'Steepness & avalanche runout (Norway Varsom)', tiles: 'https://gis3.nve.no/arcgis/rest/services/wmts/Bratthet_med_utlop_2024/MapServer/tile/{z}/{y}/{x}', maxzoom: 16, opacity: 0.65, attribution: '© <a href="https://www.varsom.no" target="_blank">NVE / Varsom</a> (NLOD)', coverage: REGION.NO, themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope steepness runout norway varsom snow' }),
   overlay({ id: 'jp-slope', group: 'Avalanche terrain', name: 'Slope gradient (Japan GSI)', tiles: 'https://cyberjapandata.gsi.go.jp/xyz/slopemap/{z}/{x}/{y}.png', maxzoom: 15, opacity: 0.55, attribution: '© <a href="https://maps.gsi.go.jp" target="_blank">GSI Japan</a>', coverage: REGION.JP, themes: ['ski', 'mountaineering'], keywords: 'ski avalanche slope gradient japan gsi' }),
   overlay({ id: 'ch-permafrost', group: 'Avalanche terrain', name: 'Permafrost potential (CH)', tiles: swiss('ch.bafu.permafrost', 'png'), maxzoom: 17, opacity: 0.6, attribution: '© BAFU / swisstopo', coverage: REGION.CH, themes: ['mountaineering', 'geology'], keywords: 'permafrost rockfall alpine climbing glacier geology switzerland' }),
+  overlay({
+    id: 'ch-glaciers', group: 'Avalanche terrain', name: 'Glacier extent (swisstopo CH)',
+    tiles: 'https://wms.geo.admin.ch/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ch.swisstopo.geologie-gletscherausdehnung&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 16, opacity: 0.65, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['ski', 'mountaineering', 'geology'], keywords: 'glacier ice snow extent swisstopo switzerland mountaineering ski',
+  }),
 
   overlay({ id: 'ch-wildlife', group: 'Protected areas (CH)', name: 'Wildlife quiet zones', tiles: swiss('ch.bafu.wrz-wildruhezonen_portal', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU', coverage: REGION.CH, themes: ['ski', 'hiking', 'mountaineering'], keywords: 'wildlife quiet zone protected nature winter ski touring switzerland' }),
   overlay({ id: 'ch-huntingban', group: 'Protected areas (CH)', name: 'Hunting ban areas', tiles: swiss('ch.bafu.wrz-jagdbanngebiete_select', 'png'), maxzoom: 18, opacity: 0.7, attribution: '© BAFU', coverage: REGION.CH, themes: ['hiking', 'mountaineering', 'ski'], keywords: 'hunting ban protected wildlife nature hiking switzerland' }),
@@ -220,18 +226,66 @@ export const CATALOG: LayerDef[] = [
     coverage: REGION.CH, themes: ['ski', 'hiking', 'mountaineering', 'cycling', 'paragliding'], keywords: 'weather rain snow precipitation radar meteoswiss switzerland',
   }),
   overlay({
-    id: 'copernicus-gfsc', group: 'Snow & weather (global)', name: 'Copernicus HR Snow Cover (Europe)',
-    tiles: 'https://cryo.land.copernicus.eu/wms/GFSC/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GFSC&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
-    maxzoom: 13, opacity: 0.65, attribution: '© <a href="https://land.copernicus.eu" target="_blank">Copernicus CLMS HR-S&amp;I</a>',
-    coverage: REGION.EU, themes: ['ski', 'mountaineering'], keywords: 'snow cover satellite ski avalanche winter europe copernicus',
+    id: 'gibs-viirs-snow', group: 'Snow & weather (global)', name: 'VIIRS 375 m snow cover NDSI (daily)',
+    tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_NDSI_Snow_Cover/default/{param}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
+    maxzoom: 8, opacity: 0.72, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS (VIIRS NOAA-20)',
+    themes: ['ski', 'mountaineering'], keywords: 'snow cover satellite viirs ndsi 375m nasa ski winter global',
   }),
   overlay({
-    id: 'copernicus-sws', group: 'Snow & weather (global)', name: 'Copernicus SAR Wet Snow (High Mountains)',
-    tiles: 'https://cryo.land.copernicus.eu/wms/SWS/?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=SWS&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
-    maxzoom: 13, opacity: 0.65, attribution: '© <a href="https://land.copernicus.eu" target="_blank">Copernicus CLMS HR-S&amp;I</a>',
-    coverage: REGION.EU, themes: ['ski', 'mountaineering'], keywords: 'wet snow spring ski avalanche satellite europe copernicus',
+    id: 'gibs-modis-8day', group: 'Snow & weather (global)', name: 'MODIS 8-day snow extent (cloud-reduced)',
+    tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_L3_Snow_Extent_8Day/default/{param}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png',
+    maxzoom: 8, opacity: 0.68, param: { kind: 'date', daysAgo: 8 }, attribution: 'NASA EOSDIS GIBS (MODIS 8-Day)',
+    themes: ['ski', 'mountaineering'], keywords: 'snow cover extent 8-day composite cloud free modis nasa ski global',
+  }),
+  overlay({
+    id: 'gibs-amsr2-swe', group: 'Snow & weather (global)', name: 'AMSR2 snow water equiv. (cloud-free)',
+    tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/AMSRU2_Snow_Water_Equivalent_Daily/default/{param}/GoogleMapsCompatible_Level6/{z}/{y}/{x}.png',
+    maxzoom: 6, opacity: 0.65, param: { kind: 'date', daysAgo: 2 }, attribution: 'NASA EOSDIS GIBS (AMSR2)',
+    themes: ['ski', 'mountaineering'], keywords: 'snow water equivalent swe microwave cloud free amsr2 nasa ski global',
   }),
   overlay({ id: 'gibs-snow', group: 'Snow & weather (global)', name: 'MODIS snow cover NDSI (daily)', tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_NDSI_Snow_Cover/default/{param}/GoogleMapsCompatible_Level8/{z}/{y}/{x}.png', maxzoom: 8, opacity: 0.7, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS', themes: ['ski', 'mountaineering'], keywords: 'snow cover satellite modis nasa ski winter global' }),
+  overlay({
+    id: 'dwd-snowfall', group: 'Snow & weather (global)', name: 'DWD ICON-EU forecast snowfall',
+    tiles: 'https://maps.dwd.de/geoserver/dwd/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=dwd:Icon-eu_reg00625_fd_sl_TOTSNOW&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 12, opacity: 0.65, attribution: '© <a href="https://www.dwd.de" target="_blank">DWD</a> (CC BY 4.0)',
+    coverage: REGION.EU, themes: ['ski', 'mountaineering'], keywords: 'dwd icon snowfall forecast snow storm alps germany europe winter',
+  }),
+  overlay({
+    id: 'us-snodas-depth', group: 'Snow & weather (global)', name: 'NOAA SNODAS 1 km snow depth (US/CA)',
+    tiles: 'https://mapservices.weather.noaa.gov/raster/rest/services/snow/NOHRSC_Snow_Analysis/MapServer/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:0&f=image',
+    maxzoom: 12, opacity: 0.7, attribution: 'NOAA NOHRSC SNODAS (Public Domain)',
+    coverage: REGION.US, themes: ['ski', 'mountaineering'], keywords: 'noaa snodas nohrsc snow depth usa north america ski winter',
+  }),
+  overlay({
+    id: 'us-snodas-swe', group: 'Snow & weather (global)', name: 'NOAA SNODAS 1 km snow water equiv. (US/CA)',
+    tiles: 'https://mapservices.weather.noaa.gov/raster/rest/services/snow/NOHRSC_Snow_Analysis/MapServer/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:4&f=image',
+    maxzoom: 12, opacity: 0.68, attribution: 'NOAA NOHRSC SNODAS (Public Domain)',
+    coverage: REGION.US, themes: ['ski', 'mountaineering'], keywords: 'noaa snodas swe snow water equivalent usa north america ski',
+  }),
+  overlay({
+    id: 'no-senorge-depth', group: 'Snow & weather (global)', name: 'seNorge 1 km snow depth (Norway)',
+    tiles: 'https://kart.nve.no/enterprise/services/seNorgeGrid_png/ImageServer/WMSServer?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=sd&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 13, opacity: 0.72, attribution: '© <a href="https://www.senorge.no" target="_blank">NVE seNorge</a> (NLOD)',
+    coverage: REGION.NO, themes: ['ski', 'mountaineering'], keywords: 'senorge nve snow depth norway ski winter',
+  }),
+  overlay({
+    id: 'no-senorge-fresh', group: 'Snow & weather (global)', name: 'seNorge 3-day fresh snow (Norway)',
+    tiles: 'https://kart.nve.no/enterprise/services/seNorgeGrid_png/ImageServer/WMSServer?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=sdfsw3d&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 13, opacity: 0.72, attribution: '© <a href="https://www.senorge.no" target="_blank">NVE seNorge</a> (NLOD)',
+    coverage: REGION.NO, themes: ['ski', 'mountaineering'], keywords: 'senorge nve fresh new snow powder norway ski winter',
+  }),
+  overlay({
+    id: 'copernicus-gfsc', group: 'Snow & weather (global)', name: 'Copernicus HR-WSI 20 m Snow Cover (CDSE)',
+    tiles: 'https://sh.dataspace.copernicus.eu/ogc/wms/{key}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GFSC&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 14, opacity: 0.65, needsKey: 'cdse', attribution: '© <a href="https://dataspace.copernicus.eu" target="_blank">Copernicus CLMS HR-WSI</a>',
+    coverage: REGION.EU, themes: ['ski', 'mountaineering'], keywords: 'snow cover satellite 20m sentinel ski avalanche winter europe copernicus cdse',
+  }),
+  overlay({
+    id: 'copernicus-sws', group: 'Snow & weather (global)', name: 'Copernicus SAR Wet Snow (CDSE)',
+    tiles: 'https://sh.dataspace.copernicus.eu/ogc/wms/{key}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=SWS&FORMAT=image/png&TRANSPARENT=true&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    maxzoom: 14, opacity: 0.65, needsKey: 'cdse', attribution: '© <a href="https://dataspace.copernicus.eu" target="_blank">Copernicus CLMS HR-WSI</a>',
+    coverage: REGION.EU, themes: ['ski', 'mountaineering'], keywords: 'wet snow spring ski avalanche sar sentinel europe copernicus cdse',
+  }),
 ];
 
 export const DEFAULT_BASE = 'ch-map';

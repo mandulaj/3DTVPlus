@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { formatSlfHash, formatTerrainHash, parseSlfHash, parseTerrainHash } from '../src/urlState';
+import {
+  formatEstSnowHash,
+  formatSlfHash,
+  formatSnowgridHash,
+  formatTerrainHash,
+  parseEstSnowHash,
+  parseSlfHash,
+  parseSnowgridHash,
+  parseTerrainHash,
+} from '../src/urlState';
+import { DEFAULT_SNOW_STATE } from '../src/snow/snowModel';
 
 describe('urlState SLF hash codec', () => {
   it('round-trips SLF layers cleanly', () => {
@@ -35,5 +45,44 @@ describe('urlState terrain hash codec', () => {
       colorReliefOpacity: 0.8,
     });
     expect(formatTerrainHash(state)).toBe('2~0.5~1~0~1~0.8');
+  });
+});
+
+describe('urlState Estimated Snow & SNOWGRID codecs', () => {
+  it('returns null when Estimated Snow is disabled and round-trips compact manual defaults', () => {
+    expect(formatEstSnowHash(DEFAULT_SNOW_STATE)).toBeNull();
+    const parsed = parseEstSnowHash('m~70~1800');
+    expect(parsed.enabled).toBe(true);
+    expect(parsed.mode).toBe('manual');
+    expect(parsed.amount).toBe(70);
+    expect(parsed.snowlineM).toBe(1800);
+    expect(formatEstSnowHash(parsed)).toBe('m~70~1800');
+  });
+
+  it('round-trips live mode with custom advanced physics tuning', () => {
+    const raw = 'l~snowgrid~25~-150~48~75~65~85~NW~d~0';
+    const parsed = parseEstSnowHash(raw);
+    expect(parsed).toMatchObject({
+      enabled: true,
+      mode: 'live',
+      source: 'snowgrid',
+      liveAdjustPct: 25,
+      liveSnowlineShiftM: -150,
+      cliffAngleDeg: 48,
+      solarMeltPct: 75,
+      gullyFillPct: 65,
+      opacity: 0.85,
+      windDir: 'NW',
+      style: 'depth',
+      factorWeather: false,
+    });
+    expect(formatEstSnowHash(parsed)).toBe(raw);
+  });
+
+  it('round-trips GeoSphere SNOWGRID hash state', () => {
+    expect(parseSnowgridHash(null)).toEqual({ product: '', date: '' });
+    expect(parseSnowgridHash('snow_depth~2026-02-10')).toEqual({ product: 'snow_depth', date: '2026-02-10' });
+    expect(formatSnowgridHash('swe_tot', '2026-02-10')).toBe('swe_tot~2026-02-10');
+    expect(formatSnowgridHash('', '')).toBeNull();
   });
 });

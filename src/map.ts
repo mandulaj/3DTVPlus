@@ -19,6 +19,7 @@ const WATER_EDGE = '#7ba3bb';
 /** Invisible anchor layers that define the deterministic draw order of everything added later. */
 export const SLOT = {
   base: 'slot-base', // base map layers go below this
+  snow: 'slot-snow', // computed 3D terrain snow overlay goes below hillshade and overlays
   overlay: 'slot-overlay', // relief shading + raster overlays go below this
   shadow: 'slot-shadow', // sun shadows / night go below this
   area: 'slot-area-data', // polygon/area overlays (bulletin, terrain check) go below this
@@ -237,6 +238,7 @@ export function createMap(container: string): maplibregl.Map {
         layout: { visibility: 'none', 'line-cap': 'round' },
         paint: { 'line-color': WATER_EDGE, 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 14, 1.6, 18, 5] },
       },
+      slot(SLOT.snow),
       {
         id: 'hillshade',
         type: 'hillshade',

@@ -226,6 +226,48 @@ export class SlfLayers {
   private snowShown = false;
   private snowGrid: { bytes: Uint8Array; mask: Uint8Array; width: number; height: number; extent: number[]; scale: ColorScale; name: string } | null = null;
 
+  /** Ensure the SLF snow depth grid (`HS1D-v2`) is available as a SnowSampler without mounting the raster overlay. */
+  async ensureSnowDepthSampler(): Promise<SnowSampler | null> {
+    if (this.snowGrid && this.snowGrid.scale.unit === 'cm' && this.snowGrid.name === SNOW_PRODUCTS.hs.name) {
+      return this.snowSampler();
+    }
+    const spec = SNOW_PRODUCTS.hs;
+    try {
+      const [scale, response] = await Promise.all([
+        fetch(`${spec.host}/colorscale`, { signal: AbortSignal.timeout(10000) }).then((r) => (r.ok ? (r.json() as Promise<ColorScale>) : null)),
+        fetch(`${spec.host}/${spec.code}/current/encoded`, { signal: AbortSignal.timeout(12000) }),
+      ]);
+      if (!scale || !response.ok) return null;
+      const extent = JSON.parse(response.headers.get('ch.slf.snow-maps.extent') ?? 'null') as number[] | null;
+      if (!extent) return null;
+      const { bytes, mask, width, height } = await this.colorize(await response.blob(), scale);
+      if (!this.snowShown) {
+        this.snowGrid = { bytes, mask, width, height, extent, scale, name: spec.name };
+      }
+      const first = scale.steps[0].start;
+      const last = scale.steps[scale.steps.length - 1].start;
+      const [minX, minY, maxX, maxY] = extent;
+      return {
+        name: spec.name,
+        unit: scale.unit,
+        shown: this.snowShown,
+        at: (lng, lat) => {
+          const x = (lng * Math.PI * R) / 180;
+          const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * R;
+          const column = Math.floor(((x - minX) / (maxX - minX)) * width);
+          const row = Math.floor(((maxY - y) / (maxY - minY)) * height);
+          if (column < 0 || row < 0 || column >= width || row >= height || mask[row * width + column] === 0) return null;
+          const value = first + (bytes[row * width + column] / 255) * (last - first);
+          let step = scale.steps[0];
+          for (const candidate of scale.steps) if (value >= candidate.start - 1e-6) step = candidate;
+          return { value, colour: step.color };
+        },
+      };
+    } catch {
+      return null;
+    }
+  }
+
   /** The snow map on screen as numbers, or null if none is shown. */
   snowSampler(): SnowSampler | null {
     const grid = this.snowGrid;

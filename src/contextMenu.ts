@@ -11,6 +11,7 @@ import type { LookAround } from './lookAround';
 import { placeName } from './places';
 import type { Planner } from './planner';
 import { symbol as weatherSymbol } from './weather';
+import type { SnowPointEstimate } from './snow/snowController';
 
 const RAD = Math.PI / 180;
 export function enableContextMenu(
@@ -21,6 +22,7 @@ export function enableContextMenu(
   onWeather: (spot: { key: string; name: string; at: [number, number] }) => void = () => {},
   bulletinSummaryAt: (lng: number, lat: number) => Promise<string | null> = async () => null,
   geologyHtmlAt: (lng: number, lat: number, signal: AbortSignal) => Promise<string | null> = async () => null,
+  estimatedSnowAt: (lng: number, lat: number) => Promise<SnowPointEstimate | null> = async () => null,
 ): void {
   let here: { lng: number; lat: number; height: number | null } | null = null;
   let request = 0;
@@ -113,6 +115,7 @@ export function enableContextMenu(
           `<button type="button" class="context-weather-pill" data-context="weather" data-field="weather-pill" title="Open full meteo forecast">🌤️ Forecast ↗</button></div>` +
           `<table><tr><td class="muted">Height</td><td data-field="height">…</td></tr>` +
           `<tr data-field="snow-row" hidden><td class="muted">Snow</td><td data-field="snow"></td></tr>` +
+          `<tr data-field="est-snow-row" hidden><td class="muted">Est. snow</td><td data-field="est-snow"></td></tr>` +
           `<tr><td class="muted">WGS84</td><td>${lat.toFixed(5)}, ${lng.toFixed(5)}</td></tr>${swiss}` +
           `<tr data-field="peak-row" hidden><td class="muted">Near</td><td data-field="peak"></td></tr></table>` +
           `<div class="context-avy" data-field="avalanche" hidden></div>` +
@@ -171,6 +174,22 @@ export function enableContextMenu(
       });
 
     // Avalanche bulletin overview (danger level, exposure/aspects, primary problem) with full details collapsed.
+    void estimatedSnowAt(lng, lat)
+      .then((est) => {
+        if (token !== request || !est) return;
+        const row = field('est-snow-row');
+        const cell = field('est-snow');
+        if (!row || !cell) return;
+        row.hidden = false;
+        const desc =
+          est.coveragePct < 8
+            ? `bare (${est.aspectLabel} ${est.slopeDeg}°)`
+            : `${est.coveragePct}% (~${est.depthCm} cm · ${est.aspectLabel} ${est.slopeDeg}°)`;
+        cell.textContent = desc;
+        cell.title = `Estimated snow (${est.sourceLabel})`;
+      })
+      .catch(() => {});
+
     void bulletinSummaryAt(lng, lat)
       .then((html) => {
         if (token !== request || !html) return;

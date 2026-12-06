@@ -1,0 +1,1033 @@
+// Real-time 2-Pass Concentric Dual-Ring WebGL2 Snow Renderer draped via MapLibre CanvasSource.
+//
+// Pass 1 (once per moveend / wind change, ~3 ms):
+//   Stitches 3×3 Mapterhorn Terrarium DEM tiles (1536×1536) and bakes zoom-invariant terrain
+//   features into a standard RGBA8 FBO (1024×1024, GL_LINEAR — 100% WebGL2 compatible):
+//     R: resolution-compensated Horn 3×3 slope angle / (pi/2)
+//     G: multi-scale TPI concavity (R1 = 35 m couloirs, R2 = 180 m bowls) mapped to [0, 1]
+//     B: 5-sun daylight insolation + horizon self-shadow melt anomaly mapped to [0, 1]
+//     A: Winstral Sx upwind wind shelter mapped to [0, 1]
+//
+// Pass 2 (60 fps / <1.5 ms on every slider drag):
+//   Unpacks Catmull-Rom bicubic DEM elevation, reads smooth features & optional live snow prior
+//   texture (SLF / SNOWGRID / Open-Meteo), evaluates SnowSlide cliff shedding + world-space fBm
+//   organic noise + dual-tone alpine lighting (synced with SunController), and blits to two 2D
+//   CanvasSources (Far horizon ring + dynamically viewport-cropped Near ring) below SLOT.snow.
+//
+// Coordinate invariant:
+//   - u_dem and u_feat both store north at v = 0, south at v = 1 (UNPACK_FLIP_Y_WEBGL = 0).
+//   - Pass 1 writes into featFbo with v_uv = a_pos * 0.5 + 0.5 (gl_Position.y = -1 -> v = 0).
+//   - Pass 2 writes into default WebGL canvas with v_uv = (a_pos.x*0.5+0.5, 0.5-a_pos.y*0.5)
+//     so top of canvas (copied top-down via 2D drawImage) is north (v = 0).
+import type * as maplibregl from 'maplibre-gl';
+import type { CanvasSource } from 'maplibre-gl';
+import {
+  DEM_GLOBAL_MAX_Z,
+  DEM_TILE_SIZE,
+  fetchDemBlock,
+  latToMercY,
+  lngToMercX,
+  mercXToLng,
+  mercYToLat,
+  type DemBlock,
+} from '../demCache';
+import { SLOT } from '../map';
+import { groundBounds } from '../viewport';
+import {
+  dayOfYearOf,
+  resolveWindDeg,
+  snowAmountToCurve,
+  snowPhysicsWeights,
+  solarArcVectors,
+  type EstimatedSnowState,
+} from './snowModel';
+
+const FAR_SOURCE_ID = 'est-snow-far';
+const FAR_LAYER_ID = 'est-snow-far';
+const NEAR_SOURCE_ID = 'est-snow-near';
+const NEAR_LAYER_ID = 'est-snow-near';
+
+const TILE = DEM_TILE_SIZE; // 512
+const ACROSS = 3;
+const DEM_SIZE = ACROSS * TILE; // 1536
+const FEAT_SIZE = 1024;
+const OUT_SIZE = 1024;
+const MIN_FAR_Z = 5;
+const MAX_NEAR_Z = 14;
+const RAD = Math.PI / 180;
+
+type Quad = [[number, number], [number, number], [number, number], [number, number]];
+
+export interface GpuPriorData {
+  width: number;
+  height: number;
+  /** RGBA8 buffer: R,G = depth in 0.1 cm (16-bit), B = (eleM + 500) / 6000, A = valid mask (0 or 255). */
+  rgba: Uint8Array;
+  /** Mercator bounds [mx0, my0, mxSpan, mySpan]. */
+  mercBounds: [number, number, number, number];
+}
+
+export interface SunLightSync {
+  enabled: boolean;
+  azimuthRad: number; // clockwise from north, 0 = N, pi = S
+  altitudeRad: number;
+}
+
+const PASS1_VERT = `#version 300 es
+in vec2 a_pos;
+out vec2 v_uv;
+void main() {
+  // FBO row 0 corresponds to gl_Position.y = -1 -> v_uv.y = 0 (north), matching u_dem.
+  v_uv = a_pos * 0.5 + 0.5;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}
+`;
+
+const PASS2_VERT = `#version 300 es
+in vec2 a_pos;
+out vec2 v_uv;
+void main() {
+  // Default canvas top row corresponds to gl_Position.y = +1 -> v_uv.y = 0 (north).
+  v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}
+`;
+
+const PASS1_FRAG = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_dem;
+uniform float u_mercY0;
+uniform float u_span;
+uniform vec4 u_sunVec[5];   // (dx east, dy south, dz up, weight)
+uniform vec2 u_windDir;     // unit upwind vector (+x east, +y south); (0,0) when off
+uniform float u_hasWind;
+
+const float CIRCUMFERENCE = 40075016.686;
+const float SIZE = ${DEM_SIZE}.0;
+const float TEXEL = 1.0 / SIZE;
+const float PI = 3.14159265;
+
+float decode(vec3 rgb) {
+  return (rgb.r * 256.0 + rgb.g + rgb.b / 256.0) * 255.0 - 32768.0;
+}
+
+float demAt(vec2 uv) {
+  return decode(texture(u_dem, clamp(uv, vec2(TEXEL * 0.5), vec2(1.0 - TEXEL * 0.5))).rgb);
+}
+
+void main() {
+  vec2 uv = v_uv;
+  float mercY = u_mercY0 + uv.y * u_span;
+  float metresPerUv = u_span * CIRCUMFERENCE / cosh(PI * (1.0 - 2.0 * mercY));
+  float cell = metresPerUv * TEXEL;
+
+  // 1. Horn 3x3 weighted Sobel gradient (robust against Terrarium quantization noise)
+  float zNW = demAt(uv + vec2(-TEXEL, -TEXEL));
+  float zN  = demAt(uv + vec2(0.0,    -TEXEL));
+  float zNE = demAt(uv + vec2( TEXEL, -TEXEL));
+  float zW  = demAt(uv + vec2(-TEXEL,  0.0));
+  float zC  = demAt(uv);
+  float zE  = demAt(uv + vec2( TEXEL,  0.0));
+  float zSW = demAt(uv + vec2(-TEXEL,  TEXEL));
+  float zS  = demAt(uv + vec2(0.0,     TEXEL));
+  float zSE = demAt(uv + vec2( TEXEL,  TEXEL));
+
+  // +x = east, +y = south
+  float gx = ((zNE + 2.0 * zE + zSE) - (zNW + 2.0 * zW + zSW)) / (8.0 * cell);
+  float gy = ((zSW + 2.0 * zS + zSE) - (zNW + 2.0 * zN + zNE)) / (8.0 * cell);
+  float grad = length(vec2(gx, gy));
+  float slopeRad = atan(grad);
+  vec3 normal = normalize(vec3(-gx, -gy, 1.0));
+
+  // Coarse DEMs underestimate steep cliff angles: gently compensate above 5 m/px
+  float resFactor = 1.0 + 0.10 * clamp(log2(max(cell, 1.0) / 5.0), 0.0, 2.5);
+  float effSlope = min(PI * 0.5, slopeRad * resFactor);
+
+  // 2. Multi-scale physical-radius TPI concavity (R1 = 35 m gullies/couloirs, R2 = 180 m bowls/cirques)
+  float r1 = max(2.0 * TEXEL, 35.0 / metresPerUv);
+  float sum1 = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * (PI * 0.25);
+    sum1 += demAt(uv + vec2(cos(a), sin(a)) * r1);
+  }
+  float tpi1 = zC - sum1 * 0.125;
+
+  float r2 = max(4.0 * TEXEL, 180.0 / metresPerUv);
+  float sum2 = 0.0;
+  for (int i = 0; i < 12; i++) {
+    float a = float(i) * (PI / 6.0) + 0.13;
+    sum2 += demAt(uv + vec2(cos(a), sin(a)) * r2);
+  }
+  float tpi2 = zC - sum2 / 12.0;
+
+  // Positive C = concave gully/bowl (retains snow), negative C = convex ridge/rib (scoured)
+  float c1 = tanh(-tpi1 / max(4.2, 0.12 * (r1 * metresPerUv)));
+  float c2 = tanh(-tpi2 / max(18.0, 0.10 * (r2 * metresPerUv)));
+  float concavity = clamp(0.65 * c1 + 0.35 * c2, -1.0, 1.0);
+
+  // 3. Integrated 5-sun daylight insolation with short-range horizon self-shadowing
+  float directSum = 0.0;
+  float flatSum = 0.0;
+  float meanSz = 0.0;
+  for (int k = 0; k < 5; k++) {
+    vec4 sv = u_sunVec[k];
+    vec3 s = sv.xyz;
+    float w = sv.w;
+    float ndotl = max(0.0, dot(normal, s));
+    float shadow = 0.0;
+    if (ndotl > 0.01) {
+      vec2 horizDir = normalize(s.xy + vec2(1e-5));
+      float tanAlt = s.z / max(0.08, length(s.xy));
+      // 14 exponential steps up to ~2.8 km for terrain ridge shadowing
+      float dM = max(cell * 2.5, 35.0);
+      for (int st = 0; st < 14; st++) {
+        vec2 p = uv + horizDir * (dM / metresPerUv);
+        if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0) break;
+        float h = demAt(p);
+        float rayH = zC + dM * tanAlt;
+        if (h > rayH) {
+          shadow = max(shadow, clamp((h - rayH) / (0.04 * dM + 10.0), 0.0, 1.0));
+          if (shadow > 0.96) break;
+        }
+        dM *= 1.38;
+      }
+    }
+    directSum += w * ndotl * (1.0 - shadow);
+    flatSum += w * max(0.06, s.z);
+    meanSz += w * s.z;
+  }
+  float skyView = cos(slopeRad * 0.5) * cos(slopeRad * 0.5) * (1.0 - 0.22 * max(0.0, concavity));
+  float insolation = (0.80 * directSum + 0.20 * skyView * meanSz) / max(0.10, flatSum);
+  float solarAnomaly = clamp(insolation - 1.0, -1.0, 1.0);
+
+  // 4. Winstral Sx upwind shelter index along prevailing wind direction
+  float windShelter = 0.0;
+  if (u_hasWind > 0.5) {
+    float maxAngle = -0.6;
+    float dists[6] = float[6](25.0, 50.0, 90.0, 140.0, 210.0, 300.0);
+    for (int i = 0; i < 6; i++) {
+      float dm = max(cell * 1.5, dists[i]);
+      vec2 p = uv + u_windDir * (dm / metresPerUv);
+      if (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0) {
+        float ang = atan((demAt(p) - zC) / dm);
+        maxAngle = max(maxAngle, ang);
+      }
+    }
+    windShelter = clamp(tanh(maxAngle / 0.25), -1.0, 1.0);
+  }
+
+  fragColor = vec4(
+    clamp(effSlope / (PI * 0.5), 0.0, 1.0),
+    0.5 + 0.5 * concavity,
+    0.5 + 0.5 * solarAnomaly,
+    0.5 + 0.5 * windShelter
+  );
+}
+`;
+
+const PASS2_FRAG = `#version 300 es
+precision highp float;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_dem;
+uniform sampler2D u_feat;
+uniform sampler2D u_prior;
+
+uniform vec2 u_subOffset;    // sub-window inside 3x3 block (0,0 for Far; cropped viewport for Near)
+uniform vec2 u_subScale;
+uniform vec2 u_blockMerc0;   // block NW corner in Mercator [0..1]
+uniform float u_blockSpan;   // block width in Mercator [0..1]
+uniform float u_featherEdge; // >0 on Near ring to blend seamlessly into Far ring
+
+uniform float u_snowlineM;
+uniform float u_gradientCm;
+uniform float u_baseBoostCm;
+uniform float u_halfCoverCm;
+uniform float u_maxAlpha;
+uniform float u_cliffAngleDeg;
+uniform float u_solarOffsetM;
+uniform float u_curvOffsetM;
+uniform float u_windOffsetM;
+uniform float u_styleDepth;  // 0 = realistic, 1 = depth tint
+uniform float u_opacity;
+
+uniform float u_hasPrior;
+uniform vec4 u_priorBounds;  // (mx0, my0, mxSpan, mySpan)
+uniform float u_liveAdjFactor;
+uniform float u_liveShiftM;
+
+uniform vec3 u_lightDir;     // (+x east, +y south, +z up)
+uniform float u_shadeStrength; // higher when Sunlight is OFF, lower when SunController casts shadows
+
+const float CIRCUMFERENCE = 40075016.686;
+const float SIZE = ${DEM_SIZE}.0;
+const float TEXEL = 1.0 / SIZE;
+const float PI = 3.14159265;
+
+float decode(vec3 rgb) {
+  return (rgb.r * 256.0 + rgb.g + rgb.b / 256.0) * 255.0 - 32768.0;
+}
+
+float demTexel(vec2 ij) {
+  vec2 uv = clamp((ij + 0.5) * TEXEL, vec2(TEXEL * 0.5), vec2(1.0 - TEXEL * 0.5));
+  return decode(texture(u_dem, uv).rgb);
+}
+
+// Catmull-Rom cubic interpolation of unpacked Terrarium heights: smooth contours even at z17–19.
+float cubic4(float p0, float p1, float p2, float p3, float t) {
+  float t2 = t * t;
+  float t3 = t2 * t;
+  return 0.5 * (
+    (2.0 * p1) +
+    (-p0 + p2) * t +
+    (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
+    (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+  );
+}
+
+float heightBicubic(vec2 uv) {
+  vec2 p = uv * SIZE - 0.5;
+  vec2 i0 = floor(p);
+  vec2 f = p - i0;
+  float r0 = cubic4(demTexel(i0 + vec2(-1.0, -1.0)), demTexel(i0 + vec2(0.0, -1.0)), demTexel(i0 + vec2(1.0, -1.0)), demTexel(i0 + vec2(2.0, -1.0)), f.x);
+  float r1 = cubic4(demTexel(i0 + vec2(-1.0,  0.0)), demTexel(i0 + vec2(0.0,  0.0)), demTexel(i0 + vec2(1.0,  0.0)), demTexel(i0 + vec2(2.0,  0.0)), f.x);
+  float r2 = cubic4(demTexel(i0 + vec2(-1.0,  1.0)), demTexel(i0 + vec2(0.0,  1.0)), demTexel(i0 + vec2(1.0,  1.0)), demTexel(i0 + vec2(2.0,  1.0)), f.x);
+  float r3 = cubic4(demTexel(i0 + vec2(-1.0,  2.0)), demTexel(i0 + vec2(0.0,  2.0)), demTexel(i0 + vec2(1.0,  2.0)), demTexel(i0 + vec2(2.0,  2.0)), f.x);
+  return cubic4(r0, r1, r2, r3, f.y);
+}
+
+// Fast continuous world-space value noise (100% seamless across Near/Far blocks & zoom levels)
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float amp = 0.55;
+  for (int i = 0; i < 3; i++) {
+    v += amp * (vnoise(p) * 2.0 - 1.0);
+    p = p * 2.03 + vec2(17.1, 31.7);
+    amp *= 0.48;
+  }
+  return v;
+}
+
+vec3 depthRamp(float cm) {
+  vec3 c0 = vec3(0.84, 0.94, 0.99); // <20 cm pale ice
+  vec3 c1 = vec3(0.56, 0.81, 0.96); // 20-80 cm light glacier blue
+  vec3 c2 = vec3(0.24, 0.58, 0.89); // 80-150 cm alpine blue
+  vec3 c3 = vec3(0.11, 0.30, 0.68); // >150 cm deep cobalt
+  if (cm < 25.0) return mix(c0, c1, clamp(cm / 25.0, 0.0, 1.0));
+  if (cm < 85.0) return mix(c1, c2, clamp((cm - 25.0) / 60.0, 0.0, 1.0));
+  return mix(c2, c3, clamp((cm - 85.0) / 115.0, 0.0, 1.0));
+}
+
+void main() {
+  vec2 buv = u_subOffset + v_uv * u_subScale;
+  vec2 merc = u_blockMerc0 + buv * u_blockSpan;
+  float metresPerUv = u_blockSpan * CIRCUMFERENCE / cosh(PI * (1.0 - 2.0 * merc.y));
+  float cell = metresPerUv * TEXEL;
+
+  // Smooth elevation & crisp local normal from Catmull-Rom DEM
+  float z = heightBicubic(buv);
+  float hE = heightBicubic(buv + vec2(TEXEL, 0.0));
+  float hW = heightBicubic(buv - vec2(TEXEL, 0.0));
+  float hS = heightBicubic(buv + vec2(0.0, TEXEL));
+  float hN = heightBicubic(buv - vec2(0.0, TEXEL));
+  float dzdx = (hE - hW) / (2.0 * cell);
+  float dzdy = (hS - hN) / (2.0 * cell);
+  vec3 normal = normalize(vec3(-dzdx, -dzdy, 1.0));
+
+  // Hardware-interpolated Pass 1 terrain features
+  vec4 feat = texture(u_feat, buv);
+  float slopeDeg = feat.r * 90.0;
+  float concavity = feat.g * 2.0 - 1.0;
+  float solarAnomaly = feat.b * 2.0 - 1.0;
+  float windShelter = feat.a * 2.0 - 1.0;
+
+  // Continuous world-space coordinates in ~metres (wrapped cleanly to preserve float precision)
+  vec2 worldCell = fract(merc * 4096.0) * 9783.94;
+  float nMacro = fbm(worldCell / 85.0);
+  float nMicro = fbm(worldCell / 14.0);
+
+  // Topographic snowline shift (m)
+  float topoShiftM = u_solarOffsetM * solarAnomaly - u_curvOffsetM * concavity - u_windOffsetM * windShelter;
+
+  // Potential snow depth (cm): Live prior downscaling OR manual snowline curve
+  float potentialCm = u_baseBoostCm + u_gradientCm * ((z - (u_snowlineM + topoShiftM)) / 100.0);
+  float halfCover = u_halfCoverCm;
+  float maxA = u_maxAlpha;
+
+  if (u_hasPrior > 0.5) {
+    vec2 puv = (merc - u_priorBounds.xy) / u_priorBounds.zw;
+    if (puv.x >= 0.0 && puv.x <= 1.0 && puv.y >= 0.0 && puv.y <= 1.0) {
+      vec4 pr = texture(u_prior, puv);
+      if (pr.a > 0.15) {
+        float priorCm = (pr.r * 256.0 + pr.g) * 255.0 * 0.1;
+        float priorEleM = pr.b * 6000.0 - 500.0;
+        float downscaled = priorCm * u_liveAdjFactor + 15.0 * ((z - priorEleM - u_liveShiftM - topoShiftM) / 100.0);
+        float blend = smoothstep(0.15, 0.85, pr.a);
+        potentialCm = mix(potentialCm, downscaled, blend);
+        halfCover = mix(halfCover, 15.0, blend);
+        maxA = mix(maxA, 0.93, blend);
+      }
+    }
+  }
+
+  // Bernhardt & Schulz / Gruber cliff shedding modulated by concavity + snow depth
+  float depthBonus = clamp(potentialCm / 80.0, 0.0, 4.0);
+  float critSlope = u_cliffAngleDeg + 7.0 * concavity + depthBonus;
+  float retention = 1.0 - smoothstep(critSlope - 10.0, critSlope + 9.0, slopeDeg);
+
+  // Sparse micro-ledge snow streaks on rough >55° alpine faces (Sommer et al. 2015)
+  float ledgeMask = smoothstep(0.18, 0.65, nMicro + 0.45 * concavity) * smoothstep(35.0, 120.0, potentialCm);
+  float effRetention = clamp(retention + 0.18 * ledgeMask * (1.0 - retention), 0.0, 1.0);
+
+  float heldCm = max(0.0, potentialCm) * effRetention;
+
+  // Organic snowline & cliff-edge feathering via multi-octave world-space fBm
+  float patchJitter = (11.0 * nMacro + 4.5 * nMicro) * effRetention * smoothstep(-18.0, 28.0, potentialCm);
+  float finalCm = max(0.0, heldCm + patchJitter);
+
+  float coverage = 0.0;
+  if (finalCm > 0.05 && maxA > 0.0) {
+    coverage = maxA * (1.0 - exp(-pow(finalCm / max(4.0, halfCover), 1.35)));
+  }
+
+  // Dual-tone alpine snow shading so 3D form stays sculpted rather than flat white
+  float ndotl = smoothstep(0.05, 0.88, dot(normal, normalize(u_lightDir)));
+  float gullyAO = 1.0 - 0.11 * max(0.0, concavity);
+  float grain = 1.0 + 0.025 * nMicro;
+
+  vec3 sunlitSnow = vec3(0.975, 0.988, 1.0);
+  vec3 shadowSnow = vec3(0.67, 0.78, 0.90);
+  vec3 realisticCol = mix(
+    mix(vec3(0.91, 0.95, 0.99), sunlitSnow, 0.5),
+    mix(shadowSnow, sunlitSnow, ndotl),
+    u_shadeStrength
+  ) * gullyAO * grain;
+
+  vec3 depthCol = depthRamp(finalCm) * (0.82 + 0.22 * ndotl) * gullyAO;
+  vec3 rgb = mix(realisticCol, depthCol, u_styleDepth);
+
+  float alpha = coverage * u_opacity;
+
+  // Seamless edge feather on Near ring so it melts invisibly into the Far ring
+  if (u_featherEdge > 0.0) {
+    float edgeDist = min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y));
+    alpha *= smoothstep(0.0, u_featherEdge, edgeDist);
+  }
+
+  // Premultiplied alpha output for crisp MapLibre CanvasSource blending
+  fragColor = vec4(rgb * alpha, alpha);
+}
+`;
+
+interface RingState {
+  key: string;
+  block: DemBlock;
+  demTex: WebGLTexture;
+  featTex: WebGLTexture;
+  featFbo: WebGLFramebuffer;
+  windKey: string;
+  dayKey: number;
+  ready: boolean;
+}
+
+function blockForBounds(
+  view: { west: number; south: number; east: number; north: number },
+  minZ: number,
+  maxZ: number,
+): DemBlock {
+  const mx0 = lngToMercX(view.west);
+  const mx1 = lngToMercX(view.east);
+  const my0 = latToMercY(Math.min(85, view.north));
+  const my1 = latToMercY(Math.max(-85, view.south));
+  for (let z = maxZ; z > minZ; z--) {
+    const n = 2 ** z;
+    const x0 = Math.floor(mx0 * n);
+    const x1 = Math.floor(mx1 * n);
+    const y0 = Math.floor(my0 * n);
+    const y1 = Math.floor(my1 * n);
+    if (x1 - x0 >= ACROSS || y1 - y0 >= ACROSS) continue;
+    const lead = (first: number, last: number, middle: number) =>
+      last - first === 2 ? first : last === first ? first - 1 : middle * n - first < 1 ? first - 1 : first;
+    return {
+      z,
+      x: lead(x0, x1, (mx0 + mx1) / 2),
+      y: Math.max(0, Math.min(n - ACROSS, lead(y0, y1, (my0 + my1) / 2))),
+    };
+  }
+  const n = 2 ** minZ;
+  return {
+    z: minZ,
+    x: Math.floor(((mx0 + mx1) / 2) * n) - 1,
+    y: Math.max(0, Math.min(n - ACROSS, Math.floor(((my0 + my1) / 2) * n) - 1)),
+  };
+}
+
+function blockCorners(block: DemBlock): Quad {
+  const n = 2 ** block.z;
+  const west = mercXToLng(block.x / n);
+  const east = mercXToLng((block.x + ACROSS) / n);
+  const north = mercYToLat(block.y / n);
+  const south = mercYToLat((block.y + ACROSS) / n);
+  return [
+    [west, north],
+    [east, north],
+    [east, south],
+    [west, south],
+  ];
+}
+
+export class GpuSnow {
+  readonly supported: boolean;
+
+  private glCanvas: HTMLCanvasElement;
+  private farCanvas: HTMLCanvasElement;
+  private nearCanvas: HTMLCanvasElement;
+  private farCtx: CanvasRenderingContext2D;
+  private nearCtx: CanvasRenderingContext2D;
+  private demCanvas: HTMLCanvasElement;
+  private demCtx: CanvasRenderingContext2D;
+
+  private gl: WebGL2RenderingContext | null = null;
+  private vao: WebGLVertexArrayObject | null = null;
+  private pass1Prog: WebGLProgram | null = null;
+  private pass2Prog: WebGLProgram | null = null;
+  private u1: Record<string, WebGLUniformLocation | null> = {};
+  private u2: Record<string, WebGLUniformLocation | null> = {};
+
+  private farRing: RingState | null = null;
+  private nearRing: RingState | null = null;
+  private priorTex: WebGLTexture | null = null;
+  private priorBounds: [number, number, number, number] | null = null;
+
+  private mounted = false;
+  private visible = false;
+  private pauseHandler: (() => void) | null = null;
+  private updateToken = 0;
+
+  private lastState: EstimatedSnowState | null = null;
+  private autoWindDeg: number | null = null;
+  private sunSync: SunLightSync = { enabled: false, azimuthRad: 315 * RAD, altitudeRad: 38 * RAD };
+  private dayOfYear = dayOfYearOf();
+
+  constructor(private map: maplibregl.Map) {
+    this.glCanvas = document.createElement('canvas');
+    this.glCanvas.width = OUT_SIZE;
+    this.glCanvas.height = OUT_SIZE;
+
+    this.farCanvas = document.createElement('canvas');
+    this.farCanvas.width = OUT_SIZE;
+    this.farCanvas.height = OUT_SIZE;
+    this.farCtx = this.farCanvas.getContext('2d')!;
+
+    this.nearCanvas = document.createElement('canvas');
+    this.nearCanvas.width = OUT_SIZE;
+    this.nearCanvas.height = OUT_SIZE;
+    this.nearCtx = this.nearCanvas.getContext('2d')!;
+
+    this.demCanvas = document.createElement('canvas');
+    this.demCanvas.width = DEM_SIZE;
+    this.demCanvas.height = DEM_SIZE;
+    this.demCtx = this.demCanvas.getContext('2d')!;
+
+    const gl = this.glCanvas.getContext('webgl2', {
+      alpha: true,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: true,
+      antialias: false,
+    });
+    this.supported = Boolean(gl && this.initGl(gl));
+  }
+
+  private compileProgram(gl: WebGL2RenderingContext, vertSrc: string, fragSrc: string): WebGLProgram | null {
+    const compile = (type: number, src: string) => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        console.warn('[gpuSnow] shader compile error:', gl.getShaderInfoLog(sh));
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER, vertSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fragSrc);
+    if (!vs || !fs) return null;
+    const prog = gl.createProgram()!;
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      console.warn('[gpuSnow] program link error:', gl.getProgramInfoLog(prog));
+      return null;
+    }
+    return prog;
+  }
+
+  private makeRing(gl: WebGL2RenderingContext): RingState {
+    const demTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, demTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    const featTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, featTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, FEAT_SIZE, FEAT_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+
+    const featFbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, featFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, featTex, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    return { key: '', block: { z: 10, x: 0, y: 0 }, demTex, featTex, featFbo, windKey: '', dayKey: -1, ready: false };
+  }
+
+  private initGl(gl: WebGL2RenderingContext): boolean {
+    const p1 = this.compileProgram(gl, PASS1_VERT, PASS1_FRAG);
+    const p2 = this.compileProgram(gl, PASS2_VERT, PASS2_FRAG);
+    if (!p1 || !p2) return false;
+
+    this.gl = gl;
+    this.pass1Prog = p1;
+    this.pass2Prog = p2;
+
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    const buf = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(p1, 'a_pos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    this.vao = vao;
+
+    for (const name of ['u_dem', 'u_mercY0', 'u_span', 'u_sunVec', 'u_windDir', 'u_hasWind']) {
+      this.u1[name] = gl.getUniformLocation(p1, name);
+    }
+    for (const name of [
+      'u_dem',
+      'u_feat',
+      'u_prior',
+      'u_subOffset',
+      'u_subScale',
+      'u_blockMerc0',
+      'u_blockSpan',
+      'u_featherEdge',
+      'u_snowlineM',
+      'u_gradientCm',
+      'u_baseBoostCm',
+      'u_halfCoverCm',
+      'u_maxAlpha',
+      'u_cliffAngleDeg',
+      'u_solarOffsetM',
+      'u_curvOffsetM',
+      'u_windOffsetM',
+      'u_styleDepth',
+      'u_opacity',
+      'u_hasPrior',
+      'u_priorBounds',
+      'u_liveAdjFactor',
+      'u_liveShiftM',
+      'u_lightDir',
+      'u_shadeStrength',
+    ]) {
+      this.u2[name] = gl.getUniformLocation(p2, name);
+    }
+
+    this.farRing = this.makeRing(gl);
+    this.nearRing = this.makeRing(gl);
+
+    this.priorTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.priorTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+
+    return true;
+  }
+
+  setSunSync(sync: SunLightSync, date?: Date): void {
+    this.sunSync = sync;
+    if (date) this.dayOfYear = dayOfYearOf(date);
+    if (this.visible && this.lastState) this.render(this.lastState);
+  }
+
+  setPrior(prior: GpuPriorData | null, autoWindDeg: number | null): void {
+    this.autoWindDeg = autoWindDeg;
+    if (!this.gl || !this.priorTex) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.priorTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+    if (prior) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, prior.width, prior.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, prior.rgba);
+      this.priorBounds = prior.mercBounds;
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+      this.priorBounds = null;
+    }
+    if (this.visible && this.lastState) this.render(this.lastState);
+  }
+
+  setVisible(on: boolean): void {
+    if (!this.supported || this.visible === on) return;
+    this.visible = on;
+    for (const lid of [FAR_LAYER_ID, NEAR_LAYER_ID]) {
+      if (this.map.getLayer(lid)) this.map.setLayoutProperty(lid, 'visibility', on ? 'visible' : 'none');
+    }
+    if (!on) {
+      this.cancelPause();
+      (this.map.getSource(FAR_SOURCE_ID) as CanvasSource | undefined)?.pause();
+      (this.map.getSource(NEAR_SOURCE_ID) as CanvasSource | undefined)?.pause();
+    } else if (this.lastState) {
+      this.render(this.lastState);
+    }
+  }
+
+  private cancelPause(): void {
+    if (this.pauseHandler) {
+      this.map.off('render', this.pauseHandler);
+      this.pauseHandler = null;
+    }
+  }
+
+  private ensureLayers(farCoords: Quad, nearCoords: Quad): void {
+    if (this.mounted && this.map.getSource(FAR_SOURCE_ID) && this.map.getSource(NEAR_SOURCE_ID)) return;
+    this.mounted = true;
+    const before = this.map.getLayer(SLOT.snow) ? SLOT.snow : SLOT.overlay;
+    if (!this.map.getSource(FAR_SOURCE_ID)) {
+      this.map.addSource(FAR_SOURCE_ID, { type: 'canvas', canvas: this.farCanvas, coordinates: farCoords, animate: false });
+      this.map.addLayer(
+        {
+          id: FAR_LAYER_ID,
+          type: 'raster',
+          source: FAR_SOURCE_ID,
+          layout: { visibility: this.visible ? 'visible' : 'none' },
+          paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 },
+        },
+        before,
+      );
+    }
+    if (!this.map.getSource(NEAR_SOURCE_ID)) {
+      this.map.addSource(NEAR_SOURCE_ID, { type: 'canvas', canvas: this.nearCanvas, coordinates: nearCoords, animate: false });
+      this.map.addLayer(
+        {
+          id: NEAR_LAYER_ID,
+          type: 'raster',
+          source: NEAR_SOURCE_ID,
+          layout: { visibility: this.visible ? 'visible' : 'none' },
+          paint: { 'raster-opacity': 1, 'raster-fade-duration': 0 },
+        },
+        before,
+      );
+    }
+  }
+
+  private uploadDem(ring: RingState, loaded: { block: DemBlock; tiles: { col: number; row: number; bmp: ImageBitmap | null }[] }): void {
+    const gl = this.gl!;
+    const ctx = this.demCtx;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = 'rgb(128, 0, 0)'; // sea level fallback for out-of-bounds tiles
+    ctx.fillRect(0, 0, DEM_SIZE, DEM_SIZE);
+    for (const t of loaded.tiles) {
+      if (t.bmp && t.bmp.width) ctx.drawImage(t.bmp, t.col * TILE, t.row * TILE, TILE, TILE);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, ring.demTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.demCanvas);
+    ring.block = loaded.block;
+    ring.key = `${loaded.block.z}:${loaded.block.x}:${loaded.block.y}`;
+    ring.windKey = ''; // force Pass 1 bake
+    ring.ready = true;
+  }
+
+  private bakeFeatures(ring: RingState, state: EstimatedSnowState): void {
+    const gl = this.gl!;
+    if (!ring.ready || !this.pass1Prog) return;
+    const windDeg = resolveWindDeg(state.windDir, this.autoWindDeg);
+    const windKey = windDeg === null ? 'off' : String(Math.round(windDeg));
+    if (ring.windKey === windKey && ring.dayKey === this.dayOfYear) return;
+
+    const n = 2 ** ring.block.z;
+    const mercY0 = ring.block.y / n;
+    const span = ACROSS / n;
+    const centerLat = mercYToLat(mercY0 + span * 0.5);
+    const sunArc = solarArcVectors(centerLat, this.dayOfYear);
+    const sunArr = new Float32Array(20);
+    for (let i = 0; i < 5; i++) {
+      sunArr[i * 4 + 0] = sunArc[i].dx;
+      sunArr[i * 4 + 1] = sunArc[i].dy;
+      sunArr[i * 4 + 2] = sunArc[i].dz;
+      sunArr[i * 4 + 3] = sunArc[i].weight;
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ring.featFbo);
+    gl.viewport(0, 0, FEAT_SIZE, FEAT_SIZE);
+    gl.useProgram(this.pass1Prog);
+    gl.bindVertexArray(this.vao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, ring.demTex);
+
+    gl.uniform1i(this.u1.u_dem, 0);
+    gl.uniform1f(this.u1.u_mercY0, mercY0);
+    gl.uniform1f(this.u1.u_span, span);
+    gl.uniform4fv(this.u1.u_sunVec, sunArr);
+    if (windDeg !== null) {
+      // Meteorological wind direction = direction wind comes FROM (upwind vector: 0° = N -> (0, -1), 90° = E -> (+1, 0))
+      const r = windDeg * RAD;
+      gl.uniform2f(this.u1.u_windDir, Math.sin(r), -Math.cos(r));
+      gl.uniform1f(this.u1.u_hasWind, 1);
+    } else {
+      gl.uniform2f(this.u1.u_windDir, 0, 0);
+      gl.uniform1f(this.u1.u_hasWind, 0);
+    }
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    ring.windKey = windKey;
+    ring.dayKey = this.dayOfYear;
+  }
+
+  /** Computes the optimal dynamic viewport crop inside the Near block when zoomed into z15–z19 aerials. */
+  private nearSubWindow(block: DemBlock): { offset: [number, number]; scale: [number, number]; coords: Quad } {
+    const n = 2 ** block.z;
+    const bMx0 = block.x / n;
+    const bMy0 = block.y / n;
+    const bSpan = ACROSS / n;
+    const zoom = this.map.getZoom();
+
+    if (zoom <= block.z + 1.1) {
+      return { offset: [0, 0], scale: [1, 1], coords: blockCorners(block) };
+    }
+
+    // Crop to a ~2.2× padded foreground viewport clamped inside the 3×3 Near block
+    // so 1024×1024 achieves ~0.5–1.0 m/px crisp snow over 10 cm SWISSIMAGE.
+    const view = groundBounds(this.map, 45);
+    const vMx0 = lngToMercX(view.west);
+    const vMx1 = lngToMercX(view.east);
+    const vMy0 = latToMercY(Math.min(85, view.north));
+    const vMy1 = latToMercY(Math.max(-85, view.south));
+
+    const cx = (vMx0 + vMx1) * 0.5;
+    const cy = (vMy0 + vMy1) * 0.5;
+    const half = Math.max(Math.abs(vMx1 - vMx0), Math.abs(vMy1 - vMy0)) * 0.9;
+    const clampedHalf = Math.max(bSpan * 0.1, Math.min(bSpan * 0.5, half));
+
+    const mx0 = Math.max(bMx0, Math.min(bMx0 + bSpan - clampedHalf * 2, cx - clampedHalf));
+    const my0 = Math.max(bMy0, Math.min(bMy0 + bSpan - clampedHalf * 2, cy - clampedHalf));
+    const span = Math.min(bSpan, clampedHalf * 2);
+
+    const ox = (mx0 - bMx0) / bSpan;
+    const oy = (my0 - bMy0) / bSpan;
+    const sc = span / bSpan;
+    const west = mercXToLng(mx0);
+    const east = mercXToLng(mx0 + span);
+    const north = mercYToLat(my0);
+    const south = mercYToLat(my0 + span);
+    return {
+      offset: [ox, oy],
+      scale: [sc, sc],
+      coords: [
+        [west, north],
+        [east, north],
+        [east, south],
+        [west, south],
+      ],
+    };
+  }
+
+  /** Refresh DEM blocks for the current viewport and render immediately. */
+  async update(state: EstimatedSnowState): Promise<void> {
+    this.lastState = state;
+    if (!this.supported || !this.gl || !this.farRing || !this.nearRing) return;
+    const token = ++this.updateToken;
+
+    const farView = groundBounds(this.map, 70);
+    const nearView = groundBounds(this.map, 35);
+    const zoom = this.map.getZoom();
+
+    const desiredNearZ = Math.max(9, Math.min(MAX_NEAR_Z, Math.floor(zoom) - 1));
+    const desiredNear = blockForBounds(nearView, 8, desiredNearZ);
+    const desiredFar = blockForBounds(farView, MIN_FAR_Z, Math.min(DEM_GLOBAL_MAX_Z, Math.max(MIN_FAR_Z, desiredNear.z - 2)));
+
+    const farKey = `${desiredFar.z}:${desiredFar.x}:${desiredFar.y}`;
+    const nearKey = `${desiredNear.z}:${desiredNear.x}:${desiredNear.y}`;
+
+    const tasks: Promise<void>[] = [];
+    if (!this.farRing.ready || this.farRing.key !== farKey) {
+      tasks.push(
+        fetchDemBlock(desiredFar, ACROSS).then((loaded) => {
+          if (token !== this.updateToken || !this.farRing) return;
+          this.uploadDem(this.farRing, loaded);
+        }),
+      );
+    }
+    if (!this.nearRing.ready || this.nearRing.key !== nearKey) {
+      tasks.push(
+        fetchDemBlock(desiredNear, ACROSS).then((loaded) => {
+          if (token !== this.updateToken || !this.nearRing) return;
+          this.uploadDem(this.nearRing, loaded);
+        }),
+      );
+    }
+
+    if (tasks.length) await Promise.all(tasks);
+    if (token !== this.updateToken || !this.farRing.ready || !this.nearRing.ready) return;
+
+    this.render(state);
+  }
+
+  private renderRing(
+    ring: RingState,
+    targetCtx: CanvasRenderingContext2D,
+    state: EstimatedSnowState,
+    subOffset: [number, number],
+    subScale: [number, number],
+    featherEdge: number,
+  ): void {
+    const gl = this.gl!;
+    if (!ring.ready || !this.pass2Prog) return;
+    this.bakeFeatures(ring, state);
+
+    const n = 2 ** ring.block.z;
+    const bMx0 = ring.block.x / n;
+    const bMy0 = ring.block.y / n;
+    const bSpan = ACROSS / n;
+
+    const curve = snowAmountToCurve(
+      state.mode === 'live' ? Math.max(0, Math.min(100, 55 + state.liveAdjustPct * 0.5)) : state.amount,
+    );
+    const { solarOffsetM, curvOffsetM, windOffsetM } = snowPhysicsWeights(state);
+
+    // Light direction synced with SunController when active, else matching NW hillshade (315°, alt 38°)
+    const az = this.sunSync.enabled ? this.sunSync.azimuthRad : 315 * RAD;
+    const alt = this.sunSync.enabled ? Math.max(12 * RAD, this.sunSync.altitudeRad) : 38 * RAD;
+    const lx = Math.sin(az) * Math.cos(alt);
+    const ly = -Math.cos(az) * Math.cos(alt);
+    const lz = Math.sin(alt);
+    // Reduce self-shading contrast when SunController is active so SLOT.shadow doesn't double-darken snow
+    const shadeStrength = this.sunSync.enabled ? 0.28 : 0.68;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, OUT_SIZE, OUT_SIZE);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.useProgram(this.pass2Prog);
+    gl.bindVertexArray(this.vao);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, ring.demTex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, ring.featTex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.priorTex);
+
+    const u = this.u2;
+    gl.uniform1i(u.u_dem, 0);
+    gl.uniform1i(u.u_feat, 1);
+    gl.uniform1i(u.u_prior, 2);
+    gl.uniform2f(u.u_subOffset, subOffset[0], subOffset[1]);
+    gl.uniform2f(u.u_subScale, subScale[0], subScale[1]);
+    gl.uniform2f(u.u_blockMerc0, bMx0, bMy0);
+    gl.uniform1f(u.u_blockSpan, bSpan);
+    gl.uniform1f(u.u_featherEdge, featherEdge);
+
+    gl.uniform1f(u.u_snowlineM, state.mode === 'live' ? state.snowlineM + state.liveSnowlineShiftM : state.snowlineM);
+    gl.uniform1f(u.u_gradientCm, curve.gradientCmPer100m);
+    gl.uniform1f(u.u_baseBoostCm, curve.baseBoostCm);
+    gl.uniform1f(u.u_halfCoverCm, curve.halfCoverCm);
+    gl.uniform1f(u.u_maxAlpha, curve.maxAlpha);
+    gl.uniform1f(u.u_cliffAngleDeg, state.cliffAngleDeg);
+    gl.uniform1f(u.u_solarOffsetM, solarOffsetM);
+    gl.uniform1f(u.u_curvOffsetM, curvOffsetM);
+    gl.uniform1f(u.u_windOffsetM, windOffsetM);
+    gl.uniform1f(u.u_styleDepth, state.style === 'depth' ? 1 : 0);
+    gl.uniform1f(u.u_opacity, state.opacity);
+
+    const usePrior = state.mode === 'live' && this.priorBounds !== null;
+    gl.uniform1f(u.u_hasPrior, usePrior ? 1 : 0);
+    if (this.priorBounds) {
+      gl.uniform4f(u.u_priorBounds, this.priorBounds[0], this.priorBounds[1], this.priorBounds[2], this.priorBounds[3]);
+    } else {
+      gl.uniform4f(u.u_priorBounds, 0, 0, 1, 1);
+    }
+    gl.uniform1f(u.u_liveAdjFactor, Math.max(0, 1 + state.liveAdjustPct / 100));
+    gl.uniform1f(u.u_liveShiftM, state.liveSnowlineShiftM);
+
+    gl.uniform3f(u.u_lightDir, lx, ly, lz);
+    gl.uniform1f(u.u_shadeStrength, shadeStrength);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    targetCtx.clearRect(0, 0, OUT_SIZE, OUT_SIZE);
+    targetCtx.drawImage(this.glCanvas, 0, 0);
+  }
+
+  /** Fast 60 fps uniform-only re-render for slider drags (< 1.5 ms GPU). */
+  render(state: EstimatedSnowState): void {
+    this.lastState = state;
+    if (!this.supported || !this.gl || !this.farRing?.ready || !this.nearRing?.ready) return;
+
+    const farCoords = blockCorners(this.farRing.block);
+    const nearWin = this.nearSubWindow(this.nearRing.block);
+
+    this.renderRing(this.farRing, this.farCtx, state, [0, 0], [1, 1], 0);
+    this.renderRing(this.nearRing, this.nearCtx, state, nearWin.offset, nearWin.scale, 0.12);
+
+    this.ensureLayers(farCoords, nearWin.coords);
+    const farSrc = this.map.getSource(FAR_SOURCE_ID) as CanvasSource | undefined;
+    const nearSrc = this.map.getSource(NEAR_SOURCE_ID) as CanvasSource | undefined;
+    farSrc?.setCoordinates(farCoords);
+    nearSrc?.setCoordinates(nearWin.coords);
+
+    if (this.visible && farSrc && nearSrc) {
+      this.cancelPause();
+      farSrc.play();
+      nearSrc.play();
+      const onRender = () => {
+        this.pauseHandler = null;
+        farSrc.pause();
+        nearSrc.pause();
+      };
+      this.pauseHandler = onRender;
+      this.map.once('render', onRender);
+      this.map.triggerRepaint();
+    }
+  }
+}

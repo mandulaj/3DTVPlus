@@ -23,9 +23,21 @@ import { CustomLayers } from './layers/customLayers';
 import { LayerManager } from './layers/manager';
 import { ConditionsRegistry, RoutableNetworkRegistry } from './layers/registries';
 import { SlfLayers } from './layers/slf';
+import { SnowgridLayer } from './layers/snowgrid';
+import { SnowController } from './snow/snowController';
 import { SunController } from './sun/sun';
 import { Panel } from './ui/panel';
-import { formatSlfHash, formatTerrainHash, parseSlfHash, parseTerrainHash } from './urlState';
+import { QuickLayersControl } from './ui/quickLayers';
+import {
+  formatEstSnowHash,
+  formatSlfHash,
+  formatSnowgridHash,
+  formatTerrainHash,
+  parseEstSnowHash,
+  parseSlfHash,
+  parseSnowgridHash,
+  parseTerrainHash,
+} from './urlState';
 import { SunControls } from './ui/sunControls';
 import { h, info, toast } from './ui/dom';
 import { unofficial } from './unofficial';
@@ -108,6 +120,10 @@ slf.onError = toast;
 const hash = readHash();
 const slfState = parseSlfHash(hash.get('slf'));
 const terrain = parseTerrainHash(hash.get('terrain'));
+const initEstSnow = parseEstSnowHash(hash.get('es'));
+const initSnowgrid = parseSnowgridHash(hash.get('sg'));
+let snowController: SnowController | null = null;
+let snowgridLayer: SnowgridLayer | null = null;
 
 const sunTime = hash.get('sun') ? new Date(hash.get('sun')!) : null;
 if (sunTime && !Number.isNaN(sunTime.getTime())) sun.time = sunTime;
@@ -133,6 +149,8 @@ function saveState(): void {
       // route filters: "ski_tour:1~2~~1500,c2c:~3~~"
       rf: [...[...sac.filters].map(([id, filter]) => `${id}:${encodeFilter(filter)}`), ...[...routeSources].filter(([, source]) => source.filter).map(([id, source]) => `${id}:${encodeFilter(source.filter!)}`)].join(',') || null,
       terrain: formatTerrainHash(terrain),
+      es: snowController ? formatEstSnowHash(snowController.state) : null,
+      sg: snowgridLayer ? formatSnowgridHash(snowgridLayer.product, snowgridLayer.date) : null,
       // local wall-clock time, so a shared link shows the same hour on the slider
       sun: sun.enabled ? `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:${pad(t.getMinutes())}` : null,
     });
@@ -290,7 +308,14 @@ map.once('load', async () => {
   panel.onMeteoHour = (hr) => meteo.setHourOffset(hr);
   panel.onMeteoOpacity = (op) => meteo.setOpacity(op);
   const initMeteo = hash.get('meteo');
-  if (initMeteo === 'temperature_2m' || initMeteo === 'wind_speed_10m' || initMeteo === 'precipitation' || initMeteo === 'cloud_cover') {
+  if (
+    initMeteo === 'temperature_2m' ||
+    initMeteo === 'wind_speed_10m' ||
+    initMeteo === 'precipitation' ||
+    initMeteo === 'snow_depth' ||
+    initMeteo === 'freezing_level_height' ||
+    initMeteo === 'cloud_cover'
+  ) {
     panel.syncMeteoVar(initMeteo);
     meteo.setVariable(initMeteo);
   }
@@ -434,10 +459,51 @@ map.once('load', async () => {
     return true;
   });
   tracks.onView = (id, name, coords, recorded) => planner.view(name, coords, id, recorded);
+  const snow = (snowController = new SnowController(map, slf));
+  snow.onLegend = (key, legend) => panel.setLegend(key, legend);
+  snow.onError = toast;
+  snow.getWeatherDayOffset = () => (weather.enabled ? weather.day : 0);
+  const snowgrid = (snowgridLayer = new SnowgridLayer(map));
+  snowgrid.onLegend = (key, legend) => panel.setLegend(key, legend);
+  snowgrid.onError = toast;
+  snowgrid.onChange = () => {
+    panel.syncSnowgrid(snowgrid.product, snowgrid.date, snowgrid.opacity);
+    planner.refresh();
+    saveState();
+  };
+  conditionsRegistry.register({
+    id: 'snowgrid',
+    snowSampler: () => snowgrid.snowSampler(),
+  });
+  panel.onSnowgridChange = (product, date, opacity) => {
+    void snowgrid.setProduct(product, date, opacity);
+  };
+  panel.onSnowgridOpacity = (opacity) => snowgrid.setOpacity(opacity);
+
+  const quickLayers = new QuickLayersControl(map, layers, snow, {
+    onOverlayToggled: (id) => panel.syncOverlay(id),
+    onOverlayOpacity: (id) => panel.syncOverlay(id),
+    onSnowPatch: (patch) => snow.setState(patch),
+  });
+  snow.onChange = () => {
+    panel.syncEstSnow(snow.state, snow.liveSummary, snow.liveBusy);
+    quickLayers.sync();
+    saveState();
+  };
+  snow.onLiveUpdate = () => {
+    panel.syncEstSnow(snow.state, snow.liveSummary, snow.liveBusy);
+    quickLayers.sync();
+  };
+  panel.onEstSnowChange = (patch, opts) => snow.setState(patch, opts);
+  panel.onEstSnowRefresh = () => void snow.refreshLive();
+
   slf.onSnowChange = () => planner.refresh();
   slf.onBulletinChange = () => planner.refresh();
   eaws.onChange = () => planner.refresh();
-  onSunChange = () => planner.refresh();
+  onSunChange = () => {
+    snow.syncSun(sun.enabled, sun.time);
+    planner.refresh();
+  };
   enableContextMenu(
     map,
     slf.popup,
@@ -452,6 +518,7 @@ map.once('load', async () => {
       const info = await geologyAt(lng, lat, { ch, global }, map.getZoom(), signal);
       return info ? formatGeologyHtml(info) : null;
     },
+    (lng, lat) => snow.estimateAt(lng, lat),
   );
   enableSearch(map);
   enableHelp(map);
@@ -552,6 +619,10 @@ map.once('load', async () => {
     reports.setEnabled(true);
   }
   if (hash.get('sun')) sunControls.setEnabled(true);
+  snow.syncSun(sun.enabled, sun.time);
+  if (initEstSnow.enabled) snow.setState(initEstSnow, { notify: true });
+  else panel.syncEstSnow(snow.state, snow.liveSummary, snow.liveBusy);
+  if (initSnowgrid.product) void snowgrid.setProduct(initSnowgrid.product, initSnowgrid.date);
 
   const mapyLogo = h('a', { class: 'mapy-logo', href: 'https://mapy.com/', target: '_blank', rel: 'noopener', title: 'Map by Mapy.com' }, h('img', { src: 'https://api.mapy.com/img/api/logo.svg', alt: 'Mapy.com' }));
   mapyLogo.hidden = true;
@@ -616,9 +687,11 @@ map.once('load', async () => {
     showMapyLogo();
     panel.syncBase();
     syncOverlayLegends();
+    quickLayers.sync();
     saveState();
   };
   syncOverlayLegends();
+  quickLayers.sync();
   saveState();
 });
 

@@ -223,6 +223,10 @@ export interface TerrainPointSample {
   /** Optional live model prior at this point. */
   priorDepthCm?: number | null;
   priorElevationM?: number | null;
+  /** True for coarse NWP priors needing elevation downscaling; false for high-res observed rasters (SLF 250 m / SNOWGRID 1 km). */
+  priorUseEleDownscale?: boolean;
+  /** Snow depth lapse rate (cm per 100 m) for live prior downscaling & snowline shifts. */
+  priorLapseCmPer100m?: number;
 }
 
 export interface SnowEvaluation {
@@ -260,16 +264,23 @@ export function evaluateSnowCover(sample: TerrainPointSample, state: EstimatedSn
     Number.isFinite(sample.priorDepthCm);
 
   if (hasPrior) {
+    const useEle = sample.priorUseEleDownscale ?? true;
     const priorEle = sample.priorElevationM ?? sample.elevationM;
-    const gradient = 15; // cm per 100 m topographic lapse rate
+    const gradient = sample.priorLapseCmPer100m ?? (useEle ? 10 : 7);
     const adjFactor = Math.max(0, 1 + state.liveAdjustPct / 100);
+    const eleDeltaM = useEle ? sample.elevationM - priorEle : 0;
+    const topoWeight = useEle ? 1 : smoothstep(0.5, 12, sample.priorDepthCm!) * 0.45;
     const downscaled =
       sample.priorDepthCm! * adjFactor +
-      gradient * ((sample.elevationM - priorEle - state.liveSnowlineShiftM - topoShiftM) / 100);
+      gradient * ((eleDeltaM - state.liveSnowlineShiftM - topoShiftM * topoWeight) / 100);
     potentialDepthCm = downscaled;
-    effectiveSnowlineM = priorEle + state.liveSnowlineShiftM + topoShiftM - (sample.priorDepthCm! * adjFactor * 100) / gradient;
-    halfCoverCm = 15;
-    maxAlpha = 0.93;
+    effectiveSnowlineM =
+      (useEle ? priorEle : sample.elevationM) +
+      state.liveSnowlineShiftM +
+      topoShiftM * topoWeight -
+      (sample.priorDepthCm! * adjFactor * 100) / gradient;
+    halfCoverCm = 10;
+    maxAlpha = 0.94;
   } else {
     const curve = snowAmountToCurve(state.mode === 'live' ? Math.max(0, Math.min(100, 55 + state.liveAdjustPct * 0.5)) : state.amount);
     const baseLine = state.mode === 'live' ? state.snowlineM + state.liveSnowlineShiftM : state.snowlineM;

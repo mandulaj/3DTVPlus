@@ -65,6 +65,10 @@ export interface GpuPriorData {
   rgba: Uint8Array;
   /** Mercator bounds [mx0, my0, mxSpan, mySpan]. */
   mercBounds: [number, number, number, number];
+  /** True for coarse NWP grids needing elevation downscaling; false for high-res observed rasters (SLF 250 m / SNOWGRID 1 km). */
+  useEleDownscale?: boolean;
+  /** Snow depth lapse rate (cm per 100 m) for vertical downscaling and snowline/micro-topo shifts. */
+  lapseCmPer100m?: number;
 }
 
 export interface SunLightSync {
@@ -262,6 +266,8 @@ uniform float u_opacity;
 
 uniform float u_hasPrior;
 uniform vec4 u_priorBounds;  // (mx0, my0, mxSpan, mySpan)
+uniform float u_priorEleWeight; // 1.0 for coarse NWP downscaling, 0.0 for high-res SLF/SNOWGRID rasters
+uniform float u_priorLapseCm;   // snow depth lapse rate (cm per 100 m)
 uniform float u_liveAdjFactor;
 uniform float u_liveShiftM;
 
@@ -463,7 +469,13 @@ void main() {
       if (pr.z > 0.15) {
         float priorCm = pr.x;
         float priorEleM = pr.y;
-        float downscaled = priorCm * u_liveAdjFactor + 15.0 * ((z - priorEleM - u_liveShiftM - topoShiftM) / 100.0);
+        float eleDeltaM = (z - priorEleM) * u_priorEleWeight;
+        // High-res observed rasters (SLF 250 m / SNOWGRID 1 km) already resolve valleys & elevation:
+        // trust measured depth directly and apply gentle micro-topo contrast (zeroed out on bare 0 cm ground).
+        float topoWeight = u_priorEleWeight > 0.5 ? 1.0 : smoothstep(0.5, 12.0, priorCm) * 0.45;
+        float downscaled =
+          priorCm * u_liveAdjFactor +
+          u_priorLapseCm * ((eleDeltaM - u_liveShiftM - topoShiftM * topoWeight) / 100.0);
         float blend = smoothstep(0.15, 0.85, pr.z);
         potentialCm = mix(potentialCm, downscaled, blend);
         halfCover = mix(halfCover, 10.0, blend);
@@ -615,6 +627,8 @@ export class GpuSnow {
   private nearRing: RingState | null = null;
   private priorTex: WebGLTexture | null = null;
   private priorBounds: [number, number, number, number] | null = null;
+  private priorEleWeight = 1;
+  private priorLapseCm = 10;
 
   private mounted = false;
   private visible = false;
@@ -755,6 +769,8 @@ export class GpuSnow {
       'u_opacity',
       'u_hasPrior',
       'u_priorBounds',
+      'u_priorEleWeight',
+      'u_priorLapseCm',
       'u_liveAdjFactor',
       'u_liveShiftM',
       'u_lightDir',
@@ -794,9 +810,13 @@ export class GpuSnow {
     if (prior) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, prior.width, prior.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, prior.rgba);
       this.priorBounds = prior.mercBounds;
+      this.priorEleWeight = prior.useEleDownscale === false ? 0 : 1;
+      this.priorLapseCm = prior.lapseCmPer100m ?? (prior.useEleDownscale === false ? 7 : 10);
     } else {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
       this.priorBounds = null;
+      this.priorEleWeight = 1;
+      this.priorLapseCm = 10;
     }
     if (this.visible && this.lastState) this.render(this.lastState);
   }
@@ -1109,6 +1129,8 @@ export class GpuSnow {
     } else {
       gl.uniform4f(u.u_priorBounds, 0, 0, 1, 1);
     }
+    gl.uniform1f(u.u_priorEleWeight, this.priorEleWeight);
+    gl.uniform1f(u.u_priorLapseCm, this.priorLapseCm);
     gl.uniform1f(u.u_liveAdjFactor, Math.max(0, 1 + state.liveAdjustPct / 100));
     gl.uniform1f(u.u_liveShiftM, state.liveSnowlineShiftM);
 

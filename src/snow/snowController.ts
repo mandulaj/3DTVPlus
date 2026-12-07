@@ -236,6 +236,8 @@ export class SnowController {
           windShelter: 0,
           priorDepthCm: priorHit?.depthCm ?? null,
           priorElevationM: priorHit?.refEleM ?? null,
+          priorUseEleDownscale: priorHit?.useEleDownscale,
+          priorLapseCmPer100m: priorHit?.lapseCmPer100m,
         },
         this.state,
       );

@@ -23,6 +23,16 @@ export interface SnowSampler {
   at(lng: number, lat: number): { value: number; colour: string } | null;
 }
 
+export interface SlfSnowDepthGrid {
+  bytes: Uint8Array;
+  mask: Uint8Array;
+  width: number;
+  height: number;
+  extent: number[];
+  first: number;
+  last: number;
+}
+
 /** Reads the avalanche bulletin shown on the map at single points (for the route profile). */
 export interface DangerSampler {
   /** Danger level of the bulletin region at a point; null outside the bulletin area or without a rating. */
@@ -226,10 +236,19 @@ export class SlfLayers {
   private snowShown = false;
   private snowGrid: { bytes: Uint8Array; mask: Uint8Array; width: number; height: number; extent: number[]; scale: ColorScale; name: string } | null = null;
 
-  /** Ensure the SLF snow depth grid (`HS1D-v2`) is available as a SnowSampler without mounting the raster overlay. */
-  async ensureSnowDepthSampler(): Promise<SnowSampler | null> {
+  /** Ensure the raw SLF snow depth raster (`HS1D-v2`, ~250 m Web Mercator) is loaded and decoded. */
+  async ensureSnowDepthGrid(): Promise<SlfSnowDepthGrid | null> {
     if (this.snowGrid && this.snowGrid.scale.unit === 'cm' && this.snowGrid.name === SNOW_PRODUCTS.hs.name) {
-      return this.snowSampler();
+      const g = this.snowGrid;
+      return {
+        bytes: g.bytes,
+        mask: g.mask,
+        width: g.width,
+        height: g.height,
+        extent: g.extent,
+        first: g.scale.steps[0].start,
+        last: g.scale.steps[g.scale.steps.length - 1].start,
+      };
     }
     const spec = SNOW_PRODUCTS.hs;
     try {
@@ -244,28 +263,46 @@ export class SlfLayers {
       if (!this.snowShown) {
         this.snowGrid = { bytes, mask, width, height, extent, scale, name: spec.name };
       }
-      const first = scale.steps[0].start;
-      const last = scale.steps[scale.steps.length - 1].start;
-      const [minX, minY, maxX, maxY] = extent;
       return {
-        name: spec.name,
-        unit: scale.unit,
-        shown: this.snowShown,
-        at: (lng, lat) => {
-          const x = (lng * Math.PI * R) / 180;
-          const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * R;
-          const column = Math.floor(((x - minX) / (maxX - minX)) * width);
-          const row = Math.floor(((maxY - y) / (maxY - minY)) * height);
-          if (column < 0 || row < 0 || column >= width || row >= height || mask[row * width + column] === 0) return null;
-          const value = first + (bytes[row * width + column] / 255) * (last - first);
-          let step = scale.steps[0];
-          for (const candidate of scale.steps) if (value >= candidate.start - 1e-6) step = candidate;
-          return { value, colour: step.color };
-        },
+        bytes,
+        mask,
+        width,
+        height,
+        extent,
+        first: scale.steps[0].start,
+        last: scale.steps[scale.steps.length - 1].start,
       };
     } catch {
       return null;
     }
+  }
+
+  /** Ensure the SLF snow depth grid (`HS1D-v2`) is available as a SnowSampler without mounting the raster overlay. */
+  async ensureSnowDepthSampler(): Promise<SnowSampler | null> {
+    if (this.snowGrid && this.snowGrid.scale.unit === 'cm' && this.snowGrid.name === SNOW_PRODUCTS.hs.name) {
+      return this.snowSampler();
+    }
+    const grid = await this.ensureSnowDepthGrid();
+    if (!grid) return null;
+    if (this.snowGrid && this.snowGrid.scale.unit === 'cm' && this.snowGrid.name === SNOW_PRODUCTS.hs.name) {
+      return this.snowSampler();
+    }
+    const [minX, minY, maxX, maxY] = grid.extent;
+    return {
+      name: SNOW_PRODUCTS.hs.name,
+      unit: 'cm',
+      shown: this.snowShown,
+      at: (lng, lat) => {
+        const x = (lng * Math.PI * R) / 180;
+        const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * R;
+        const column = Math.floor(((x - minX) / (maxX - minX)) * grid.width);
+        const row = Math.floor(((maxY - y) / (maxY - minY)) * grid.height);
+        if (column < 0 || row < 0 || column >= grid.width || row >= grid.height || grid.mask[row * grid.width + column] === 0) return null;
+        const byte = grid.bytes[row * grid.width + column];
+        const value = byte === 0 ? 0 : grid.first + (byte / 255) * (grid.last - grid.first);
+        return { value, colour: '#ffffff' };
+      },
+    };
   }
 
   /** The snow map on screen as numbers, or null if none is shown. */
@@ -276,6 +313,7 @@ export class SlfLayers {
     const [minX, minY, maxX, maxY] = grid.extent;
     const first = scale.steps[0].start;
     const last = scale.steps[scale.steps.length - 1].start;
+    const isDepth = scale.unit === 'cm';
     return {
       name: grid.name,
       unit: scale.unit,
@@ -286,7 +324,8 @@ export class SlfLayers {
         const column = Math.floor(((x - minX) / (maxX - minX)) * width);
         const row = Math.floor(((maxY - y) / (maxY - minY)) * height);
         if (column < 0 || row < 0 || column >= width || row >= height || mask[row * width + column] === 0) return null;
-        const value = first + (bytes[row * width + column] / 255) * (last - first);
+        const byte = bytes[row * width + column];
+        const value = isDepth && byte === 0 ? 0 : first + (byte / 255) * (last - first);
         let step = scale.steps[0];
         for (const candidate of scale.steps) if (value >= candidate.start - 1e-6) step = candidate;
         return { value, colour: step.color };

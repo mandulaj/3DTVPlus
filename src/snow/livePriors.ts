@@ -1,6 +1,6 @@
 // Live snow model & weather prior fetcher for Estimated Snow's GPU topographic downscaling.
 // Supports SLF (CH), GeoSphere Austria SNOWGRID + 1 km NWP (AT/Alps), and Open-Meteo (Global + 1–2 km Alpine ICON).
-import { latToMercY, lngToMercX } from '../demCache';
+import { latToMercY, lngToMercX, mercXToLng, mercYToLat } from '../demCache';
 import { elevations } from '../elevation';
 import { inSwitzerland, intersectsViewport, REGION } from '../layers/regions';
 import type { SlfLayers } from '../layers/slf';
@@ -12,6 +12,14 @@ import type { SnowLiveSource } from './snowModel';
 const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
 const GEOSPHERE_NWP = 'https://dataset.api.hub.geosphere.at/v1/grid/forecast/nwp-v2-1h-1km';
 const CACHE_TTL_MS = 15 * 60_000;
+const HALF_CIRC = Math.PI * 6378137;
+
+export interface LiveSnowSample {
+  depthCm: number;
+  refEleM: number | null;
+  useEleDownscale: boolean;
+  lapseCmPer100m: number;
+}
 
 export interface LiveSnowPrior {
   sourceId: Exclude<SnowLiveSource, 'auto'>;
@@ -24,7 +32,7 @@ export interface LiveSnowPrior {
   /** Dominant alpine 700 hPa wind direction (degrees from north), if available. */
   autoWindDeg: number | null;
   /** Point lookup for right-click context menu. */
-  sampleAt: (lng: number, lat: number) => { depthCm: number; refEleM: number } | null;
+  sampleAt: (lng: number, lat: number) => LiveSnowSample | null;
 }
 
 const priorCache = new Map<string, { at: number; prior: LiveSnowPrior }>();
@@ -37,18 +45,18 @@ function encodePriorRgba(
   cols: number,
   rows: number,
   depthsCm: Float32Array,
-  refElesM: Float32Array,
+  refElesM: Float32Array | null,
 ): Uint8Array {
   const rgba = new Uint8Array(cols * rows * 4);
   for (let i = 0; i < cols * rows; i++) {
     const d = depthsCm[i];
-    const e = refElesM[i];
+    const e = refElesM ? refElesM[i] : 0;
     if (!Number.isFinite(d) || !Number.isFinite(e)) continue;
     const tenths = Math.max(0, Math.min(65535, Math.round(d * 10)));
     const o = i * 4;
     rgba[o] = (tenths >> 8) & 0xff;
     rgba[o + 1] = tenths & 0xff;
-    rgba[o + 2] = Math.max(0, Math.min(255, Math.round(((e + 500) / 6000) * 255)));
+    rgba[o + 2] = refElesM ? Math.max(0, Math.min(255, Math.round(((e + 500) / 6000) * 255))) : 0;
     rgba[o + 3] = 255;
   }
   return rgba;
@@ -62,16 +70,49 @@ function buildSampler(
   east: number,
   north: number,
   depthsCm: Float32Array,
-  refElesM: Float32Array,
-): (lng: number, lat: number) => { depthCm: number; refEleM: number } | null {
+  refElesM: Float32Array | null,
+  useEleDownscale: boolean,
+  lapseCmPer100m: number,
+): (lng: number, lat: number) => LiveSnowSample | null {
   return (lng, lat) => {
     if (lng < west || lng > east || lat < south || lat > north) return null;
-    const c = Math.max(0, Math.min(cols - 1, Math.round(((lng - west) / (east - west)) * (cols - 1))));
-    const r = Math.max(0, Math.min(rows - 1, Math.round(((north - lat) / (north - south)) * (rows - 1))));
+    const c = Math.max(0, Math.min(cols - 1, Math.floor(((lng - west) / (east - west)) * cols)));
+    const r = Math.max(0, Math.min(rows - 1, Math.floor(((north - lat) / (north - south)) * rows)));
     const idx = r * cols + c;
-    if (!Number.isFinite(depthsCm[idx]) || !Number.isFinite(refElesM[idx])) return null;
-    return { depthCm: depthsCm[idx], refEleM: refElesM[idx] };
+    if (!Number.isFinite(depthsCm[idx])) return null;
+    const refEleM = refElesM && Number.isFinite(refElesM[idx]) ? refElesM[idx] : null;
+    if (useEleDownscale && refEleM === null) return null;
+    return { depthCm: depthsCm[idx], refEleM, useEleDownscale, lapseCmPer100m };
   };
+}
+
+/** Empirical snow-depth lapse rate (cm per 100 m) fitted from valid grid points, clamped to [5, 12]. */
+function estimateLapseRate(depthsCm: Float32Array, refElesM: Float32Array, fallback = 8): number {
+  const pts: { e: number; d: number }[] = [];
+  for (let i = 0; i < depthsCm.length; i++) {
+    if (Number.isFinite(depthsCm[i]) && Number.isFinite(refElesM[i]) && depthsCm[i] >= 2) {
+      pts.push({ e: refElesM[i], d: depthsCm[i] });
+    }
+  }
+  if (pts.length < 4) return fallback;
+  let meanE = 0;
+  let meanD = 0;
+  for (const p of pts) {
+    meanE += p.e;
+    meanD += p.d;
+  }
+  meanE /= pts.length;
+  meanD /= pts.length;
+  let cov = 0;
+  let varE = 0;
+  for (const p of pts) {
+    const de = p.e - meanE;
+    cov += de * (p.d - meanD);
+    varE += de * de;
+  }
+  if (varE < 25000) return fallback; // < ~160 m elevation spread
+  const slopePer100m = (cov / varE) * 100;
+  return Math.max(5, Math.min(12, Math.round(slopePer100m * 10) / 10));
 }
 
 function estimateSnowlineFromGrid(depthsCm: Float32Array, refElesM: Float32Array, fallbackM = 1600): { snowlineM: number; midDepthCm: number; midEleM: number } {
@@ -247,6 +288,7 @@ async function fetchOpenMeteoPrior(
   const mx1 = lngToMercX(b.east);
   const my0 = latToMercY(b.north);
   const my1 = latToMercY(b.south);
+  const lapseCmPer100m = estimateLapseRate(depthsCm, refElesM, 8);
   const modelShort = model === 'meteoswiss_icon_ch1' ? 'ICON-CH1' : model === 'icon_d2' ? 'ICON-D2' : 'Open-Meteo';
   const freshNote = factorWeather && fresh72Cnt && fresh72Sum / fresh72Cnt >= 2 ? ` · +${Math.round(fresh72Sum / fresh72Cnt)} cm/72h` : '';
 
@@ -258,52 +300,89 @@ async function fetchOpenMeteoPrior(
       height: rows,
       rgba: encodePriorRgba(cols, rows, depthsCm, refElesM),
       mercBounds: [mx0, my0, mx1 - mx0, my1 - my0],
+      useEleDownscale: true,
+      lapseCmPer100m,
     },
     summary: `${modelShort} · ~${stats.midDepthCm} cm @ ${stats.midEleM} m · line ~${finalSnowline} m${freshNote}`,
     estimatedSnowlineM: finalSnowline,
     autoWindDeg,
-    sampleAt: buildSampler(cols, rows, b.west, b.south, b.east, b.north, depthsCm, refElesM),
+    sampleAt: buildSampler(cols, rows, b.west, b.south, b.east, b.north, depthsCm, refElesM, true, lapseCmPer100m),
   };
 }
 
 async function fetchSlfPrior(view: Bounds, slf: SlfLayers, signal?: AbortSignal): Promise<LiveSnowPrior | null> {
-  const sampler = await slf.ensureSnowDepthSampler();
-  if (!sampler || signal?.aborted) return null;
+  const grid = await slf.ensureSnowDepthGrid();
+  if (!grid || signal?.aborted) return null;
 
   const b = paddedBounds(view);
-  const cols = 12;
-  const rows = 12;
-  const coords: [number, number][] = [];
-  for (let r = 0; r < rows; r++) {
-    const lat = b.north - (r / (rows - 1)) * (b.north - b.south);
-    for (let c = 0; c < cols; c++) {
-      const lng = b.west + (c / (cols - 1)) * (b.east - b.west);
-      coords.push([lng, lat]);
-    }
-  }
-  const eles = await elevations(coords);
-  if (signal?.aborted) return null;
+  const [minX, minY, maxX, maxY] = grid.extent;
+  const gMx0 = (minX / HALF_CIRC + 1) * 0.5;
+  const gMx1 = (maxX / HALF_CIRC + 1) * 0.5;
+  const gMy0 = (1 - maxY / HALF_CIRC) * 0.5;
+  const gMy1 = (1 - minY / HALF_CIRC) * 0.5;
 
+  const vMx0 = lngToMercX(b.west);
+  const vMx1 = lngToMercX(b.east);
+  const vMy0 = latToMercY(b.north);
+  const vMy1 = latToMercY(b.south);
+
+  const c0 = Math.max(0, Math.floor(((vMx0 - gMx0) / (gMx1 - gMx0)) * grid.width));
+  const c1 = Math.min(grid.width, Math.ceil(((vMx1 - gMx0) / (gMx1 - gMx0)) * grid.width));
+  const r0 = Math.max(0, Math.floor(((vMy0 - gMy0) / (gMy1 - gMy0)) * grid.height));
+  const r1 = Math.min(grid.height, Math.ceil(((vMy1 - gMy0) / (gMy1 - gMy0)) * grid.height));
+  if (c1 - c0 < 2 || r1 - r0 < 2) return null;
+
+  // Crop SLF HS1D-v2 directly in native Web Mercator up to 128×128 (~250 m native resolution)
+  // so narrow alpine valleys keep their exact measured SLF snow depth.
+  const srcW = c1 - c0;
+  const srcH = r1 - r0;
+  const cols = Math.min(128, srcW);
+  const rows = Math.min(128, srcH);
   const depthsCm = new Float32Array(cols * rows);
-  const refElesM = new Float32Array(cols * rows);
   depthsCm.fill(NaN);
-  refElesM.fill(NaN);
+
+  const span = grid.last - grid.first;
   let valid = 0;
-  for (let i = 0; i < coords.length; i++) {
-    const hit = sampler.at(coords[i][0], coords[i][1]);
-    if (hit && Number.isFinite(eles[i])) {
-      depthsCm[i] = Math.max(0, hit.value);
-      refElesM[i] = eles[i];
+  for (let r = 0; r < rows; r++) {
+    const sr = r0 + Math.min(srcH - 1, Math.floor(((r + 0.5) / rows) * srcH));
+    const rowOff: number = sr * grid.width;
+    for (let c = 0; c < cols; c++) {
+      const sc = c0 + Math.min(srcW - 1, Math.floor(((c + 0.5) / cols) * srcW));
+      const idx = rowOff + sc;
+      if (grid.mask[idx] === 0) continue;
+      const byte = grid.bytes[idx];
+      depthsCm[r * cols + c] = byte === 0 ? 0 : grid.first + (byte / 255) * span;
       valid++;
     }
   }
   if (valid < 6) return null;
 
-  const stats = estimateSnowlineFromGrid(depthsCm, refElesM, 1500);
-  const mx0 = lngToMercX(b.west);
-  const mx1 = lngToMercX(b.east);
-  const my0 = latToMercY(b.north);
-  const my1 = latToMercY(b.south);
+  const mx0 = gMx0 + (c0 / grid.width) * (gMx1 - gMx0);
+  const mx1 = gMx0 + (c1 / grid.width) * (gMx1 - gMx0);
+  const my0 = gMy0 + (r0 / grid.height) * (gMy1 - gMy0);
+  const my1 = gMy0 + (r1 / grid.height) * (gMy1 - gMy0);
+
+  // Sample a lightweight 6×6 subset for the sidebar snowline & summary readout
+  const sN = 6;
+  const sumCoords: [number, number][] = [];
+  const sumDepths = new Float32Array(sN * sN);
+  sumDepths.fill(NaN);
+  for (let r = 0; r < sN; r++) {
+    const my = my0 + ((r + 0.5) / sN) * (my1 - my0);
+    const lat = mercYToLat(my);
+    const rr = Math.min(rows - 1, Math.floor(((r + 0.5) / sN) * rows));
+    for (let c = 0; c < sN; c++) {
+      const mx = mx0 + ((c + 0.5) / sN) * (mx1 - mx0);
+      const cc = Math.min(cols - 1, Math.floor(((c + 0.5) / sN) * cols));
+      sumCoords.push([mercXToLng(mx), lat]);
+      sumDepths[r * sN + c] = depthsCm[rr * cols + cc];
+    }
+  }
+  const sumElesArr = await elevations(sumCoords).catch(() => sumCoords.map(() => NaN));
+  if (signal?.aborted) return null;
+  const sumEles = Float32Array.from(sumElesArr);
+  const stats = estimateSnowlineFromGrid(sumDepths, sumEles, 1500);
+  const lapseCmPer100m = 7;
 
   return {
     sourceId: 'slf',
@@ -311,13 +390,26 @@ async function fetchSlfPrior(view: Bounds, slf: SlfLayers, signal?: AbortSignal)
     gpu: {
       width: cols,
       height: rows,
-      rgba: encodePriorRgba(cols, rows, depthsCm, refElesM),
+      rgba: encodePriorRgba(cols, rows, depthsCm, null),
       mercBounds: [mx0, my0, mx1 - mx0, my1 - my0],
+      useEleDownscale: false,
+      lapseCmPer100m,
     },
     summary: `SLF · ~${stats.midDepthCm} cm @ ${stats.midEleM} m · line ~${stats.snowlineM} m`,
     estimatedSnowlineM: stats.snowlineM,
     autoWindDeg: null,
-    sampleAt: buildSampler(cols, rows, b.west, b.south, b.east, b.north, depthsCm, refElesM),
+    sampleAt: (lng, lat) => {
+      const x = (lng * Math.PI * 6378137) / 180;
+      const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * 6378137;
+      const col = Math.floor(((x - minX) / (maxX - minX)) * grid.width);
+      const row = Math.floor(((maxY - y) / (maxY - minY)) * grid.height);
+      if (col < 0 || row < 0 || col >= grid.width || row >= grid.height) return null;
+      const idx = row * grid.width + col;
+      if (grid.mask[idx] === 0) return null;
+      const byte = grid.bytes[idx];
+      const depthCm = byte === 0 ? 0 : grid.first + (byte / 255) * span;
+      return { depthCm, refEleM: null, useEleDownscale: false, lapseCmPer100m };
+    },
   };
 }
 
@@ -359,39 +451,48 @@ async function fetchSnowgridPrior(view: Bounds, signal?: AbortSignal): Promise<L
 
   try {
     const grid = await fetchSnowgrid('snow_depth', clamped, undefined, signal);
-    const cols = 10;
-    const rows = 10;
-    const coords: [number, number][] = [];
-    for (let r = 0; r < rows; r++) {
-      const lat = clamped[2] - (r / (rows - 1)) * (clamped[2] - clamped[0]);
-      for (let c = 0; c < cols; c++) {
-        const lng = clamped[1] + (c / (cols - 1)) * (clamped[3] - clamped[1]);
-        coords.push([lng, lat]);
-      }
-    }
-    const eles = await elevations(coords);
-    if (signal?.aborted) return null;
-
-    const depthsCm = new Float32Array(cols * rows);
-    const refElesM = new Float32Array(cols * rows);
-    depthsCm.fill(NaN);
-    refElesM.fill(NaN);
-    let valid = 0;
-    for (let i = 0; i < coords.length; i++) {
-      const v = sampleSnowgrid(grid, coords[i][0], coords[i][1]);
-      if (v !== null && Number.isFinite(eles[i])) {
-        depthsCm[i] = v;
-        refElesM[i] = eles[i];
-        valid++;
-      }
-    }
-    if (valid < 6) return null;
-
-    const stats = estimateSnowlineFromGrid(depthsCm, refElesM, 1500);
     const mx0 = lngToMercX(clamped[1]);
     const mx1 = lngToMercX(clamped[3]);
     const my0 = latToMercY(clamped[2]);
     const my1 = latToMercY(clamped[0]);
+
+    // Resample SNOWGRID (1 km Austrian DEM-assimilated snow depth) onto a 48×48 Mercator grid directly.
+    const cols = 48;
+    const rows = 48;
+    const depthsCm = new Float32Array(cols * rows);
+    depthsCm.fill(NaN);
+    let valid = 0;
+    for (let r = 0; r < rows; r++) {
+      const lat = mercYToLat(my0 + ((r + 0.5) / rows) * (my1 - my0));
+      for (let c = 0; c < cols; c++) {
+        const lng = mercXToLng(mx0 + ((c + 0.5) / cols) * (mx1 - mx0));
+        const v = sampleSnowgrid(grid, lng, lat);
+        if (v !== null) {
+          depthsCm[r * cols + c] = Math.max(0, v);
+          valid++;
+        }
+      }
+    }
+    if (valid < 6) return null;
+
+    const sN = 6;
+    const sumCoords: [number, number][] = [];
+    const sumDepths = new Float32Array(sN * sN);
+    sumDepths.fill(NaN);
+    for (let r = 0; r < sN; r++) {
+      const lat = mercYToLat(my0 + ((r + 0.5) / sN) * (my1 - my0));
+      const rr = Math.min(rows - 1, Math.floor(((r + 0.5) / sN) * rows));
+      for (let c = 0; c < sN; c++) {
+        const lng = mercXToLng(mx0 + ((c + 0.5) / sN) * (mx1 - mx0));
+        const cc = Math.min(cols - 1, Math.floor(((c + 0.5) / sN) * cols));
+        sumCoords.push([lng, lat]);
+        sumDepths[r * sN + c] = depthsCm[rr * cols + cc];
+      }
+    }
+    const sumElesArr = await elevations(sumCoords).catch(() => sumCoords.map(() => NaN));
+    if (signal?.aborted) return null;
+    const stats = estimateSnowlineFromGrid(sumDepths, Float32Array.from(sumElesArr), 1500);
+    const lapseCmPer100m = 7;
 
     return {
       sourceId: 'snowgrid',
@@ -399,13 +500,18 @@ async function fetchSnowgridPrior(view: Bounds, signal?: AbortSignal): Promise<L
       gpu: {
         width: cols,
         height: rows,
-        rgba: encodePriorRgba(cols, rows, depthsCm, refElesM),
+        rgba: encodePriorRgba(cols, rows, depthsCm, null),
         mercBounds: [mx0, my0, mx1 - mx0, my1 - my0],
+        useEleDownscale: false,
+        lapseCmPer100m,
       },
       summary: `SNOWGRID (${grid.date}) · ~${stats.midDepthCm} cm @ ${stats.midEleM} m · line ~${stats.snowlineM} m`,
       estimatedSnowlineM: stats.snowlineM,
       autoWindDeg: null,
-      sampleAt: buildSampler(cols, rows, clamped[1], clamped[0], clamped[3], clamped[2], depthsCm, refElesM),
+      sampleAt: (lng, lat) => {
+        const v = sampleSnowgrid(grid, lng, lat);
+        return v === null ? null : { depthCm: Math.max(0, v), refEleM: null, useEleDownscale: false, lapseCmPer100m };
+      },
     };
   } catch {
     // Fallback to Open-Meteo enriched with GeoSphere NWP 1 km snowline if available

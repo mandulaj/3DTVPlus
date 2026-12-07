@@ -93,6 +93,45 @@ describe('snowModel physics', () => {
     expect(boosted.depthCm).toBeGreaterThan(atModelEle.depthCm);
   });
 
+  it('preserves high-resolution observed valley snow (SLF 250 m / SNOWGRID 1 km) and keeps 0 cm valleys bare', () => {
+    const state: EstimatedSnowState = {
+      ...DEFAULT_SNOW_STATE,
+      enabled: true,
+      mode: 'live',
+      liveAdjustPct: 0,
+      liveSnowlineShiftM: 0,
+    };
+    const valleySnow = evaluateSnowCover(
+      {
+        ...basePoint,
+        elevationM: 1400,
+        solarAnomaly: 0.4,
+        priorDepthCm: 45,
+        priorElevationM: null,
+        priorUseEleDownscale: false,
+        priorLapseCmPer100m: 7,
+      },
+      state,
+    );
+    const bareValley = evaluateSnowCover(
+      {
+        ...basePoint,
+        elevationM: 780,
+        concavity: 0.6,
+        solarAnomaly: -0.6,
+        priorDepthCm: 0,
+        priorElevationM: null,
+        priorUseEleDownscale: false,
+        priorLapseCmPer100m: 7,
+      },
+      state,
+    );
+    expect(valleySnow.depthCm).toBeGreaterThan(35);
+    expect(valleySnow.coverage).toBeGreaterThan(0.85);
+    expect(bareValley.depthCm).toBe(0);
+    expect(bareValley.coverage).toBe(0);
+  });
+
   it('flips solar arc north-south direction between Northern and Southern Hemispheres', () => {
     const nhNoon = solarArcVectors(46.5, 80)[2]; // solar noon in Alps (+y = south)
     const shNoon = solarArcVectors(-45.0, 80)[2]; // solar noon in New Zealand

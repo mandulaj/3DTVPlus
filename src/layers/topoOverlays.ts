@@ -1,6 +1,7 @@
 // Client-side global topography overlays computed directly from Mapterhorn Terrarium DEM tiles:
-// - topo://slope/{z}/{x}/{y}  (5° increments from 30° to 55°+: yellow -> orange -> red -> crimson -> purple -> deep indigo)
-// - topo://aspect/{z}/{x}/{y} (8-sector compass aspect wheel on slopes >= 10°)
+// - topo://slope/{z}/{x}/{y}    (5° increments from 30° to 55°+: yellow -> orange -> red -> crimson -> purple -> deep indigo)
+// - topo://aspect/{z}/{x}/{y}   (8-sector compass aspect wheel on slopes >= 10°)
+// - topo://contours/{z}/{x}/{y} (adaptive anti-aliased contour lines with major index intervals, crisp over aerials & snow)
 import * as maplibregl from 'maplibre-gl';
 import { fetchDemTileOrFallback } from '../demCache';
 import type { Legend } from './slf';
@@ -85,6 +86,58 @@ export const ASPECT_LEGEND: Legend = {
   svg: aspectPolarWheelSvg(),
 };
 
+export const CONTOURS_LEGEND: Legend = {
+  title: 'Contour lines (DEM, global)',
+  subtitle: '10/50 m (z14+) · 20/100 m (z13) · 50/250 m (z12)',
+  entries: [
+    { color: '#5c3b1e', label: 'Index contour (major)' },
+    { color: '#8a623c', label: 'Intermediate contour' },
+  ],
+};
+
+/** Adaptive minor/major contour elevation intervals (metres) by tile zoom level. */
+export function contourIntervals(z: number): { minor: number; major: number } {
+  if (z >= 14) return { minor: 10, major: 50 };
+  if (z === 13) return { minor: 20, major: 100 };
+  if (z === 12) return { minor: 50, major: 250 };
+  return { minor: 100, major: 500 };
+}
+
+/**
+ * Analytic anti-aliased contour shading for a single pixel given elevation `h` (m)
+ * and elevation change per pixel `dhPerPx` (m/px). Returns RGBA or null when transparent.
+ */
+export function contourRgba(h: number, dhPerPx: number, minor: number, major: number): [number, number, number, number] | null {
+  if (!Number.isFinite(h) || h < 1 || !Number.isFinite(dhPerPx) || dhPerPx < 0.02) return null;
+  // Distance in elevation metres to nearest major & minor contour
+  const distMajorM = Math.abs(h - Math.round(h / major) * major);
+  const distMinorM = Math.abs(h - Math.round(h / minor) * minor);
+
+  // Convert vertical distance to perpendicular screen-space pixels (clamp dhPerPx on extreme cliffs so lines don't vanish or merge into blobs)
+  const effDh = Math.max(0.35, dhPerPx);
+  const distMajorPx = distMajorM / effDh;
+  const distMinorPx = distMinorM / effDh;
+
+  // Major index contour (rich dark sepia/espresso with subtle pale halo for dark aerials)
+  if (distMajorPx < 1.35) {
+    if (distMajorPx < 0.85) {
+      const a = Math.round(235 * (1 - Math.max(0, (distMajorPx - 0.35) / 0.5)));
+      return [74, 46, 22, a];
+    }
+    const haloA = Math.round(95 * (1 - (distMajorPx - 0.85) / 0.5));
+    return [255, 250, 240, haloA];
+  }
+
+  // Hide minor contours on ultra-steep cliffs where lines would pack closer than ~2.5 px apart
+  if (minor / effDh < 2.6) return null;
+
+  if (distMinorPx < 0.72) {
+    const a = Math.round(165 * (1 - Math.max(0, (distMinorPx - 0.22) / 0.5)));
+    return [122, 86, 52, a];
+  }
+  return null;
+}
+
 const demCache = new Map<string, Promise<Float32Array | null>>();
 const CACHE_LIMIT = 80;
 
@@ -149,9 +202,9 @@ export function registerTopoProtocol(): void {
   if (registered) return;
   registered = true;
   maplibregl.addProtocol('topo', async (params) => {
-    const m = /^topo:\/\/(slope|aspect)\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
+    const m = /^topo:\/\/(slope|aspect|contours)\/(\d+)\/(\d+)\/(\d+)/.exec(params.url);
     if (!m) throw new Error(`bad topo url ${params.url}`);
-    const mode = m[1] as 'slope' | 'aspect';
+    const mode = m[1] as 'slope' | 'aspect' | 'contours';
     const z = Number(m[2]);
     const x = Number(m[3]);
     const y = Number(m[4]);
@@ -162,41 +215,53 @@ export function registerTopoProtocol(): void {
       const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / count))) * 180) / Math.PI;
       const cellM = (CIRCUMFERENCE * Math.cos(lat * RAD)) / (count * N);
       const eightCell = 8 * cellM;
+      const intervals = mode === 'contours' ? contourIntervals(z) : null;
       for (let j = 0; j < N; j++) {
         const j0 = j > 0 ? j - 1 : 0;
         const j1 = j < N - 1 ? j + 1 : N - 1;
         for (let i = 0; i < N; i++) {
           const i0 = i > 0 ? i - 1 : 0;
           const i1 = i < N - 1 ? i + 1 : N - 1;
-          // Horn 3×3 weighted gradient (smoother & more accurate for 5° bands than 2-point central difference)
+          // Horn 3×3 weighted gradient (smoother & more accurate for 5° bands and anti-aliased contours)
           const zNW = heights[j0 * N + i0];
           const zN = heights[j0 * N + i];
           const zNE = heights[j0 * N + i1];
           const zW = heights[j * N + i0];
+          const zC = heights[j * N + i];
           const zE = heights[j * N + i1];
           const zSW = heights[j1 * N + i0];
           const zS = heights[j1 * N + i];
           const zSE = heights[j1 * N + i1];
           const dzdx = (zNE + 2 * zE + zSE - (zNW + 2 * zW + zSW)) / eightCell;
           const dzdy = (zNW + 2 * zN + zNE - (zSW + 2 * zS + zSE)) / eightCell; // +y north
-          const deg = Math.atan(Math.hypot(dzdx, dzdy)) / RAD;
+          const grad = Math.hypot(dzdx, dzdy);
           const o = (j * N + i) * 4;
-          if (mode === 'slope') {
-            const col = slopeRgba(deg);
+          if (mode === 'contours') {
+            const col = contourRgba(zC, grad * cellM, intervals!.minor, intervals!.major);
             if (!col) continue;
             rgba[o] = col[0];
             rgba[o + 1] = col[1];
             rgba[o + 2] = col[2];
             rgba[o + 3] = col[3];
           } else {
-            if (deg < 10) continue;
-            const aspectDeg = ((Math.atan2(-dzdx, -dzdy) / RAD) + 360) % 360;
-            const sector = Math.round(aspectDeg / 45) % 8;
-            const rgb = ASPECT_RGB[sector];
-            rgba[o] = rgb[0];
-            rgba[o + 1] = rgb[1];
-            rgba[o + 2] = rgb[2];
-            rgba[o + 3] = 185;
+            const deg = Math.atan(grad) / RAD;
+            if (mode === 'slope') {
+              const col = slopeRgba(deg);
+              if (!col) continue;
+              rgba[o] = col[0];
+              rgba[o + 1] = col[1];
+              rgba[o + 2] = col[2];
+              rgba[o + 3] = col[3];
+            } else {
+              if (deg < 10) continue;
+              const aspectDeg = ((Math.atan2(-dzdx, -dzdy) / RAD) + 360) % 360;
+              const sector = Math.round(aspectDeg / 45) % 8;
+              const rgb = ASPECT_RGB[sector];
+              rgba[o] = rgb[0];
+              rgba[o + 1] = rgb[1];
+              rgba[o + 2] = rgb[2];
+              rgba[o + 3] = 185;
+            }
           }
         }
       }

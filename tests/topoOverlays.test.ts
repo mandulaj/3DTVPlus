@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SLOPE_BANDS, SLOPE_LEGEND, slopeRgba } from '../src/layers/topoOverlays';
+import { contourIntervals, contourRgba, SLOPE_BANDS, SLOPE_LEGEND, slopeRgba } from '../src/layers/topoOverlays';
 
 describe('topoOverlays 5-degree slope granularity (30°–55°+)', () => {
   it('returns null below 30° and for non-finite values', () => {
@@ -32,5 +32,24 @@ describe('topoOverlays 5-degree slope granularity (30°–55°+)', () => {
       '50–55°',
       '55°+',
     ]);
+  });
+});
+
+describe('topoOverlays DEM contour lines', () => {
+  it('uses finer contour intervals as zoom increases', () => {
+    expect(contourIntervals(11)).toEqual({ minor: 100, major: 500 });
+    expect(contourIntervals(12)).toEqual({ minor: 50, major: 250 });
+    expect(contourIntervals(13)).toEqual({ minor: 20, major: 100 });
+    expect(contourIntervals(14)).toEqual({ minor: 10, major: 50 });
+  });
+
+  it('draws major index contours darker than minor contours and leaves mid-band transparent', () => {
+    const major = contourRgba(2000, 1.5, 10, 50);
+    const minor = contourRgba(2010, 1.5, 10, 50);
+    const mid = contourRgba(2005, 1.5, 10, 50);
+    expect(major).not.toBeNull();
+    expect(minor).not.toBeNull();
+    expect(major![3]).toBeGreaterThan(minor![3]);
+    expect(mid).toBeNull();
   });
 });

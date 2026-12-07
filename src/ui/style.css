@@ -2524,3 +2524,148 @@ body.planner-open #sunbar.active ~ #status {
     height: 26px;
   }
 }
+
+/* ── Unified layer icons & Auto Base Map switcher ── */
+.layer-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  font-style: normal;
+  opacity: 0.92;
+  color: var(--fg);
+}
+.layer-icon svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.base-quick-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.base-quick-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 10.5px;
+  font-weight: 500;
+  cursor: pointer;
+  line-height: 1.1;
+}
+.base-quick-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.base-quick-btn.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.base-quick-btn.on .layer-icon {
+  color: #fff;
+}
+.base-active-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+.base-active-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.base-auto-status {
+  font-size: 11px;
+  margin: 0 0 5px;
+  line-height: 1.3;
+}
+.base-auto-status[hidden] {
+  display: none;
+}
+
+/* Right-side Base Map hot tool button & flyout */
+.quick-layer-btn {
+  position: relative;
+}
+.ql-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ql-btn-icon svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.quick-layer-auto-badge {
+  position: absolute;
+  bottom: 1px;
+  right: 2px;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1;
+  padding: 1px 2px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  pointer-events: none;
+}
+.quick-layer-auto-badge[hidden] {
+  display: none;
+}
+.ql-base-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+.ql-base-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ql-base-opt:hover {
+  border-color: var(--accent);
+}
+.ql-base-opt.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.ql-base-opt.on .layer-icon {
+  color: #fff;
+}
+.ql-base-resolved {
+  font-size: 10.5px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

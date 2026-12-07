@@ -18,6 +18,7 @@ import { enableSearch } from './search';
 import { Weather } from './weather';
 import { decodeShare, decodeTrack, encodeShare, encodeTrack, linkName, type SharedView } from './share';
 import { parseTrack } from './trackFiles';
+import { parseAutoBaseParam } from './layers/autoBase';
 import { DEFAULT_BASE, byId } from './layers/catalog';
 import { CustomLayers } from './layers/customLayers';
 import { LayerManager } from './layers/manager';
@@ -40,6 +41,7 @@ import {
 } from './urlState';
 import { SunControls } from './ui/sunControls';
 import { h, info, toast } from './ui/dom';
+import { layerIconEl } from './ui/layerIcons';
 import { unofficial } from './unofficial';
 import { enableRouteInfo } from './layers/routes';
 import { Skitourenguru } from './layers/skitourenguru';
@@ -62,7 +64,7 @@ import { MeteoOverlay } from './layers/meteoOverlay';
 import { CloudSliceController } from './layers/cloudSlice';
 import { RadarOverlay } from './layers/radarOverlay';
 import { registerOfflineSw, downloadAreaForOffline, clearOfflineCache } from './offline';
-import { ASPECT_LEGEND, registerTopoProtocol, SLOPE_LEGEND } from './layers/topoOverlays';
+import { ASPECT_LEGEND, CONTOURS_LEGEND, registerTopoProtocol, SLOPE_LEGEND } from './layers/topoOverlays';
 import { formatGeologyHtml, geologyAt, GeologyAgeLayer, geologyLegend } from './layers/geology';
 import { decodeFilter, encodeFilter, type SacColourMode } from './layers/routeFilter';
 import { SAC_DISCIPLINES, SacRoutes, type SacDiscipline } from './layers/sac';
@@ -135,7 +137,7 @@ function saveState(): void {
     const pad = (n: number) => String(n).padStart(2, '0');
     const t = sun.time;
     writeHash({
-      base: layers.baseId ?? 'none',
+      base: layers.serializeBase(),
       ov: layers.serializeOverlays() || null,
       slf: formatSlfHash(slfState),
       sac: [...sac.enabled].join(',') || null,
@@ -160,8 +162,11 @@ function saveState(): void {
 map.once('load', async () => {
   // Kick off base map & overlay tile loading immediately in parallel with panel/controller setup.
   const baseParam = hash.get('base') ?? DEFAULT_BASE;
+  const autoBase = parseAutoBaseParam(baseParam);
   const [baseId, baseValue] = baseParam.split('~');
-  const baseReady = layers.setBase(baseId === 'none' ? null : byId.has(baseId) ? baseId : DEFAULT_BASE, baseValue);
+  const baseReady = autoBase
+    ? layers.setAutoBase(autoBase)
+    : layers.setBase(baseId === 'none' ? null : byId.has(baseId) ? baseId : DEFAULT_BASE, baseValue);
   const overlaysReady = layers.restoreOverlays(hash.get('ov') ?? '');
 
   const panel = new Panel(document.getElementById('panel')!, map, layers, slf, guru, sac, ROUTE_SOURCES, slfState, terrain, saveState);
@@ -221,6 +226,7 @@ map.once('load', async () => {
   panel.onKey = (provider) => {
     if (provider === 'windy') webcams.refresh();
     if (provider === 'openaip') airspace.refresh();
+    if (provider === 'mapy') void layers.refreshAutoBase();
   };
   if (hash.get('cams')) {
     panel.webcamBox.checked = true;
@@ -481,6 +487,7 @@ map.once('load', async () => {
   panel.onSnowgridOpacity = (opacity) => snowgrid.setOpacity(opacity);
 
   const quickLayers = new QuickLayersControl(map, layers, snow, {
+    onBaseMode: (mode) => panel.pickBaseMode(mode),
     onOverlayToggled: (id) => panel.syncOverlay(id),
     onOverlayOpacity: (id) => panel.syncOverlay(id),
     onSnowPatch: (patch) => snow.setState(patch),
@@ -647,6 +654,7 @@ map.once('load', async () => {
       'label',
       { class: 'row' },
       profilesBox,
+      layerIconEl('geology'),
       h('span', {}, 'Geological cross-sections (CH)'),
       info('Where the cross-sections of the Geological Atlas of Switzerland 1:25000 run. Click a line to see the section: the atlas\'s own plate, in a card over the map.', [
         { label: 'swisstopo', href: 'https://www.swisstopo.admin.ch/en/geological-atlas-of-switzerland-1-25000' },
@@ -662,6 +670,7 @@ map.once('load', async () => {
   const syncOverlayLegends = () => {
     panel.setLegend('topo-slope', layers.overlays.has('topo-slope') ? SLOPE_LEGEND : null);
     panel.setLegend('topo-aspect', layers.overlays.has('topo-aspect') ? ASPECT_LEGEND : null);
+    panel.setLegend('topo-contours', layers.overlays.has('topo-contours') ? CONTOURS_LEGEND : null);
     const globalGeo = layers.overlays.get('global-geology');
     const ageOn = Boolean(globalGeo && panel.geologyByAge);
     geologyAge.setEnabled(ageOn, globalGeo?.opacity ?? 0.7);

@@ -1,6 +1,7 @@
 // One-click layer combinations. Ids refer to catalog.ts and the SLF layers.
 import type { SacDiscipline } from './sac';
 import type { SnowProduct, StationType } from './slf';
+import type { AutoBaseMode } from './autoBase';
 import type { MenuTheme } from './regions';
 import type { ReportTheme } from './gipfelbuch';
 import type { EstimatedSnowState } from '../snow/snowModel';
@@ -9,6 +10,8 @@ export interface Preset {
   id: string;
   name: string;
   base: string;
+  /** Optional region-aware auto base mode (overrides `base` when set). */
+  autoBase?: AutoBaseMode;
   /** Base map used instead when the map is centred outside Switzerland (for presets that work anywhere). */
   baseElsewhere?: string;
   overlays: { id: string; opacity?: number }[];
@@ -39,6 +42,7 @@ export const PRESETS: Preset[] = [
     id: 'winter-aerial', themes: ['ski'],
     name: '❄️ Winter aerial (Estimated snow)',
     base: 'ch-ortho',
+    autoBase: 'aerial',
     baseElsewhere: 'esri-imagery',
     overlays: [],
     topic: 'snow',
@@ -88,7 +92,7 @@ export const PRESETS: Preset[] = [
   { id: 'geology-ch', themes: ['geology'], name: '🪨 Geology (CH)', base: 'ch-map-grey', overlays: [{ id: 'ch-geology', opacity: 0.7 }], topic: 'geology' },
   { id: 'geology-world', themes: ['geology'], name: '🪨 Geology (World & US)', base: 'opentopo', overlays: [{ id: 'global-geology', opacity: 0.7 }], topic: 'geology' },
   { id: 'pistes', themes: ['ski'], name: '🎿 Ski pistes (worldwide)', base: 'opentopo', overlays: [{ id: 'osm-pistes' }], topic: 'ski' },
-  { id: 'aerial-ch', name: '🛰️ Aerial picture only', base: 'ch-ortho', baseElsewhere: 'esri-imagery', overlays: [] },
+  { id: 'aerial-ch', name: '🛰️ Aerial picture only (Auto)', base: 'ch-ortho', autoBase: 'aerial', baseElsewhere: 'esri-imagery', overlays: [] },
   { id: 'historic-photos-ch', name: '🕰️ Historic photos CH (1946)', base: 'ch-map', overlays: [{ id: 'ch-photos' }], topic: 'more' },
 ];
 

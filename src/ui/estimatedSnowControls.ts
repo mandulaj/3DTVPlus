@@ -1,7 +1,7 @@
 // Progressive-disclosure sidebar controls for the computed "Estimated snow (3D terrain)" layer.
 import type * as maplibregl from 'maplibre-gl';
+import { isAerialBase } from '../layers/autoBase';
 import type { LayerManager } from '../layers/manager';
-import { inSwitzerland, intersectsViewport, REGION } from '../layers/regions';
 import {
   DEFAULT_SNOW_STATE,
   hasCustomAdvancedSnow,
@@ -9,23 +9,10 @@ import {
   SNOW_PRESETS,
   type EstimatedSnowState,
   type SnowLiveSource,
-  type SnowMode,
-  type SnowStyle,
   type WindDir,
 } from '../snow/snowModel';
 import { h, info, slider } from './dom';
-
-const AERIAL_BASES = new Set(['ch-ortho', 'at-ortho', 'fr-ortho', 'it-bz-ortho', 'esri-imagery', 's2cloudless', 'gibs-hls']);
-
-export function bestAerialFor(map: maplibregl.Map): string {
-  const c = map.getCenter();
-  if (inSwitzerland(c.lng, c.lat)) return 'ch-ortho';
-  const pt = { west: c.lng, east: c.lng, south: c.lat, north: c.lat };
-  if (intersectsViewport(REGION.IT_BZ, pt, 0)) return 'it-bz-ortho';
-  if (intersectsViewport(REGION.AT, pt, 0)) return 'at-ortho';
-  if (intersectsViewport(REGION.FR, pt, 0)) return 'fr-ortho';
-  return 'esri-imagery';
-}
+import { layerIconEl } from './layerIcons';
 
 export interface EstimatedSnowUi {
   root: HTMLElement;
@@ -35,13 +22,13 @@ export interface EstimatedSnowUi {
 }
 
 export function buildEstimatedSnowControls(
-  map: maplibregl.Map,
+  _map: maplibregl.Map,
   layers: LayerManager,
   initial: EstimatedSnowState,
   callbacks: {
     onChange: (patch: Partial<EstimatedSnowState>, opts?: { refreshLive?: boolean }) => void;
     onRefreshLive: () => void;
-    onSwitchBase: (baseId: string) => void;
+    onSwitchToAerialAuto: () => void;
   },
 ): EstimatedSnowUi {
   let current: EstimatedSnowState = { ...initial };
@@ -58,9 +45,9 @@ export function buildEstimatedSnowControls(
     {
       type: 'button',
       class: 'snow-aerial-btn',
-      onclick: () => callbacks.onSwitchBase(bestAerialFor(map)),
+      onclick: () => callbacks.onSwitchToAerialAuto(),
     },
-    'Switch to aerial',
+    'Switch to Aerial Auto',
   );
   const aerialNudge = h('div', { class: 'snow-aerial-nudge' }, h('span', {}, 'Best on aerial imagery · '), aerialBtn);
 
@@ -297,6 +284,7 @@ export function buildEstimatedSnowControls(
       'label',
       { class: 'row' },
       masterBox,
+      layerIconEl('estSnow'),
       h('span', {}, 'Estimated snow (3D terrain)'),
       info(
         'Synthesizes realistic winter snow cover from high-resolution 3D topography: elevation snowline, steep cliff shedding, gully/couloir filling, sun-shaded melt, and optional wind drift. Can fuse live SLF, GeoSphere SNOWGRID, or Open-Meteo snow models. Best over high-res aerial imagery (SWISSIMAGE 10 cm, Austria 30 cm, Esri).',
@@ -306,7 +294,7 @@ export function buildEstimatedSnowControls(
   );
 
   const syncBase = () => {
-    aerialNudge.hidden = !current.enabled || (layers.baseId !== null && AERIAL_BASES.has(layers.baseId));
+    aerialNudge.hidden = !current.enabled || isAerialBase(layers.baseId);
   };
 
   const sync = (state: EstimatedSnowState, liveSummary: string, liveBusy: boolean) => {

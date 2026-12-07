@@ -6,7 +6,14 @@ const { CATALOG, defaultParam } = await import('../src/layers/catalog.ts');
 // z/x/y samples: Valais for alpine layers, in-country tiles for national services.
 const SAMPLE = { default: [12, 2128, 1455], 'at-': [12, 2206, 1432], 'fr-': [12, 2121, 1463], 'de-': [12, 2180, 1400], 'it-bz': [12, 2176, 1444], 'no-': [10, 541, 285], 'us-': [10, 213, 389] };
 const sampleFor = (id) => Object.entries(SAMPLE).find(([prefix]) => id.startsWith(prefix))?.[1] ?? SAMPLE.default;
-const bboxFor = (id) => (id.startsWith('us-') ? '-11897270,4803914,-11818999,4882185' : id.startsWith('no-') ? '978394,8531595,1056665,8609866' : '782715,5792092,802283,5811660');
+const bboxFor = (id) =>
+  id.startsWith('us-')
+    ? '-11897270,4803914,-11818999,4882185'
+    : id.startsWith('no-')
+      ? '978394,8531595,1056665,8609866'
+      : id.startsWith('at-tirol-')
+        ? '1265000,5980000,1275000,5990000'
+        : '782715,5792092,802283,5811660';
 
 let failures = 0;
 await Promise.all(

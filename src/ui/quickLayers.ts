@@ -1,38 +1,19 @@
-// Right-side map quick-tools ("hot tools") for Slope Angle, Slope Aspect, and Estimated Snow.
-// Click toggles the layer; hovering over an active button opens a floating intensity/control flyout
+// Right-side map quick-tools ("hot tools") for Base Map (Auto Aerial/Topo/Winter/Relief),
+// Slope Angle, Slope Aspect, and Estimated Snow.
+// Click toggles the layer (or flips Aerial Auto <-> Topo Auto); hovering opens a floating flyout
 // to the left of the button (with touch-friendly side handle on coarse pointers).
 import type * as maplibregl from 'maplibre-gl';
+import { isAerialBase, type AutoBaseMode } from '../layers/autoBase';
+import { byId } from '../layers/catalog';
 import type { LayerManager } from '../layers/manager';
 import { aspectPolarWheelSvg, SLOPE_BANDS } from '../layers/topoOverlays';
 import type { SnowController } from '../snow/snowController';
 import type { EstimatedSnowState } from '../snow/snowModel';
 import { h, slider } from './dom';
-
-const SLOPE_ICON_SVG =
-  `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">` +
-  `<path d="M3 19L19 5v14H3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>` +
-  `<path d="M10.5 19a6.5 6.5 0 0 0-2-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>` +
-  `<rect x="14.5" y="13.5" width="3.2" height="3.2" rx="0.5" fill="#ff9800"/>` +
-  `<rect x="11" y="15" width="2.8" height="2" rx="0.4" fill="#ffe14d"/>` +
-  `</svg>`;
-
-const ASPECT_ICON_SVG =
-  `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">` +
-  `<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/>` +
-  `<path d="M12 3.5A8.5 8.5 0 0 1 20.5 12L12 12Z" fill="#06b6d4"/>` +
-  `<path d="M20.5 12A8.5 8.5 0 0 1 12 20.5L12 12Z" fill="#f97316"/>` +
-  `<path d="M12 20.5A8.5 8.5 0 0 1 3.5 12L12 12Z" fill="#d946ef"/>` +
-  `<path d="M3.5 12A8.5 8.5 0 0 1 12 3.5L12 12Z" fill="#2563eb"/>` +
-  `<circle cx="12" cy="12" r="2.6" fill="var(--bg, #fff)" stroke="currentColor" stroke-width="1.2"/>` +
-  `</svg>`;
-
-const SNOW_ICON_SVG =
-  `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">` +
-  `<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>` +
-  `<path d="M9.5 5.2L12 7.2l2.5-2M9.5 18.8L12 16.8l2.5 2M5.5 11.2L7.7 9.6l-.5-2.7M18.5 12.8l-2.2 1.6.5 2.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>` +
-  `</svg>`;
+import { baseIconKey, LAYER_ICON_SVG } from './layerIcons';
 
 export interface QuickLayersHooks {
+  onBaseMode: (mode: AutoBaseMode | 'relief') => void;
   onOverlayToggled: (id: string) => void;
   onOverlayOpacity: (id: string) => void;
   onSnowPatch: (patch: Partial<EstimatedSnowState>) => void;
@@ -40,14 +21,23 @@ export interface QuickLayersHooks {
 
 export class QuickLayersControl {
   private group: HTMLElement;
+  private baseBtn!: HTMLButtonElement;
+  private baseIconSlot!: HTMLElement;
+  private baseAutoBadge!: HTMLElement;
+  private baseResolvedLabel!: HTMLElement;
+  private baseModeBtns = new Map<AutoBaseMode | 'relief', HTMLButtonElement>();
+
   private slopeBtn!: HTMLButtonElement;
   private aspectBtn!: HTMLButtonElement;
+  private contoursBtn!: HTMLButtonElement;
   private snowBtn!: HTMLButtonElement;
 
   private slopeOpacitySlider!: HTMLInputElement;
   private slopeOpacityVal!: HTMLElement;
   private aspectOpacitySlider!: HTMLInputElement;
   private aspectOpacityVal!: HTMLElement;
+  private contoursOpacitySlider!: HTMLInputElement;
+  private contoursOpacityVal!: HTMLElement;
 
   private snowModeManual!: HTMLButtonElement;
   private snowModeLive!: HTMLButtonElement;
@@ -70,13 +60,14 @@ export class QuickLayersControl {
   ) {
     this.group = h('div', { class: 'maplibregl-ctrl maplibregl-ctrl-group quick-layers-ctrl' });
 
+    this.buildBaseTool();
     this.buildSlopeTool();
     this.buildAspectTool();
+    this.buildContoursTool();
     this.buildSnowTool();
 
     map.addControl({ onAdd: () => this.group, onRemove: () => this.group.remove() }, 'top-right');
 
-    // Dismiss any touch-pinned flyout when clicking on the map
     map.on('mousedown', () => this.closeAll());
     map.on('touchstart', () => this.closeAll());
 
@@ -98,6 +89,7 @@ export class QuickLayersControl {
     isActive: () => boolean,
     onToggle: () => void,
     flyoutContent: HTMLElement[],
+    options: { alwaysOpenFlyout?: boolean } = {},
   ): { btn: HTMLButtonElement; wrap: HTMLElement; flyout: HTMLElement } {
     const btn = h('button', {
       type: 'button',
@@ -113,11 +105,11 @@ export class QuickLayersControl {
       {
         type: 'button',
         class: 'quick-layer-touch-tab',
-        title: `${ariaLabel} intensity`,
-        'aria-label': `${ariaLabel} intensity`,
+        title: `${ariaLabel} options`,
+        'aria-label': `${ariaLabel} options`,
         onclick: (e: Event) => {
           e.stopPropagation();
-          if (!isActive()) return;
+          if (!options.alwaysOpenFlyout && !isActive()) return;
           const opening = !wrap.classList.contains('flyout-open');
           this.closeAll(wrap);
           wrap.classList.toggle('flyout-open', opening);
@@ -130,7 +122,7 @@ export class QuickLayersControl {
     this.items.push(entry);
 
     const openFlyout = () => {
-      if (!isActive()) return;
+      if (!options.alwaysOpenFlyout && !isActive()) return;
       clearTimeout(entry.closeTimer);
       this.closeAll(wrap);
       wrap.classList.add('flyout-open');
@@ -150,8 +142,7 @@ export class QuickLayersControl {
       e.stopPropagation();
       const wasActive = isActive();
       onToggle();
-      if (!wasActive) {
-        // Just enabled — reveal intensity controls immediately while hovering
+      if (options.alwaysOpenFlyout || !wasActive) {
         clearTimeout(entry.closeTimer);
         this.closeAll(wrap);
         wrap.classList.add('flyout-open');
@@ -162,6 +153,64 @@ export class QuickLayersControl {
 
     this.group.append(wrap);
     return { btn, wrap, flyout };
+  }
+
+  private buildBaseTool(): void {
+    this.baseResolvedLabel = h('div', { class: 'muted ql-base-resolved' }, '');
+    const modes: { id: AutoBaseMode | 'relief'; label: string; icon: keyof typeof LAYER_ICON_SVG; title: string }[] = [
+      { id: 'topo', label: 'Topo Auto', icon: 'baseTopo', title: 'Best regional topographic map automatically' },
+      { id: 'winter', label: 'Winter Auto', icon: 'baseWinter', title: 'Best winter map (swisstopo winter / Mapy winter / topo)' },
+      { id: 'aerial', label: 'Aerial Auto', icon: 'baseAerial', title: 'Best regional aerial imagery (10–30 cm / Esri)' },
+      { id: 'relief', label: 'Relief', icon: 'baseRelief', title: 'Pure 3D elevation relief with no raster base map' },
+    ];
+    const grid = h(
+      'div',
+      { class: 'ql-base-grid' },
+      ...modes.map((m) => {
+        const icon = h('i', { class: 'layer-icon', 'aria-hidden': 'true' });
+        icon.innerHTML = LAYER_ICON_SVG[m.icon];
+        const b = h(
+          'button',
+          {
+            type: 'button',
+            class: 'ql-base-opt',
+            title: m.title,
+            onclick: (e: Event) => {
+              e.stopPropagation();
+              this.hooks.onBaseMode(m.id);
+              this.sync();
+            },
+          },
+          icon,
+          h('span', {}, m.label),
+        );
+        this.baseModeBtns.set(m.id, b);
+        return b;
+      }),
+    );
+
+    const { btn, wrap } = this.makeTool(
+      LAYER_ICON_SVG.baseTopo,
+      'Base map (click: flip Aerial Auto ↔ Topo Auto · hover: all Auto modes)',
+      'Base map',
+      () => true,
+      () => {
+        const next: AutoBaseMode = isAerialBase(this.layers.baseId) ? 'topo' : 'aerial';
+        this.hooks.onBaseMode(next);
+        this.sync();
+      },
+      [
+        h('div', { class: 'ql-head' }, h('strong', {}, 'Base map')),
+        grid,
+        this.baseResolvedLabel,
+      ],
+      { alwaysOpenFlyout: true },
+    );
+    wrap.classList.add('active');
+    this.baseIconSlot = h('span', { class: 'ql-btn-icon' });
+    this.baseAutoBadge = h('span', { class: 'quick-layer-auto-badge', hidden: true }, 'A');
+    btn.replaceChildren(this.baseIconSlot, this.baseAutoBadge);
+    this.baseBtn = btn;
   }
 
   private buildSlopeTool(): void {
@@ -182,7 +231,7 @@ export class QuickLayersControl {
     );
 
     const { btn } = this.makeTool(
-      SLOPE_ICON_SVG,
+      LAYER_ICON_SVG.slope,
       'Slope angle (30–55°+ in 5° steps) — hover when active for intensity',
       'Slope angle',
       () => this.layers.overlays.has('topo-slope'),
@@ -216,7 +265,7 @@ export class QuickLayersControl {
     wheelWrap.innerHTML = aspectPolarWheelSvg(62);
 
     const { btn } = this.makeTool(
-      ASPECT_ICON_SVG,
+      LAYER_ICON_SVG.aspect,
       'Slope aspect (N/E/S/W) — hover when active for intensity',
       'Slope aspect',
       () => this.layers.overlays.has('topo-aspect'),
@@ -235,6 +284,37 @@ export class QuickLayersControl {
       ],
     );
     this.aspectBtn = btn;
+  }
+
+  private buildContoursTool(): void {
+    this.contoursOpacityVal = h('span', { class: 'value' }, '85%');
+    this.contoursOpacitySlider = slider(0.85, 0.2, 1, 0.05, (v) => {
+      this.contoursOpacityVal.textContent = `${Math.round(v * 100)}%`;
+      this.layers.setOverlayOpacity('topo-contours', v);
+      this.hooks.onOverlayOpacity('topo-contours');
+    }, 'Contour lines intensity');
+    this.contoursOpacitySlider.classList.add('wide');
+
+    const { btn } = this.makeTool(
+      LAYER_ICON_SVG.contours,
+      'Contour lines (DEM, global) — hover when active for intensity',
+      'Contour lines',
+      () => this.layers.overlays.has('topo-contours'),
+      () => {
+        const on = !this.layers.overlays.has('topo-contours');
+        void this.layers.setOverlay('topo-contours', on).then(() => {
+          this.hooks.onOverlayToggled('topo-contours');
+          this.sync();
+        });
+      },
+      [
+        h('div', { class: 'ql-head' }, h('strong', {}, 'Contour lines'), this.contoursOpacityVal),
+        h('div', { class: 'ql-label muted' }, 'Intensity'),
+        this.contoursOpacitySlider,
+        h('div', { class: 'muted', style: 'font-size:10.5px' }, '10/50 m (z14+) · 20/100 m (z13)'),
+      ],
+    );
+    this.contoursBtn = btn;
   }
 
   private buildSnowTool(): void {
@@ -271,7 +351,7 @@ export class QuickLayersControl {
     this.snowOpacitySlider.classList.add('wide');
 
     const { btn } = this.makeTool(
-      SNOW_ICON_SVG,
+      LAYER_ICON_SVG.estSnow,
       'Estimated snow (3D terrain) — hover when active for snow & intensity controls',
       'Estimated snow',
       () => this.snow.state.enabled,
@@ -295,6 +375,20 @@ export class QuickLayersControl {
 
   /** Sync button states and flyout sliders from LayerManager & SnowController. */
   sync(): void {
+    // Base map button
+    const autoMode = this.layers.autoBaseMode;
+    const baseId = this.layers.baseId;
+    const iconKey = autoMode === 'aerial' ? 'baseAerial' : autoMode === 'winter' ? 'baseWinter' : autoMode === 'topo' ? 'baseTopo' : baseIconKey(baseId);
+    this.baseIconSlot.innerHTML = LAYER_ICON_SVG[iconKey];
+    this.baseAutoBadge.hidden = autoMode === null;
+    this.baseBtn.classList.toggle('on', autoMode !== null);
+
+    const activeOpt: AutoBaseMode | 'relief' | null = autoMode ?? (baseId === null ? 'relief' : null);
+    for (const [id, btn] of this.baseModeBtns) btn.classList.toggle('on', id === activeOpt);
+    const activeName = baseId ? (byId.get(baseId)?.name ?? baseId) : 'Relief only (DEM)';
+    this.baseResolvedLabel.textContent = autoMode ? `Auto → ${activeName}` : `Manual: ${activeName}`;
+
+    // Slope angle
     const slope = this.layers.overlays.get('topo-slope');
     this.slopeBtn.classList.toggle('on', Boolean(slope));
     this.slopeBtn.parentElement?.classList.toggle('active', Boolean(slope));
@@ -305,6 +399,7 @@ export class QuickLayersControl {
       this.slopeBtn.parentElement?.classList.remove('flyout-open');
     }
 
+    // Slope aspect
     const aspect = this.layers.overlays.get('topo-aspect');
     this.aspectBtn.classList.toggle('on', Boolean(aspect));
     this.aspectBtn.parentElement?.classList.toggle('active', Boolean(aspect));
@@ -315,6 +410,18 @@ export class QuickLayersControl {
       this.aspectBtn.parentElement?.classList.remove('flyout-open');
     }
 
+    // Contour lines
+    const contours = this.layers.overlays.get('topo-contours');
+    this.contoursBtn.classList.toggle('on', Boolean(contours));
+    this.contoursBtn.parentElement?.classList.toggle('active', Boolean(contours));
+    if (contours) {
+      this.contoursOpacitySlider.value = String(contours.opacity);
+      this.contoursOpacityVal.textContent = `${Math.round(contours.opacity * 100)}%`;
+    } else {
+      this.contoursBtn.parentElement?.classList.remove('flyout-open');
+    }
+
+    // Estimated snow
     const st = this.snow.state;
     this.snowBtn.classList.toggle('on', st.enabled);
     this.snowBtn.parentElement?.classList.toggle('active', st.enabled);

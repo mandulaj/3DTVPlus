@@ -1,6 +1,7 @@
 import type * as maplibregl from 'maplibre-gl';
 import type { LayerSpecification, SourceSpecification, StyleSpecification } from 'maplibre-gl';
 import { upscaled, DEFAULT_GLYPHS, SLOT } from '../map';
+import { formatAutoBaseParam, resolveAutoBase, type AutoBaseMode } from './autoBase';
 import { KEY_PROVIDERS, byId, defaultParam, type KeyProvider, type LayerDef } from './catalog';
 
 const PROXY_KEY = 'terrain-viewer.corsProxy';
@@ -19,6 +20,8 @@ export interface OverlayState {
 export class LayerManager {
   baseId: string | null = null;
   baseParam: string | undefined;
+  /** Active region-aware auto base map mode (automatically switches on pan across borders). */
+  autoBaseMode: AutoBaseMode | null = null;
   readonly overlays = new Map<string, OverlayState>();
   onChange: () => void = () => {};
   onError: (message: string) => void = () => {};
@@ -27,8 +30,15 @@ export class LayerManager {
   private baseLayerIds: string[] = [];
   private baseSourceIds: string[] = [];
   private devProxy: Promise<boolean> | null = null;
+  private autoTimer: number | undefined;
 
-  constructor(private map: maplibregl.Map) {}
+  constructor(private map: maplibregl.Map) {
+    map.on('moveend', () => {
+      if (!this.autoBaseMode) return;
+      clearTimeout(this.autoTimer);
+      this.autoTimer = window.setTimeout(() => void this.refreshAutoBase(), 220);
+    });
+  }
 
   // ── CORS proxy for the few hosts without CORS headers ──
 
@@ -115,7 +125,40 @@ export class LayerManager {
 
   // ── Base map ──
 
+  /** Value persisted in the URL hash `base=` parameter (preserves auto modes). */
+  serializeBase(): string {
+    if (this.autoBaseMode) return formatAutoBaseParam(this.autoBaseMode);
+    if (!this.baseId) return 'none';
+    return this.baseParam ? `${this.baseId}~${this.baseParam}` : this.baseId;
+  }
+
+  /** Enable a region-aware auto base map mode and immediately switch to the best regional layer. */
+  async setAutoBase(mode: AutoBaseMode): Promise<void> {
+    this.autoBaseMode = mode;
+    const c = this.map.getCenter();
+    const resolved = resolveAutoBase(mode, c.lng, c.lat, Boolean(this.getKey('mapy')));
+    if (resolved === this.baseId) {
+      this.onChange();
+      return;
+    }
+    await this.applyBase(resolved, undefined);
+  }
+
+  /** Re-evaluate the active auto base mode (e.g. after panning across borders or changing a Mapy key). */
+  async refreshAutoBase(): Promise<void> {
+    if (!this.autoBaseMode) return;
+    const c = this.map.getCenter();
+    const resolved = resolveAutoBase(this.autoBaseMode, c.lng, c.lat, Boolean(this.getKey('mapy')));
+    if (resolved === this.baseId) return;
+    await this.applyBase(resolved, undefined);
+  }
+
   async setBase(id: string | null, param?: string): Promise<void> {
+    this.autoBaseMode = null;
+    await this.applyBase(id, param);
+  }
+
+  private async applyBase(id: string | null, param?: string): Promise<void> {
     const token = ++this.baseToken;
     const def = id ? byId.get(id) : undefined;
     if (id && (!def || def.role !== 'base')) return;

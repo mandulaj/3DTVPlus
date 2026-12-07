@@ -12,6 +12,8 @@ export const REGION = {
   ALPS: [4.5, 43.5, 16.5, 48.5] as BBox,
   /** Austria. */
   AT: [9.4, 46.3, 17.2, 49.1] as BBox,
+  /** Tyrol (North & East Tyrol, Land Tirol / TIRIS). */
+  AT_TIROL: [10.08, 46.65, 12.97, 47.75] as BBox,
   /** Austria + Northern Italy (EAWS / AINEVA / TAWES / South Tyrol). */
   AT_IT: [6.5, 44.0, 17.2, 49.1] as BBox,
   /** Austria, Bavaria & South Tyrol (ÖAV/DAV/AVS). */

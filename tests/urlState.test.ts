@@ -30,8 +30,17 @@ describe('urlState SLF hash codec', () => {
 });
 
 describe('urlState terrain hash codec', () => {
-  it('returns null for default terrain state', () => {
-    expect(formatTerrainHash(parseTerrainHash(null))).toBeNull();
+  it('uses toned-down defaults and returns null for default terrain state', () => {
+    const def = parseTerrainHash(null);
+    expect(def).toEqual({
+      exaggeration: 1,
+      hillshade: 0.15,
+      colorRelief: false,
+      colorReliefOpacity: 0.5,
+      water: false,
+      peaks: false,
+    });
+    expect(formatTerrainHash(def)).toBeNull();
   });
 
   it('round-trips customized terrain settings', () => {
@@ -45,6 +54,10 @@ describe('urlState terrain hash codec', () => {
       colorReliefOpacity: 0.8,
     });
     expect(formatTerrainHash(state)).toBe('2~0.5~1~0~1~0.8');
+
+    const withWater = parseTerrainHash('1~0.35~1~1~0~0.5');
+    expect(withWater.water).toBe(true);
+    expect(formatTerrainHash(withWater)).toBe('1~0.35~1~1~0~0.5');
   });
 });
 

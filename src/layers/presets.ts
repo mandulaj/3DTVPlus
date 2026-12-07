@@ -34,6 +34,8 @@ export interface Preset {
   slf?: { snow?: SnowProduct; snowOpacity?: number; bulletin?: boolean; bulletinOpacity?: number; stations?: StationType; avalanches?: boolean };
   /** Optional computed 3D Estimated Snow state. */
   estimatedSnow?: Partial<EstimatedSnowState>;
+  /** Relief shading strength (0–1). Defaults to 0.1 when omitted; 0 disables double-shading on shaded winter/aerial maps. */
+  hillshade?: number;
 }
 
 /** A preset switches on everything that belongs to its activity, and everything else off. */
@@ -46,6 +48,7 @@ export const PRESETS: Preset[] = [
     baseElsewhere: 'esri-imagery',
     overlays: [],
     topic: 'snow',
+    hillshade: 0,
     estimatedSnow: { enabled: true, mode: 'live', source: 'auto' },
   },
   {
@@ -57,6 +60,7 @@ export const PRESETS: Preset[] = [
     routes: ['stg-ch', 'stg-at', 'stg-fr', 'c2c'],
     huts: true,
     topic: 'ski',
+    hillshade: 0,
     slf: { snow: 'hs', snowOpacity: 0.5, bulletin: true, bulletinOpacity: 0.05 },
   },
   {
@@ -67,6 +71,7 @@ export const PRESETS: Preset[] = [
     sac: ['snowshoe_tour'],
     routes: ['ch-snowshoe'],
     topic: 'ski',
+    hillshade: 0,
     slf: { snow: 'hs', snowOpacity: 0.4, bulletin: true, bulletinOpacity: 0.15 },
   },
   {
@@ -75,6 +80,7 @@ export const PRESETS: Preset[] = [
     base: 'ch-map-winter',
     overlays: [{ id: 'ch-slope-classes', opacity: 0.6 }, { id: 'ch-protect-forest' }],
     topic: 'snow',
+    hillshade: 0,
     slf: { bulletin: true, avalanches: true },
   },
   {
@@ -83,17 +89,18 @@ export const PRESETS: Preset[] = [
     base: 'ch-map-grey',
     overlays: [],
     topic: 'snow',
+    hillshade: 0,
     slf: { snow: 'hs', stations: 'SNOW_HEIGHT', bulletin: true },
   },
   { id: 'mountaineering-ch', reports: 'climbing', weather: true, themes: ['mountaineering'], name: '🧗 Mountaineering', base: 'ch-map', overlays: [{ id: 'ch-hiking' }], sac: ['mountain_hiking', 'alpine_tour', 'via_ferrata', 'climbing'], huts: true, topic: 'hiking' },
   { id: 'hiking-ch', reports: 'hiking', weather: true, themes: ['hiking'], name: '🥾 Hiking', base: 'ch-map', overlays: [{ id: 'ch-hiking' }, { id: 'ch-wanderland' }, { id: 'wmt-hiking', opacity: 0.7 }], sac: ['mountain_hiking'], huts: true, topic: 'hiking' },
   { id: 'biking-ch', themes: ['cycling'], name: '🚲 Biking', base: 'ch-map', overlays: [{ id: 'ch-veloland' }, { id: 'ch-mtbland' }, { id: 'wmt-cycling', opacity: 0.7 }, { id: 'wmt-mtb', opacity: 0.7 }], topic: 'cycling' },
   { id: 'paragliding-ch', themes: ['paragliding'], name: '🪂 Paragliding', base: 'ch-map', overlays: [{ id: 'ch-glider', opacity: 0.75 }, { id: 'ch-obstacles' }, { id: 'kk7-skyways', opacity: 0.7 }, { id: 'kk7-thermals', opacity: 0.65 }], topic: 'paragliding' },
-  { id: 'geology-ch', themes: ['geology'], name: '🪨 Geology (CH)', base: 'ch-map-grey', overlays: [{ id: 'ch-geology', opacity: 0.7 }], topic: 'geology' },
-  { id: 'geology-world', themes: ['geology'], name: '🪨 Geology (World & US)', base: 'opentopo', overlays: [{ id: 'global-geology', opacity: 0.7 }], topic: 'geology' },
-  { id: 'pistes', themes: ['ski'], name: '🎿 Ski pistes (worldwide)', base: 'opentopo', overlays: [{ id: 'osm-pistes' }], topic: 'ski' },
-  { id: 'aerial-ch', name: '🛰️ Aerial picture only (Auto)', base: 'ch-ortho', autoBase: 'aerial', baseElsewhere: 'esri-imagery', overlays: [] },
-  { id: 'historic-photos-ch', name: '🕰️ Historic photos CH (1946)', base: 'ch-map', overlays: [{ id: 'ch-photos' }], topic: 'more' },
+  { id: 'geology-ch', themes: ['geology'], name: '🪨 Geology (CH)', base: 'ch-map-grey', overlays: [{ id: 'ch-geology', opacity: 0.7 }], topic: 'geology', hillshade: 0.1 },
+  { id: 'geology-world', themes: ['geology'], name: '🪨 Geology (World & US)', base: 'opentopo', overlays: [{ id: 'global-geology', opacity: 0.7 }], topic: 'geology', hillshade: 0.1 },
+  { id: 'pistes', themes: ['ski'], name: '🎿 Ski pistes (worldwide)', base: 'opentopo', overlays: [{ id: 'osm-pistes' }], topic: 'ski', hillshade: 0 },
+  { id: 'aerial-ch', name: '🛰️ Aerial picture only (Auto)', base: 'ch-ortho', autoBase: 'aerial', baseElsewhere: 'esri-imagery', overlays: [], hillshade: 0 },
+  { id: 'historic-photos-ch', name: '🕰️ Historic photos CH (1946)', base: 'ch-map', overlays: [{ id: 'ch-photos' }], topic: 'more', hillshade: 0 },
 ];
 
 /**

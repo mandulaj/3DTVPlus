@@ -138,8 +138,8 @@ export function snowAmountToCurve(amountPct: number): SnowDepthCurve {
   return {
     gradientCmPer100m: 3 + a * 27,
     baseBoostCm: -10 + a * 32,
-    halfCoverCm: 22 - a * 11,
-    maxAlpha: Math.min(0.96, 0.74 + a * 0.23),
+    halfCoverCm: 14 - a * 6,
+    maxAlpha: Math.min(0.96, 0.84 + a * 0.12),
   };
 }
 
@@ -283,17 +283,19 @@ export function evaluateSnowCover(sample: TerrainPointSample, state: EstimatedSn
   // convex rock ribs shed snow -7° earlier; deep fresh snowpack anchors ~3° steeper.
   const depthSlopeBonus = Math.min(4, Math.max(0, potentialDepthCm / 80));
   const critSlope = state.cliffAngleDeg + 7 * sample.concavity + depthSlopeBonus;
-  const retention = 1 - smoothstep(critSlope - 10, critSlope + 9, sample.slopeDeg);
+  const retention = 1 - smoothstep(critSlope - 7, critSlope + 6, sample.slopeDeg);
 
   // Micro-ledge retention on very steep rough faces (>55°) when deep snow is present (Sommer et al. 2015)
   const microLedge = sample.concavity > 0.15 ? 0.12 * sample.concavity * smoothstep(30, 120, potentialDepthCm) : 0;
   const effectiveRetention = Math.min(1, retention + microLedge * (1 - retention));
 
   const depthCm = Math.max(0, potentialDepthCm) * effectiveRetention;
-  const coverage =
-    depthCm <= 0.01 || maxAlpha <= 0
-      ? 0
-      : maxAlpha * (1 - Math.exp(-Math.pow(depthCm / Math.max(4, halfCoverCm), 1.35)));
+  let coverage = 0;
+  if (depthCm > 1.5 && maxAlpha > 0) {
+    const edge = smoothstep(1.5, Math.max(6.5, halfCoverCm * 1.15), depthCm);
+    const rich = 1 - Math.exp(-Math.pow(depthCm / Math.max(3.5, halfCoverCm * 0.75), 1.65));
+    coverage = maxAlpha * (edge * 0.65 + rich * 0.35);
+  }
 
   return { depthCm, coverage, retention: effectiveRetention, effectiveSnowlineM };
 }

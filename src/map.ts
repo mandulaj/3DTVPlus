@@ -19,7 +19,7 @@ const WATER_EDGE = '#7ba3bb';
 /** Invisible anchor layers that define the deterministic draw order of everything added later. */
 export const SLOT = {
   base: 'slot-base', // base map layers go below this
-  snow: 'slot-snow', // computed 3D terrain snow overlay goes below hillshade and overlays
+  snow: 'slot-snow', // computed 3D terrain snow overlay goes above hillshade and below overlays
   overlay: 'slot-overlay', // relief shading + raster overlays go below this
   shadow: 'slot-shadow', // sun shadows / night go below this
   area: 'slot-area-data', // polygon/area overlays (bulletin, terrain check) go below this
@@ -218,7 +218,7 @@ export function createMap(container: string): maplibregl.Map {
         type: 'color-relief',
         source: 'dem',
         layout: { visibility: 'none' },
-        paint: { 'color-relief-color': COLOR_RELIEF as never, 'color-relief-opacity': 0.8 },
+        paint: { 'color-relief-color': COLOR_RELIEF as never, 'color-relief-opacity': 0.5 },
       },
       // Water sits under the relief shading, in a muted tone, so it reads as part of the terrain.
       {
@@ -238,14 +238,13 @@ export function createMap(container: string): maplibregl.Map {
         layout: { visibility: 'none', 'line-cap': 'round' },
         paint: { 'line-color': WATER_EDGE, 'line-opacity': 0.8, 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.4, 14, 1.6, 18, 5] },
       },
-      slot(SLOT.snow),
       {
         id: 'hillshade',
         type: 'hillshade',
         source: 'dem',
         paint: {
           'hillshade-method': 'standard',
-          'hillshade-exaggeration': 0.35,
+          'hillshade-exaggeration': 0.15,
           'hillshade-illumination-direction': 315,
           'hillshade-illumination-anchor': 'map',
           'hillshade-shadow-color': '#1b2233',
@@ -253,6 +252,7 @@ export function createMap(container: string): maplibregl.Map {
           'hillshade-accent-color': '#1b2233',
         },
       },
+      slot(SLOT.snow),
       slot(SLOT.overlay),
       slot(SLOT.shadow),
       slot(SLOT.area),

@@ -10,6 +10,7 @@ import { PRESETS, THEME_PRESETS, THEME_REPORTS, THEME_ROUTES, type Preset } from
 import { SNOW_PRODUCTS, STATION_TYPES, type Legend, type SlfLayers, type SnowProduct, type StationType } from '../layers/slf';
 import { SNOWGRID_PRODUCTS, type SnowgridProduct } from '../layers/snowgrid';
 import { WATER_LAYERS } from '../map';
+import { DEFAULT_HILLSHADE, RELIEF_ONLY_HILLSHADE } from '../urlState';
 import { DEFAULT_SNOW_STATE, type EstimatedSnowState } from '../snow/snowModel';
 import { unofficial } from '../unofficial';
 import type { RouteColourMode, RouteFilter } from '../layers/routeFilter';
@@ -2064,10 +2065,12 @@ export class Panel {
       await this.layers.setBase((swiss ? preset.base : (preset.baseElsewhere ?? preset.base)) || null);
     }
     if (token !== this.presetToken) return;
-    // Presets bring their own map: elevation colours and drawn water would only cover it. Peak names help on all of them.
-    this.terrain.water = false;
-    this.waterBox.checked = false;
-    this.setColorRelief(false);
+    // Presets bring their own map: elevation colours, drawn water and heavy DEM hillshade would fight with it. Peak names help on all of them.
+    this.reliefEnabledExtras = false;
+    this.savedHillshadeBeforeRelief = null;
+    this.setWater(false, false);
+    this.setColorRelief(false, false);
+    if (preset.id) this.setHillshade(preset.hillshade ?? 0.1, false);
     this.setPeaks(true);
     this.syncBase();
     for (const id of [...this.layers.overlays.keys()]) {
@@ -2153,9 +2156,7 @@ export class Panel {
   setReliefScale(scale: number): void {
     if (scale === this.reliefScale) return;
     this.reliefScale = scale;
-    const exag = this.terrain.hillshade * scale;
-    this.map.setLayoutProperty('hillshade', 'visibility', exag > 0 ? 'visible' : 'none');
-    if (exag > 0) this.map.setPaintProperty('hillshade', 'hillshade-exaggeration', exag);
+    this.applyHillshade();
   }
 
   // ── Base map ──
@@ -2170,6 +2171,8 @@ export class Panel {
       this.pickBase('');
       return;
     }
+    const leavingRelief = this.reliefEnabledExtras || !this.layers.baseId;
+    this.leaveReliefMode(leavingRelief || mode === 'aerial' || mode === 'winter');
     void this.layers.setAutoBase(mode).then(() => this.syncBase());
   }
 
@@ -2285,13 +2288,43 @@ export class Panel {
   }
 
   private pickBase(id: string): void {
+    const hadBase = Boolean(this.layers.baseId);
     void this.layers.setBase(id || null).then(() => this.syncBase());
-    // Without a base map the colour relief makes the terrain readable.
-    if (!id && !this.terrain.colorRelief) {
-      this.terrain.water = true;
-      this.waterBox.checked = true;
+    if (!id) {
+      // Without a base map, elevation colours, water and stronger hillshade make the bare DEM readable.
+      if (!this.reliefEnabledExtras) {
+        this.savedHillshadeBeforeRelief = this.terrain.hillshade;
+        this.reliefEnabledExtras = true;
+      }
+      this.setWater(true, false);
+      if (this.terrain.hillshade < RELIEF_ONLY_HILLSHADE) this.setHillshade(RELIEF_ONLY_HILLSHADE, false);
       this.setColorRelief(true);
+    } else if (this.reliefEnabledExtras || !hadBase) {
+      this.leaveReliefMode(true);
     }
+  }
+
+  private leaveReliefMode(clearExtras: boolean): void {
+    const restoreShade = this.reliefEnabledExtras;
+    const savedShade = this.savedHillshadeBeforeRelief;
+    this.reliefEnabledExtras = false;
+    this.savedHillshadeBeforeRelief = null;
+    let changed = false;
+    if (clearExtras) {
+      if (this.terrain.water) {
+        this.setWater(false, false);
+        changed = true;
+      }
+      if (this.terrain.colorRelief) {
+        this.setColorRelief(false, false);
+        changed = true;
+      }
+    }
+    if (restoreShade) {
+      this.setHillshade(savedShade ?? DEFAULT_HILLSHADE, false);
+      changed = true;
+    }
+    if (changed) this.onStateChange();
   }
 
   syncBase(): void {
@@ -2528,15 +2561,41 @@ export class Panel {
 
   // ── Terrain ──
 
+  private hillshadeSlider!: HTMLInputElement;
+  private hillshadeVal!: HTMLElement;
   private colorReliefBox!: HTMLInputElement;
   private waterBox!: HTMLInputElement;
+  private savedHillshadeBeforeRelief: number | null = null;
+  private reliefEnabledExtras = false;
 
-  private setColorRelief(on: boolean): void {
+  private applyHillshade(): void {
+    const exag = this.terrain.hillshade * this.reliefScale;
+    this.map.setLayoutProperty('hillshade', 'visibility', exag > 0 ? 'visible' : 'none');
+    if (exag > 0) this.map.setPaintProperty('hillshade', 'hillshade-exaggeration', exag);
+  }
+
+  private setHillshade(v: number, notify = true): void {
+    const clamped = Math.max(0, Math.min(1, Number(v.toFixed(2))));
+    this.terrain.hillshade = clamped;
+    if (this.hillshadeSlider) this.hillshadeSlider.value = String(clamped);
+    if (this.hillshadeVal) this.hillshadeVal.textContent = `${Math.round(clamped * 100)}%`;
+    this.applyHillshade();
+    if (notify) this.onStateChange();
+  }
+
+  private setColorRelief(on: boolean, notify = true): void {
     this.terrain.colorRelief = on;
     if (this.colorReliefBox) this.colorReliefBox.checked = on;
     this.map.setLayoutProperty('color-relief', 'visibility', on ? 'visible' : 'none');
     this.applyWater();
-    this.onStateChange();
+    if (notify) this.onStateChange();
+  }
+
+  private setWater(on: boolean, notify = true): void {
+    this.terrain.water = on;
+    if (this.waterBox) this.waterBox.checked = on;
+    this.applyWater();
+    if (notify) this.onStateChange();
   }
 
   /** Blue water belongs to the relief view: without a base map, or under elevation colours that cover it. */
@@ -2548,8 +2607,7 @@ export class Panel {
   applyTerrain(): void {
     const t = this.terrain;
     this.map.setTerrain({ source: 'dem', exaggeration: t.exaggeration });
-    this.map.setPaintProperty('hillshade', 'hillshade-exaggeration', t.hillshade * this.reliefScale);
-    this.map.setLayoutProperty('hillshade', 'visibility', t.hillshade > 0 ? 'visible' : 'none');
+    this.applyHillshade();
     this.map.setLayoutProperty('color-relief', 'visibility', t.colorRelief ? 'visible' : 'none');
     this.map.setPaintProperty('color-relief', 'color-relief-opacity', t.colorReliefOpacity);
     this.applyWater();
@@ -2558,7 +2616,20 @@ export class Panel {
   private buildTerrainControls(): HTMLElement[] {
     const t = this.terrain;
     const exaggerationLabel = h('span', { class: 'value' }, `${t.exaggeration.toFixed(1)}×`);
-    this.colorReliefBox = h('input', { type: 'checkbox', checked: t.colorRelief, onchange: () => this.setColorRelief(this.colorReliefBox.checked) });
+    this.hillshadeVal = h('span', { class: 'value' }, `${Math.round(t.hillshade * 100)}%`);
+    this.hillshadeSlider = slider(t.hillshade, 0, 1, 0.05, (v) => {
+      this.reliefEnabledExtras = false;
+      this.savedHillshadeBeforeRelief = null;
+      this.setHillshade(v);
+    });
+    this.colorReliefBox = h('input', {
+      type: 'checkbox',
+      checked: t.colorRelief,
+      onchange: () => {
+        this.reliefEnabledExtras = false;
+        this.setColorRelief(this.colorReliefBox.checked);
+      },
+    });
     return [
       h('label', { class: 'row' }, h('span', {}, 'Vertical exaggeration'), exaggerationLabel),
       slider(t.exaggeration, 1, 3, 0.1, (v) => {
@@ -2567,14 +2638,8 @@ export class Panel {
         this.map.setTerrain({ source: 'dem', exaggeration: v });
         this.onStateChange();
       }),
-      h('label', { class: 'row' }, h('span', {}, 'Relief shading')),
-      slider(t.hillshade, 0, 1, 0.05, (v) => {
-        t.hillshade = v;
-        const exag = v * this.reliefScale;
-        this.map.setLayoutProperty('hillshade', 'visibility', exag > 0 ? 'visible' : 'none');
-        if (exag > 0) this.map.setPaintProperty('hillshade', 'hillshade-exaggeration', exag);
-        this.onStateChange();
-      }),
+      h('label', { class: 'row' }, h('span', {}, 'Relief shading'), this.hillshadeVal),
+      this.hillshadeSlider,
       h('label', { class: 'row' }, this.colorReliefBox, h('span', {}, 'Elevation colours')),
       h(
         'div',
@@ -2592,9 +2657,8 @@ export class Panel {
           type: 'checkbox',
           checked: t.water,
           onchange: () => {
-            t.water = this.waterBox.checked;
-            this.applyWater();
-            this.onStateChange();
+            this.reliefEnabledExtras = false;
+            this.setWater(this.waterBox.checked);
           },
         })),
         h('span', {}, 'Blue lakes and rivers'),

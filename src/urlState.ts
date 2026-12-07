@@ -47,20 +47,23 @@ export function formatSlfHash(state: SlfState): string | null {
   return parts.length ? parts.join(',') : null;
 }
 
+export const DEFAULT_HILLSHADE = 0.15;
+export const RELIEF_ONLY_HILLSHADE = 0.35;
+
 export function parseTerrainHash(raw: string | null): TerrainState {
   const state: TerrainState = {
     exaggeration: 1,
-    hillshade: 0.35,
+    hillshade: DEFAULT_HILLSHADE,
     colorRelief: false,
     colorReliefOpacity: 0.5,
-    water: true,
+    water: false,
     peaks: false,
   };
   const [exaggeration, hillshade, relief, water, peakLabels, reliefOpacity] = (raw ?? '').split('~');
   if (Number(exaggeration) >= 1 && Number(exaggeration) <= 3) state.exaggeration = Number(exaggeration);
   if (hillshade !== undefined && hillshade !== '' && Number(hillshade) >= 0 && Number(hillshade) <= 1) state.hillshade = Number(hillshade);
   state.colorRelief = relief === '1';
-  state.water = water !== '0';
+  state.water = water === '1';
   state.peaks = peakLabels === '1';
   if (Number(reliefOpacity) >= 0.1 && Number(reliefOpacity) <= 1) state.colorReliefOpacity = Number(reliefOpacity);
   return state;
@@ -69,9 +72,9 @@ export function parseTerrainHash(raw: string | null): TerrainState {
 export function formatTerrainHash(state: TerrainState): string | null {
   if (
     state.exaggeration === 1 &&
-    state.hillshade === 0.35 &&
+    state.hillshade === DEFAULT_HILLSHADE &&
     !state.colorRelief &&
-    state.water &&
+    !state.water &&
     !state.peaks &&
     state.colorReliefOpacity === 0.5
   ) {

@@ -51,9 +51,9 @@ const TILE = DEM_TILE_SIZE; // 512
 const ACROSS = 3;
 const DEM_SIZE = ACROSS * TILE; // 1536
 const FEAT_SIZE = 1024;
-const OUT_SIZE = 1024;
+const OUT_SIZE = 1536;
 const MIN_FAR_Z = 5;
-const MAX_NEAR_Z = 14;
+const MAX_NEAR_Z = 15;
 const RAD = Math.PI / 180;
 
 type Quad = [[number, number], [number, number], [number, number], [number, number]];
@@ -244,6 +244,9 @@ uniform vec2 u_subScale;
 uniform vec2 u_blockMerc0;   // block NW corner in Mercator [0..1]
 uniform float u_blockSpan;   // block width in Mercator [0..1]
 uniform float u_featherEdge; // >0 on Near ring to blend seamlessly into Far ring
+uniform vec2 u_worldOrigin;  // shared Mercator origin for seamless high-precision world-space noise
+uniform float u_hasHole;     // >0 on Far ring to punch out Near interior and prevent double-alpha stacking
+uniform vec4 u_holeRect;     // (mx0, my0, mxSpan, mySpan) of Near ring
 
 uniform float u_snowlineM;
 uniform float u_gradientCm;
@@ -279,56 +282,132 @@ float demTexel(vec2 ij) {
   return decode(texture(u_dem, uv).rgb);
 }
 
-// Catmull-Rom cubic interpolation of unpacked Terrarium heights: smooth contours even at z17–19.
-float cubic4(float p0, float p1, float p2, float p3, float t) {
-  float t2 = t * t;
-  float t3 = t2 * t;
-  return 0.5 * (
-    (2.0 * p1) +
-    (-p0 + p2) * t +
-    (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
-    (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
-  );
-}
-
-float heightBicubic(vec2 uv) {
+// C2-continuous cubic B-spline elevation + exact analytic gradient in 16 taps:
+// completely eliminates DEM texel-grid Mach bands and ringing on bright white snow slopes.
+vec3 demBSpline(vec2 uv) {
   vec2 p = uv * SIZE - 0.5;
   vec2 i0 = floor(p);
   vec2 f = p - i0;
-  float r0 = cubic4(demTexel(i0 + vec2(-1.0, -1.0)), demTexel(i0 + vec2(0.0, -1.0)), demTexel(i0 + vec2(1.0, -1.0)), demTexel(i0 + vec2(2.0, -1.0)), f.x);
-  float r1 = cubic4(demTexel(i0 + vec2(-1.0,  0.0)), demTexel(i0 + vec2(0.0,  0.0)), demTexel(i0 + vec2(1.0,  0.0)), demTexel(i0 + vec2(2.0,  0.0)), f.x);
-  float r2 = cubic4(demTexel(i0 + vec2(-1.0,  1.0)), demTexel(i0 + vec2(0.0,  1.0)), demTexel(i0 + vec2(1.0,  1.0)), demTexel(i0 + vec2(2.0,  1.0)), f.x);
-  float r3 = cubic4(demTexel(i0 + vec2(-1.0,  2.0)), demTexel(i0 + vec2(0.0,  2.0)), demTexel(i0 + vec2(1.0,  2.0)), demTexel(i0 + vec2(2.0,  2.0)), f.x);
-  return cubic4(r0, r1, r2, r3, f.y);
+
+  float fx = f.x;
+  float fx2 = fx * fx;
+  float fx3 = fx2 * fx;
+  float wx0 = (1.0 - fx) * (1.0 - fx) * (1.0 - fx) / 6.0;
+  float wx1 = (3.0 * fx3 - 6.0 * fx2 + 4.0) / 6.0;
+  float wx2 = (-3.0 * fx3 + 3.0 * fx2 + 3.0 * fx + 1.0) / 6.0;
+  float wx3 = fx3 / 6.0;
+  float dwx0 = -0.5 * (1.0 - fx) * (1.0 - fx);
+  float dwx1 = 0.5 * (3.0 * fx2 - 4.0 * fx);
+  float dwx2 = 0.5 * (-3.0 * fx2 + 2.0 * fx + 1.0);
+  float dwx3 = 0.5 * fx2;
+
+  float fy = f.y;
+  float fy2 = fy * fy;
+  float fy3 = fy2 * fy;
+  float wy0 = (1.0 - fy) * (1.0 - fy) * (1.0 - fy) / 6.0;
+  float wy1 = (3.0 * fy3 - 6.0 * fy2 + 4.0) / 6.0;
+  float wy2 = (-3.0 * fy3 + 3.0 * fy2 + 3.0 * fy + 1.0) / 6.0;
+  float wy3 = fy3 / 6.0;
+  float dwy0 = -0.5 * (1.0 - fy) * (1.0 - fy);
+  float dwy1 = 0.5 * (3.0 * fy2 - 4.0 * fy);
+  float dwy2 = 0.5 * (-3.0 * fy2 + 2.0 * fy + 1.0);
+  float dwy3 = 0.5 * fy2;
+
+  float r0, r1, r2, r3;
+  float dr0, dr1, dr2, dr3;
+  float h0, h1, h2, h3;
+
+  h0 = demTexel(i0 + vec2(-1.0, -1.0)); h1 = demTexel(i0 + vec2(0.0, -1.0)); h2 = demTexel(i0 + vec2(1.0, -1.0)); h3 = demTexel(i0 + vec2(2.0, -1.0));
+  r0 = wx0 * h0 + wx1 * h1 + wx2 * h2 + wx3 * h3;
+  dr0 = dwx0 * h0 + dwx1 * h1 + dwx2 * h2 + dwx3 * h3;
+
+  h0 = demTexel(i0 + vec2(-1.0, 0.0)); h1 = demTexel(i0 + vec2(0.0, 0.0)); h2 = demTexel(i0 + vec2(1.0, 0.0)); h3 = demTexel(i0 + vec2(2.0, 0.0));
+  r1 = wx0 * h0 + wx1 * h1 + wx2 * h2 + wx3 * h3;
+  dr1 = dwx0 * h0 + dwx1 * h1 + dwx2 * h2 + dwx3 * h3;
+
+  h0 = demTexel(i0 + vec2(-1.0, 1.0)); h1 = demTexel(i0 + vec2(0.0, 1.0)); h2 = demTexel(i0 + vec2(1.0, 1.0)); h3 = demTexel(i0 + vec2(2.0, 1.0));
+  r2 = wx0 * h0 + wx1 * h1 + wx2 * h2 + wx3 * h3;
+  dr2 = dwx0 * h0 + dwx1 * h1 + dwx2 * h2 + dwx3 * h3;
+
+  h0 = demTexel(i0 + vec2(-1.0, 2.0)); h1 = demTexel(i0 + vec2(0.0, 2.0)); h2 = demTexel(i0 + vec2(1.0, 2.0)); h3 = demTexel(i0 + vec2(2.0, 2.0));
+  r3 = wx0 * h0 + wx1 * h1 + wx2 * h2 + wx3 * h3;
+  dr3 = dwx0 * h0 + dwx1 * h1 + dwx2 * h2 + dwx3 * h3;
+
+  float z = wy0 * r0 + wy1 * r1 + wy2 * r2 + wy3 * r3;
+  float dzdxTex = wy0 * dr0 + wy1 * dr1 + wy2 * dr2 + wy3 * dr3;
+  float dzdyTex = dwy0 * r0 + dwy1 * r1 + dwy2 * r2 + dwy3 * r3;
+  return vec3(z, dzdxTex, dzdyTex);
 }
 
-// Fast continuous world-space value noise (100% seamless across Near/Far blocks & zoom levels)
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+// Isotropic 2D Simplex noise (triangular lattice — zero square grid artifacts)
+vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec2 mod289(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+vec3 permute(vec3 x) { return mod289(((x * 34.0) + 1.0) * x); }
+
+float snoise(vec2 v) {
+  const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+  vec2 i  = floor(v + dot(v, C.yy));
+  vec2 x0 = v - i + dot(i, C.xx);
+  vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+  vec4 x12 = x0.xyxy + C.xxzz;
+  x12.xy -= i1;
+  i = mod289(i);
+  vec3 p = permute(permute(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+  vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+  m = m * m;
+  m = m * m;
+  vec3 x = 2.0 * fract(p * C.www) - 1.0;
+  vec3 h = abs(x) - 0.5;
+  vec3 ox = floor(x + 0.5);
+  vec3 a0 = x - ox;
+  m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
+  vec3 g;
+  g.x = a0.x * x0.x + h.x * x0.y;
+  g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+  return 130.0 * dot(m, g);
 }
 
-float vnoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-    u.y
-  );
-}
+const mat2 NOISE_ROT = mat2(0.8, -0.6, 0.6, 0.8);
 
 float fbm(vec2 p) {
   float v = 0.0;
   float amp = 0.55;
   for (int i = 0; i < 3; i++) {
-    v += amp * (vnoise(p) * 2.0 - 1.0);
-    p = p * 2.03 + vec2(17.1, 31.7);
+    v += amp * snoise(p);
+    p = NOISE_ROT * p * 2.03 + vec2(17.1, 31.7);
     amp *= 0.48;
   }
   return v;
+}
+
+// Post-decode bilinear sampling of 16-bit R,G packed prior depth (GL_NEAREST texture)
+// prevents hardware GL_LINEAR from interpolating across 25.6 cm R/G carry boundaries.
+vec3 samplePriorBilinear(vec2 puv) {
+  vec2 sz = vec2(textureSize(u_prior, 0));
+  vec2 p = puv * sz - 0.5;
+  vec2 i0 = floor(p);
+  vec2 f = clamp(p - i0, 0.0, 1.0);
+  float wSum = 0.0;
+  float cmSum = 0.0;
+  float eleSum = 0.0;
+  for (int dy = 0; dy <= 1; dy++) {
+    for (int dx = 0; dx <= 1; dx++) {
+      float wx = dx == 0 ? (1.0 - f.x) : f.x;
+      float wy = dy == 0 ? (1.0 - f.y) : f.y;
+      float w = wx * wy;
+      vec2 uv = clamp((i0 + vec2(float(dx), float(dy)) + 0.5) / sz, vec2(0.5) / sz, 1.0 - vec2(0.5) / sz);
+      vec4 t = texture(u_prior, uv);
+      if (t.a > 0.5) {
+        float cm = (t.r * 256.0 + t.g) * 255.0 * 0.1;
+        float ele = t.b * 6000.0 - 500.0;
+        cmSum += cm * w;
+        eleSum += ele * w;
+        wSum += w;
+      }
+    }
+  }
+  if (wSum < 0.01) return vec3(0.0, 0.0, 0.0);
+  return vec3(cmSum / wSum, eleSum / wSum, wSum);
 }
 
 vec3 depthRamp(float cm) {
@@ -344,30 +423,30 @@ vec3 depthRamp(float cm) {
 void main() {
   vec2 buv = u_subOffset + v_uv * u_subScale;
   vec2 merc = u_blockMerc0 + buv * u_blockSpan;
-  float metresPerUv = u_blockSpan * CIRCUMFERENCE / cosh(PI * (1.0 - 2.0 * merc.y));
+  float cosLat = 1.0 / cosh(PI * (1.0 - 2.0 * merc.y));
+  float metresPerUv = u_blockSpan * CIRCUMFERENCE * cosLat;
   float cell = metresPerUv * TEXEL;
 
-  // Smooth elevation & crisp local normal from Catmull-Rom DEM
-  float z = heightBicubic(buv);
-  float hE = heightBicubic(buv + vec2(TEXEL, 0.0));
-  float hW = heightBicubic(buv - vec2(TEXEL, 0.0));
-  float hS = heightBicubic(buv + vec2(0.0, TEXEL));
-  float hN = heightBicubic(buv - vec2(0.0, TEXEL));
-  float dzdx = (hE - hW) / (2.0 * cell);
-  float dzdy = (hS - hN) / (2.0 * cell);
+  // C2-smooth elevation, analytic normal & crisp full-resolution slope angle directly from 1536x1536 DEM
+  vec3 dem = demBSpline(buv);
+  float z = dem.x;
+  float dzdx = dem.y / cell;
+  float dzdy = dem.z / cell;
   vec3 normal = normalize(vec3(-dzdx, -dzdy, 1.0));
+  float grad = length(vec2(dzdx, dzdy));
+  float resFactor = 1.0 + 0.10 * clamp(log2(max(cell, 1.0) / 5.0), 0.0, 2.5);
+  float slopeDeg = min(90.0, degrees(atan(grad)) * resFactor);
 
-  // Hardware-interpolated Pass 1 terrain features
+  // Hardware-interpolated Pass 1 macro terrain features (35 m / 180 m concavity, 5-sun insolation, Winstral wind)
   vec4 feat = texture(u_feat, buv);
-  float slopeDeg = feat.r * 90.0;
   float concavity = feat.g * 2.0 - 1.0;
   float solarAnomaly = feat.b * 2.0 - 1.0;
   float windShelter = feat.a * 2.0 - 1.0;
 
-  // Continuous world-space coordinates in ~metres (wrapped cleanly to preserve float precision)
-  vec2 worldCell = fract(merc * 4096.0) * 9783.94;
-  float nMacro = fbm(worldCell / 85.0);
-  float nMicro = fbm(worldCell / 14.0);
+  // Seamless world-space coordinates in ~metres anchored to shared u_worldOrigin (zero wrap seams)
+  vec2 worldM = (merc - u_worldOrigin) * (CIRCUMFERENCE * cosLat);
+  float nMacro = fbm(worldM / 95.0);
+  float nMicro = fbm(worldM / 22.0);
 
   // Topographic snowline shift (m)
   float topoShiftM = u_solarOffsetM * solarAnomaly - u_curvOffsetM * concavity - u_windOffsetM * windShelter;
@@ -380,15 +459,15 @@ void main() {
   if (u_hasPrior > 0.5) {
     vec2 puv = (merc - u_priorBounds.xy) / u_priorBounds.zw;
     if (puv.x >= 0.0 && puv.x <= 1.0 && puv.y >= 0.0 && puv.y <= 1.0) {
-      vec4 pr = texture(u_prior, puv);
-      if (pr.a > 0.15) {
-        float priorCm = (pr.r * 256.0 + pr.g) * 255.0 * 0.1;
-        float priorEleM = pr.b * 6000.0 - 500.0;
+      vec3 pr = samplePriorBilinear(puv);
+      if (pr.z > 0.15) {
+        float priorCm = pr.x;
+        float priorEleM = pr.y;
         float downscaled = priorCm * u_liveAdjFactor + 15.0 * ((z - priorEleM - u_liveShiftM - topoShiftM) / 100.0);
-        float blend = smoothstep(0.15, 0.85, pr.a);
+        float blend = smoothstep(0.15, 0.85, pr.z);
         potentialCm = mix(potentialCm, downscaled, blend);
-        halfCover = mix(halfCover, 15.0, blend);
-        maxA = mix(maxA, 0.93, blend);
+        halfCover = mix(halfCover, 10.0, blend);
+        maxA = mix(maxA, 0.94, blend);
       }
     }
   }
@@ -396,35 +475,41 @@ void main() {
   // Bernhardt & Schulz / Gruber cliff shedding modulated by concavity + snow depth
   float depthBonus = clamp(potentialCm / 80.0, 0.0, 4.0);
   float critSlope = u_cliffAngleDeg + 7.0 * concavity + depthBonus;
-  float retention = 1.0 - smoothstep(critSlope - 10.0, critSlope + 9.0, slopeDeg);
+  float retention = 1.0 - smoothstep(critSlope - 6.5, critSlope + 5.5, slopeDeg);
 
   // Sparse micro-ledge snow streaks on rough >55° alpine faces (Sommer et al. 2015)
-  float ledgeMask = smoothstep(0.18, 0.65, nMicro + 0.45 * concavity) * smoothstep(35.0, 120.0, potentialCm);
-  float effRetention = clamp(retention + 0.18 * ledgeMask * (1.0 - retention), 0.0, 1.0);
+  float ledgeMask = smoothstep(0.24, 0.68, nMicro + 0.45 * concavity) * smoothstep(35.0, 120.0, potentialCm);
+  float effRetention = clamp(retention + 0.15 * ledgeMask * (1.0 - retention), 0.0, 1.0);
 
   float heldCm = max(0.0, potentialCm) * effRetention;
 
-  // Organic snowline & cliff-edge feathering via multi-octave world-space fBm
-  float patchJitter = (11.0 * nMacro + 4.5 * nMicro) * effRetention * smoothstep(-18.0, 28.0, potentialCm);
+  // Organic snowline & cliff-edge feathering via isotropic Simplex fBm
+  float patchJitter = (10.0 * nMacro + 4.5 * nMicro) * effRetention * smoothstep(-16.0, 26.0, potentialCm);
   float finalCm = max(0.0, heldCm + patchJitter);
 
+  // Crisp high-contrast snow-vs-bare transition (solid bright white snow next to cleanly exposed rock)
   float coverage = 0.0;
-  if (finalCm > 0.05 && maxA > 0.0) {
-    coverage = maxA * (1.0 - exp(-pow(finalCm / max(4.0, halfCover), 1.35)));
+  if (finalCm > 1.5 && maxA > 0.0) {
+    float edge = smoothstep(1.5, max(6.5, halfCover * 1.15), finalCm);
+    float rich = 1.0 - exp(-pow(finalCm / max(3.5, halfCover * 0.75), 1.65));
+    coverage = maxA * mix(edge, rich, 0.35);
   }
 
-  // Dual-tone alpine snow shading so 3D form stays sculpted rather than flat white
-  float ndotl = smoothstep(0.05, 0.88, dot(normal, normalize(u_lightDir)));
-  float gullyAO = 1.0 - 0.11 * max(0.0, concavity);
-  float grain = 1.0 + 0.025 * nMicro;
+  // Silky bright alpine snow shading (pure white sunlit faces, crisp sky-blue shadows — zero grid noise)
+  float ndotl = smoothstep(0.04, 0.88, dot(normal, normalize(u_lightDir)));
+  float gullyAO = 1.0 - 0.07 * max(0.0, concavity);
 
-  vec3 sunlitSnow = vec3(0.975, 0.988, 1.0);
-  vec3 shadowSnow = vec3(0.67, 0.78, 0.90);
-  vec3 realisticCol = mix(
-    mix(vec3(0.91, 0.95, 0.99), sunlitSnow, 0.5),
-    mix(shadowSnow, sunlitSnow, ndotl),
-    u_shadeStrength
-  ) * gullyAO * grain;
+  vec3 sunlitSnow = vec3(1.0, 1.0, 1.0);
+  vec3 shadowSnow = vec3(0.76, 0.85, 0.96);
+  vec3 realisticCol = clamp(
+    mix(
+      vec3(0.96, 0.98, 1.0),
+      mix(shadowSnow, sunlitSnow, ndotl),
+      u_shadeStrength
+    ) * gullyAO,
+    0.0,
+    1.0
+  );
 
   vec3 depthCol = depthRamp(finalCm) * (0.82 + 0.22 * ndotl) * gullyAO;
   vec3 rgb = mix(realisticCol, depthCol, u_styleDepth);
@@ -435,6 +520,15 @@ void main() {
   if (u_featherEdge > 0.0) {
     float edgeDist = min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y));
     alpha *= smoothstep(0.0, u_featherEdge, edgeDist);
+  }
+
+  // Punch out the Near interior on the Far ring so Far & Near never double-stack alpha or bleed blurry Far pixels
+  if (u_hasHole > 0.5) {
+    vec2 huv = (merc - u_holeRect.xy) / u_holeRect.zw;
+    if (huv.x > 0.0 && huv.x < 1.0 && huv.y > 0.0 && huv.y < 1.0) {
+      float hDist = min(min(huv.x, 1.0 - huv.x), min(huv.y, 1.0 - huv.y));
+      alpha *= 1.0 - smoothstep(0.03, 0.12, hDist);
+    }
   }
 
   // Premultiplied alpha output for crisp MapLibre CanvasSource blending
@@ -645,6 +739,9 @@ export class GpuSnow {
       'u_blockMerc0',
       'u_blockSpan',
       'u_featherEdge',
+      'u_worldOrigin',
+      'u_hasHole',
+      'u_holeRect',
       'u_snowlineM',
       'u_gradientCm',
       'u_baseBoostCm',
@@ -671,8 +768,9 @@ export class GpuSnow {
 
     this.priorTex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.priorTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    // GL_NEAREST is required because R,G pack a 16-bit depth value; bilinear interpolation is done post-decode in PASS2_FRAG.
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
@@ -823,34 +921,39 @@ export class GpuSnow {
     ring.dayKey = this.dayOfYear;
   }
 
-  /** Computes the optimal dynamic viewport crop inside the Near block when zoomed into z15–z19 aerials. */
-  private nearSubWindow(block: DemBlock): { offset: [number, number]; scale: [number, number]; coords: Quad } {
+  /** Computes the optimal dynamic viewport crop inside the Near block for sharp foreground snow over high-res aerials. */
+  private nearSubWindow(block: DemBlock): {
+    offset: [number, number];
+    scale: [number, number];
+    mercRect: [number, number, number, number];
+    coords: Quad;
+  } {
     const n = 2 ** block.z;
     const bMx0 = block.x / n;
     const bMy0 = block.y / n;
     const bSpan = ACROSS / n;
     const zoom = this.map.getZoom();
 
-    if (zoom <= block.z + 1.1) {
-      return { offset: [0, 0], scale: [1, 1], coords: blockCorners(block) };
+    // Target Mercator half-span around camera focus: tight enough to stay razor-sharp at 1536×1536,
+    // wide enough to cover the foreground before seamlessly handing off to the Far horizon ring.
+    const center = this.map.getCenter();
+    const cx = lngToMercX(center.lng);
+    const cy = latToMercY(Math.max(-85, Math.min(85, center.lat)));
+    const targetHalf = 1.65 / 2 ** zoom;
+
+    if (targetHalf * 2 >= bSpan * 0.92) {
+      return {
+        offset: [0, 0],
+        scale: [1, 1],
+        mercRect: [bMx0, bMy0, bSpan, bSpan],
+        coords: blockCorners(block),
+      };
     }
 
-    // Crop to a ~2.2× padded foreground viewport clamped inside the 3×3 Near block
-    // so 1024×1024 achieves ~0.5–1.0 m/px crisp snow over 10 cm SWISSIMAGE.
-    const view = groundBounds(this.map, 45);
-    const vMx0 = lngToMercX(view.west);
-    const vMx1 = lngToMercX(view.east);
-    const vMy0 = latToMercY(Math.min(85, view.north));
-    const vMy1 = latToMercY(Math.max(-85, view.south));
-
-    const cx = (vMx0 + vMx1) * 0.5;
-    const cy = (vMy0 + vMy1) * 0.5;
-    const half = Math.max(Math.abs(vMx1 - vMx0), Math.abs(vMy1 - vMy0)) * 0.9;
-    const clampedHalf = Math.max(bSpan * 0.1, Math.min(bSpan * 0.5, half));
-
-    const mx0 = Math.max(bMx0, Math.min(bMx0 + bSpan - clampedHalf * 2, cx - clampedHalf));
-    const my0 = Math.max(bMy0, Math.min(bMy0 + bSpan - clampedHalf * 2, cy - clampedHalf));
+    const clampedHalf = Math.max(bSpan * 0.12, Math.min(bSpan * 0.5, targetHalf));
     const span = Math.min(bSpan, clampedHalf * 2);
+    const mx0 = Math.max(bMx0, Math.min(bMx0 + bSpan - span, cx - clampedHalf));
+    const my0 = Math.max(bMy0, Math.min(bMy0 + bSpan - span, cy - clampedHalf));
 
     const ox = (mx0 - bMx0) / bSpan;
     const oy = (my0 - bMy0) / bSpan;
@@ -862,6 +965,7 @@ export class GpuSnow {
     return {
       offset: [ox, oy],
       scale: [sc, sc],
+      mercRect: [mx0, my0, span, span],
       coords: [
         [west, north],
         [east, north],
@@ -878,11 +982,20 @@ export class GpuSnow {
     const token = ++this.updateToken;
 
     const farView = groundBounds(this.map, 70);
-    const nearView = groundBounds(this.map, 35);
+    const center = this.map.getCenter();
     const zoom = this.map.getZoom();
 
-    const desiredNearZ = Math.max(9, Math.min(MAX_NEAR_Z, Math.floor(zoom) - 1));
-    const desiredNear = blockForBounds(nearView, 8, desiredNearZ);
+    // Anchor the 3×3 Near ring directly around the camera focus at full screen zoom (up to z15),
+    // so foreground snow stays crisp instead of being forced down to coarse z11 blocks by horizon bounds.
+    const desiredNearZ = Math.max(10, Math.min(MAX_NEAR_Z, Math.round(zoom)));
+    const nearN = 2 ** desiredNearZ;
+    const nearCx = Math.floor(lngToMercX(center.lng) * nearN);
+    const nearCy = Math.floor(latToMercY(Math.max(-85, Math.min(85, center.lat))) * nearN);
+    const desiredNear: DemBlock = {
+      z: desiredNearZ,
+      x: nearCx - 1,
+      y: Math.max(0, Math.min(nearN - ACROSS, nearCy - 1)),
+    };
     const desiredFar = blockForBounds(farView, MIN_FAR_Z, Math.min(DEM_GLOBAL_MAX_Z, Math.max(MIN_FAR_Z, desiredNear.z - 2)));
 
     const farKey = `${desiredFar.z}:${desiredFar.x}:${desiredFar.y}`;
@@ -919,6 +1032,8 @@ export class GpuSnow {
     subOffset: [number, number],
     subScale: [number, number],
     featherEdge: number,
+    worldOrigin: [number, number],
+    holeRect: [number, number, number, number] | null,
   ): void {
     const gl = this.gl!;
     if (!ring.ready || !this.pass2Prog) return;
@@ -940,8 +1055,8 @@ export class GpuSnow {
     const lx = Math.sin(az) * Math.cos(alt);
     const ly = -Math.cos(az) * Math.cos(alt);
     const lz = Math.sin(alt);
-    // Reduce self-shading contrast when SunController is active so SLOT.shadow doesn't double-darken snow
-    const shadeStrength = this.sunSync.enabled ? 0.28 : 0.68;
+    // Self-shading keeps 3D relief sculpted when Sunlight is OFF, and yields cleanly to SLOT.shadow when ON
+    const shadeStrength = this.sunSync.enabled ? 0.24 : 0.65;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, OUT_SIZE, OUT_SIZE);
@@ -967,6 +1082,13 @@ export class GpuSnow {
     gl.uniform2f(u.u_blockMerc0, bMx0, bMy0);
     gl.uniform1f(u.u_blockSpan, bSpan);
     gl.uniform1f(u.u_featherEdge, featherEdge);
+    gl.uniform2f(u.u_worldOrigin, worldOrigin[0], worldOrigin[1]);
+    gl.uniform1f(u.u_hasHole, holeRect ? 1 : 0);
+    if (holeRect) {
+      gl.uniform4f(u.u_holeRect, holeRect[0], holeRect[1], holeRect[2], holeRect[3]);
+    } else {
+      gl.uniform4f(u.u_holeRect, 0, 0, 1, 1);
+    }
 
     gl.uniform1f(u.u_snowlineM, state.mode === 'live' ? state.snowlineM + state.liveSnowlineShiftM : state.snowlineM);
     gl.uniform1f(u.u_gradientCm, curve.gradientCmPer100m);
@@ -1006,9 +1128,15 @@ export class GpuSnow {
 
     const farCoords = blockCorners(this.farRing.block);
     const nearWin = this.nearSubWindow(this.nearRing.block);
+    // Quantized shared Mercator origin keeps world-space Simplex noise identical across Far & Near rings with zero wrap seams.
+    const center = this.map.getCenter();
+    const worldOrigin: [number, number] = [
+      Math.floor(lngToMercX(center.lng) * 256) / 256,
+      Math.floor(latToMercY(Math.max(-85, Math.min(85, center.lat))) * 256) / 256,
+    ];
 
-    this.renderRing(this.farRing, this.farCtx, state, [0, 0], [1, 1], 0);
-    this.renderRing(this.nearRing, this.nearCtx, state, nearWin.offset, nearWin.scale, 0.12);
+    this.renderRing(this.farRing, this.farCtx, state, [0, 0], [1, 1], 0, worldOrigin, nearWin.mercRect);
+    this.renderRing(this.nearRing, this.nearCtx, state, nearWin.offset, nearWin.scale, 0.12, worldOrigin, null);
 
     this.ensureLayers(farCoords, nearWin.coords);
     const farSrc = this.map.getSource(FAR_SOURCE_ID) as CanvasSource | undefined;

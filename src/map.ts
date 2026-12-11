@@ -74,6 +74,15 @@ function registerBlanklessProtocol(): void {
         entry.reject(err);
       }
     };
+    // A crashed worker would leave every pending tile hanging: fail them and start afresh on the next tile.
+    const restart = (reason: string): void => {
+      worker?.terminate();
+      worker = null;
+      for (const entry of pending.values()) entry.reject(new Error(`blankless ${reason}`));
+      pending.clear();
+    };
+    worker.onerror = (event) => restart(event.message || 'worker failed');
+    worker.onmessageerror = () => restart('worker message error');
     return worker;
   };
 

@@ -8,6 +8,7 @@ import { fetchSnowgrid, sampleSnowgrid } from '../layers/snowgrid';
 import type { Bounds } from '../viewport';
 import type { GpuPriorData } from './gpuSnow';
 import type { SnowLiveSource } from './snowModel';
+import { openMeteoFetch, withTimeout } from '../net';
 
 const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
 const GEOSPHERE_NWP = 'https://dataset.api.hub.geosphere.at/v1/grid/forecast/nwp-v2-1h-1km';
@@ -36,6 +37,7 @@ export interface LiveSnowPrior {
 }
 
 const priorCache = new Map<string, { at: number; prior: LiveSnowPrior }>();
+const MAX_PRIORS = 24; // least recently used go first (Map keeps insertion order)
 
 export function clearLivePriorCache(): void {
   priorCache.clear();
@@ -195,8 +197,8 @@ async function fetchOpenMeteoPrior(
       `${OPEN_METEO}?latitude=${lats.join(',')}&longitude=${lngs.join(',')}` +
       `&hourly=snow_depth,snowfall,freezing_level_height,wind_direction_700hPa` +
       `&past_days=2&forecast_days=${forecastDays}&models=${m}`;
-    const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000);
-    const res = await fetch(url, { signal: sig });
+    const sig = withTimeout(signal, 12000);
+    const res = await openMeteoFetch(url, { signal: sig });
     if (!res.ok) throw new Error(`Open-Meteo snow: HTTP ${res.status}`);
     const data = await res.json();
     return Array.isArray(data) ? data : [data];
@@ -420,7 +422,7 @@ async function fetchGeoSphereNwpSnowline(b: { west: number; south: number; east:
       `${GEOSPHERE_NWP}?parameters=snowlmt` +
       `&bbox=${b.south.toFixed(3)},${b.west.toFixed(3)},${b.north.toFixed(3)},${b.east.toFixed(3)}` +
       `&output_format=geojson`;
-    const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000);
+    const sig = withTimeout(signal, 8000);
     const res = await fetch(url, { signal: sig });
     if (!res.ok) return null;
     const json = await res.json();
@@ -542,7 +544,11 @@ export async function fetchLiveSnowPrior(
   const key = `${source}:${Math.round(cLng * 4)}:${Math.round(cLat * 4)}:${options.factorWeather ? 1 : 0}:${dayOffset}`;
   if (!options.force) {
     const hit = priorCache.get(key);
-    if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.prior;
+    if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+      priorCache.delete(key);
+      priorCache.set(key, hit);
+      return hit.prior;
+    }
   }
 
   let prior: LiveSnowPrior | null = null;
@@ -574,6 +580,8 @@ export async function fetchLiveSnowPrior(
       .catch(() => {});
   }
 
+  priorCache.delete(key);
   priorCache.set(key, { at: Date.now(), prior });
+  while (priorCache.size > MAX_PRIORS) priorCache.delete(priorCache.keys().next().value!);
   return prior;
 }

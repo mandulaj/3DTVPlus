@@ -1,6 +1,7 @@
 // Route intelligence: sun/shadow exposure, aspect-crux breakdown, steepness hazards, and CH wildlife quiet-zone checks.
 import * as SunCalc from 'suncalc';
 import { elevations } from './elevation';
+import { withTimeout } from './net';
 
 export type Point = [lng: number, lat: number];
 export const ASPECTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
@@ -285,7 +286,7 @@ export async function checkWildlifeHits(coords: Point[], signal?: AbortSignal): 
         limit: '3',
       });
       try {
-        const res = await fetch(`${url}?${q}`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000) });
+        const res = await fetch(`${url}?${q}`, { signal: withTimeout(signal, 8000) });
         if (!res.ok) return;
         const data = await res.json();
         const results = (data.results ?? []) as any[];

@@ -606,7 +606,7 @@ function blockCorners(block: DemBlock): Quad {
 }
 
 export class GpuSnow {
-  readonly supported: boolean;
+  private glState: 'idle' | 'ready' | 'lost' | 'failed' = 'idle';
 
   private glCanvas: HTMLCanvasElement;
   private farCanvas: HTMLCanvasElement;
@@ -660,13 +660,41 @@ export class GpuSnow {
     this.demCanvas.height = DEM_SIZE;
     this.demCtx = this.demCanvas.getContext('2d')!;
 
-    const gl = this.glCanvas.getContext('webgl2', {
-      alpha: true,
-      premultipliedAlpha: true,
-      preserveDrawingBuffer: true,
-      antialias: false,
+    // A lost context (common on phones in the background) takes every GL object with it: drop
+    // them and build afresh on the next use once the browser gives the context back.
+    this.glCanvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault(); // ask for it back
+      this.glState = 'lost';
+      this.updateToken++;
+      this.gl = null;
+      this.vao = null;
+      this.pass1Prog = null;
+      this.pass2Prog = null;
+      this.u1 = {};
+      this.u2 = {};
+      this.farRing = null;
+      this.nearRing = null;
+      this.priorTex = null;
     });
-    this.supported = Boolean(gl && this.initGl(gl));
+    this.glCanvas.addEventListener('webglcontextrestored', () => {
+      if (this.glState !== 'lost') return;
+      this.glState = 'idle';
+      if (this.visible && this.lastState) void this.update(this.lastState);
+    });
+  }
+
+  /** Whether WebGL2 works here. The context is only made on first use: most visits never need it. */
+  get supported(): boolean {
+    if (this.glState === 'idle') {
+      const gl = this.glCanvas.getContext('webgl2', {
+        alpha: true,
+        premultipliedAlpha: true,
+        preserveDrawingBuffer: true,
+        antialias: false,
+      });
+      this.glState = gl && !gl.isContextLost() && this.initGl(gl) ? 'ready' : gl?.isContextLost() ? 'lost' : 'failed';
+    }
+    return this.glState === 'ready';
   }
 
   private compileProgram(gl: WebGL2RenderingContext, vertSrc: string, fragSrc: string): WebGLProgram | null {
@@ -790,6 +818,7 @@ export class GpuSnow {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 0]));
+    if (this.prior) this.uploadPrior(); // set before the context was made (or before it was lost)
 
     return true;
   }
@@ -802,8 +831,17 @@ export class GpuSnow {
 
   setPrior(prior: GpuPriorData | null, autoWindDeg: number | null): void {
     this.autoWindDeg = autoWindDeg;
+    this.prior = prior;
     if (!this.gl || !this.priorTex) return;
-    const gl = this.gl;
+    this.uploadPrior();
+    if (this.visible && this.lastState) this.render(this.lastState);
+  }
+
+  private prior: GpuPriorData | null = null;
+
+  private uploadPrior(): void {
+    const gl = this.gl!;
+    const prior = this.prior;
     gl.bindTexture(gl.TEXTURE_2D, this.priorTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
@@ -818,11 +856,10 @@ export class GpuSnow {
       this.priorEleWeight = 1;
       this.priorLapseCm = 10;
     }
-    if (this.visible && this.lastState) this.render(this.lastState);
   }
 
   setVisible(on: boolean): void {
-    if (!this.supported || this.visible === on) return;
+    if (this.visible === on || (on && !this.supported)) return;
     this.visible = on;
     for (const lid of [FAR_LAYER_ID, NEAR_LAYER_ID]) {
       if (this.map.getLayer(lid)) this.map.setLayoutProperty(lid, 'visibility', on ? 'visible' : 'none');

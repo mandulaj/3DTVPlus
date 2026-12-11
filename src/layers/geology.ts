@@ -2,6 +2,7 @@
 import type * as maplibregl from 'maplibre-gl';
 import { SLOT } from '../map';
 import type { Legend } from './slf';
+import { withTimeout } from '../net';
 
 export interface GeologyInfo {
   name: string;
@@ -236,7 +237,7 @@ export async function geologyAt(
   signal?: AbortSignal,
 ): Promise<GeologyInfo | null> {
   if (!active.ch && !active.global) return null;
-  const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(7000)]) : AbortSignal.timeout(7000);
+  const sig = withTimeout(signal, 7000);
 
   if (active.ch && lng >= 5.9 && lng <= 10.6 && lat >= 45.7 && lat <= 47.9) {
     try {

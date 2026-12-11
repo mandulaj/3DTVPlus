@@ -9,6 +9,7 @@ import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
 import { formatLastUpdate } from './gipfelbuch';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
+import { withTimeout } from '../net';
 
 const escapeHtml = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -104,7 +105,7 @@ export class NzDocTracks {
         resultRecordCount: '250',
         f: 'geojson',
       });
-      const res = await fetch(`${DOC_API}?${q}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]) });
+      const res = await fetch(`${DOC_API}?${q}`, { signal: withTimeout(controller.signal, 12000) });
       if (!res.ok) throw new Error(`NZ DOC: HTTP ${res.status}`);
       const data = await res.json();
       if (token !== this.request || !this.enabled) return;
@@ -198,7 +199,7 @@ export class CamptocampOutings {
     this.onHint('Loading recent Camptocamp outings…');
     try {
       const res = await fetch(`https://api.camptocamp.org/outings?bbox=${bbox}&limit=40&pl=en`, {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+        signal: withTimeout(controller.signal, 12000),
       });
       if (!res.ok) throw new Error(`Camptocamp outings: HTTP ${res.status}`);
       const data = await res.json();

@@ -1,5 +1,6 @@
 import type { SunController, SunInfo } from '../sun/sun';
 import { h, slider } from './dom';
+import { openMeteoFetch, withTimeout } from '../net';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 // Times are shown in the time zone of the place on the map, when that differs from the browser's
@@ -134,8 +135,8 @@ export class SunControls {
     const controller = (this.zoneAbort = new AbortController());
     let found: string | null = null;
     try {
-      const response = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(1)}&longitude=${lng.toFixed(1)}&current=temperature_2m&timezone=auto`, {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+      const response = await openMeteoFetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(1)}&longitude=${lng.toFixed(1)}&current=temperature_2m&timezone=auto`, {
+        signal: withTimeout(controller.signal, 8000),
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const name = (await response.json()).timezone as string | undefined;

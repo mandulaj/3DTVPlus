@@ -4,6 +4,7 @@
 import * as maplibregl from 'maplibre-gl';
 import { groundBounds } from '../viewport';
 import { ensurePinSprite, SymbolPointLayer } from './symbolLayer';
+import { withTimeout } from '../net';
 
 const DATA = './data/webcams.json';
 const WINDY = 'https://api.windy.com/webcams/api/v3/webcams';
@@ -156,7 +157,7 @@ export class Webcams {
     const query = new URLSearchParams({ bbox: [view.north, view.east, view.south, view.west].map((v) => v.toFixed(4)).join(','), include: 'images,location,urls', limit: '50', lang: 'en' });
     const response = await fetch(`${WINDY}?${query}`, {
       headers: { 'x-windy-api-key': this.windyKey() },
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+      signal: withTimeout(controller.signal, 12000),
     });
     if (response.status === 401 || response.status === 403) throw new Error('Windy did not accept the API key (check it under Settings)');
     if (!response.ok) throw new Error(`Windy: HTTP ${response.status}`);

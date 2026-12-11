@@ -3,7 +3,9 @@ import type * as maplibregl from 'maplibre-gl';
 import { byId, defaultParam } from './layers/catalog';
 import type { LayerManager } from './layers/manager';
 
-const TILE_CACHE = 'terrain-tiles-v1';
+// Cache names: keep in sync with public/sw.js, which serves tiles from both.
+const TILE_CACHE = 'terrain-tiles-v2'; // browsing cache (trimmed, expires)
+const OFFLINE_CACHE = 'terrain-offline-v1'; // "Download area": never trimmed
 const DEM_TILES = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
 const MAX_TILES = 160;
 
@@ -57,7 +59,7 @@ export async function downloadAreaForOffline(
     if (urls.length >= MAX_TILES) break;
   }
 
-  const cache = await caches.open(TILE_CACHE);
+  const cache = await caches.open(OFFLINE_CACHE);
   let done = 0;
   let saved = 0;
   onProgress(`Downloading 0 / ${urls.length} tiles…`);
@@ -68,7 +70,7 @@ export async function downloadAreaForOffline(
         try {
           if (!(await cache.match(url))) {
             const res = await fetch(url);
-            if (res.ok || res.type === 'opaque') {
+            if (res.ok) {
               await cache.put(url, res);
               saved++;
             }
@@ -89,5 +91,5 @@ export async function downloadAreaForOffline(
 
 export async function clearOfflineCache(): Promise<void> {
   if (!('caches' in window)) return;
-  await caches.delete(TILE_CACHE);
+  await Promise.all([caches.delete(OFFLINE_CACHE), caches.delete(TILE_CACHE)]);
 }

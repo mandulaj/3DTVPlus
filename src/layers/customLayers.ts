@@ -6,6 +6,9 @@ import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { idbDelete, idbGetAll, idbPut } from '../storage';
 import { parseCustomLayerFile, type BBox } from './customLayerFiles';
+import { toast } from '../ui/dom';
+
+const saveFailed = (): void => toast('Could not save custom layers to browser storage.');
 
 export interface CustomLayerRecord {
   id: string;
@@ -43,7 +46,7 @@ export class CustomLayers {
       rec.id,
       window.setTimeout(() => {
         this.persistTimers.delete(rec.id);
-        void idbPut('customLayers', rec.id, rec);
+        idbPut('customLayers', rec.id, rec).catch(saveFailed);
       }, 350),
     );
   }
@@ -116,7 +119,7 @@ export class CustomLayers {
     rec.enabled = on;
     if (on) this.mount(rec);
     else this.unmount(rec);
-    void idbPut('customLayers', rec.id, rec);
+    idbPut('customLayers', rec.id, rec).catch(saveFailed);
     this.onChange();
   }
 
@@ -130,7 +133,7 @@ export class CustomLayers {
       this.unmount(rec);
       this.mount(rec);
     }
-    void idbPut('customLayers', rec.id, rec);
+    idbPut('customLayers', rec.id, rec).catch(saveFailed);
     this.onChange();
   }
 
@@ -186,7 +189,7 @@ export class CustomLayers {
     }
     const [rec] = this.layers.splice(idx, 1);
     this.unmount(rec);
-    void idbDelete('customLayers', id);
+    idbDelete('customLayers', id).catch(saveFailed);
     this.onChange();
   }
 

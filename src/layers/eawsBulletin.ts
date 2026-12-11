@@ -3,6 +3,7 @@
 import type * as maplibregl from 'maplibre-gl';
 import { SLOT } from '../map';
 import { aspectRoseSvg, type DangerSampler, type Legend } from './slf';
+import { withTimeout } from '../net';
 
 const SOURCE = 'eaws-bulletin';
 const FILL = 'eaws-bulletin';
@@ -169,7 +170,7 @@ export class EawsBulletin {
     try {
       const results = await Promise.allSettled(
         EAWS_FEEDS.map(async (url) => {
-          const res = await fetch(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+          const res = await fetch(url, { signal: withTimeout(controller.signal, 15000) });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return (await res.json()) as { features?: any[] };
         }),

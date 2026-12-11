@@ -7,6 +7,7 @@ import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
 import { CLOUD_HOURLY_FIELDS, CLOUD_LEVELS, Cloud3DLayer, resolveCloudProfile, type Cloud3DVolume, type CloudSliceSpec } from './cloud3d';
 import type { Legend } from './slf';
+import { openMeteoFetch, openMeteoRetryAt, RateLimitedError, withTimeout } from '../net';
 
 const API = 'https://api.open-meteo.com/v1/forecast';
 const SOURCE_ID = 'meteo-overlay';
@@ -173,7 +174,6 @@ export class MeteoOverlay {
   private currentCloudVolume: Cloud3DVolume | null = null;
   private grid: GridCache | null = null;
   private cloudGrid: CloudGridCache | null = null;
-  private cooldownUntil = 0;
   private timer: number | undefined;
   private request = 0;
   private abort: AbortController | null = null;
@@ -250,6 +250,13 @@ export class MeteoOverlay {
     this.timer = window.setTimeout(() => void this.load(), delay);
   }
 
+  /** Rate limited by Open-Meteo: say so and try once more when the cooldown is over. */
+  private retryLater(at: number): void {
+    const secs = Math.max(1, Math.ceil((at - Date.now()) / 1000));
+    this.onHint(`Open-Meteo rate limit — retrying in ${secs}s`);
+    this.schedule(secs * 1000 + 500);
+  }
+
   private async load(): Promise<void> {
     if (!this.variable) return;
     if (this.variable === 'cloud_cover') {
@@ -266,9 +273,8 @@ export class MeteoOverlay {
       this.draw();
       return;
     }
-    if (Date.now() < this.cooldownUntil) {
-      const secs = Math.ceil((this.cooldownUntil - Date.now()) / 1000);
-      this.onHint(`Open-Meteo rate limit — retrying in ${secs}s`);
+    if (Date.now() < openMeteoRetryAt()) {
+      this.retryLater(openMeteoRetryAt());
       return;
     }
     const padLng = Math.max(0.12, (b.east - b.west) * 0.35);
@@ -305,11 +311,7 @@ export class MeteoOverlay {
     if (effectiveModel !== 'best_match') q.set('models', effectiveModel);
 
     try {
-      const res = await fetch(`${API}?${q}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
-      if (res.status === 429) {
-        this.cooldownUntil = Date.now() + 60_000;
-        throw new Error('Open-Meteo rate limit (HTTP 429) — wait ~1 min');
-      }
+      const res = await openMeteoFetch(`${API}?${q}`, { signal: withTimeout(controller.signal, 15000) });
       if (!res.ok) throw new Error(`Meteo API: HTTP ${res.status}`);
       const raw = await res.json();
       if (token !== this.request || !this.variable) return;
@@ -333,6 +335,7 @@ export class MeteoOverlay {
       this.draw();
     } catch (err) {
       if (token !== this.request || (err as Error).name === 'AbortError') return;
+      if (err instanceof RateLimitedError) return this.retryLater(err.retryAt);
       this.onHint(null);
       this.onError((err as Error).message);
     }
@@ -466,9 +469,8 @@ export class MeteoOverlay {
       this.drawClouds3D();
       return;
     }
-    if (Date.now() < this.cooldownUntil) {
-      const secs = Math.ceil((this.cooldownUntil - Date.now()) / 1000);
-      this.onHint(`Open-Meteo rate limit — retrying in ${secs}s`);
+    if (Date.now() < openMeteoRetryAt()) {
+      this.retryLater(openMeteoRetryAt());
       return;
     }
     const padLng = Math.max(0.15, (b.east - b.west) * 0.4);
@@ -505,11 +507,7 @@ export class MeteoOverlay {
     if (this.model !== 'best_match') q.set('models', this.model);
 
     try {
-      const res = await fetch(`${API}?${q}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
-      if (res.status === 429) {
-        this.cooldownUntil = Date.now() + 60_000;
-        throw new Error('Open-Meteo rate limit (HTTP 429) — wait ~1 min');
-      }
+      const res = await openMeteoFetch(`${API}?${q}`, { signal: withTimeout(controller.signal, 15000) });
       if (!res.ok) throw new Error(`3D Cloud API: HTTP ${res.status}`);
       const raw = await res.json();
       if (token !== this.request || this.variable !== 'cloud_cover') return;
@@ -527,6 +525,7 @@ export class MeteoOverlay {
       this.drawClouds3D();
     } catch (err) {
       if (token !== this.request || (err as Error).name === 'AbortError') return;
+      if (err instanceof RateLimitedError) return this.retryLater(err.retryAt);
       this.onHint(null);
       this.onError((err as Error).message);
     }
@@ -624,8 +623,8 @@ export async function fetchRouteMeteo(
     timezone: 'UTC',
   });
   if (model !== 'best_match') q.set('models', model);
-  const res = await fetch(`${API}?${q}`, {
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
+  const res = await openMeteoFetch(`${API}?${q}`, {
+    signal: withTimeout(signal, 12000),
   });
   if (!res.ok) throw new Error(`Route meteo: HTTP ${res.status}`);
   const raw = await res.json();

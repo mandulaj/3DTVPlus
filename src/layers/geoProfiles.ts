@@ -28,6 +28,7 @@ const CASING = 'geo-profiles-casing';
 const MARKED = 'geo-profiles-marked';
 const COLOUR = '#c026d3';
 const PLACED_KEY = 'terrain-viewer.sections'; // where the ends of sections were set on their plates, by section id
+const MAX_PLACED = 200;
 
 type Point = [number, number];
 const RAD = Math.PI / 180;
@@ -63,7 +64,11 @@ function storePlacement(id: string, points: [PlatePoint, PlatePoint] | null, off
     const all = JSON.parse(localStorage.getItem(PLACED_KEY) ?? '{}');
     if (points) {
       const coords = [points[0].x, points[0].y, points[1].x, points[1].y].map((v) => Math.round(v * 10) / 10);
+      delete all[id]; // re-insert: the newest placements come last
       all[id] = offsetX || offsetY || flip ? [...coords, Math.round(offsetX), Math.round(offsetY), flip ? 1 : 0] : coords;
+      // Keep the most recent ones only (key order is insertion order, apart from integer-like ids).
+      const keys = Object.keys(all);
+      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_PLACED))) delete all[old];
     } else delete all[id];
     localStorage.setItem(PLACED_KEY, JSON.stringify(all));
   } catch {

@@ -1,3 +1,4 @@
+import { withTimeout } from './net';
 // Off-main-thread flood-fill worker for `blankless://` historic aerial imagery tiles.
 // Removes white border pixels that touch the tile edge while keeping interior snow/roofs intact.
 
@@ -34,7 +35,7 @@ self.onmessage = async (event: MessageEvent<BlanklessRequest>) => {
   const ctrl = new AbortController();
   controllers.set(msg.id, ctrl);
   try {
-    const response = await fetch(msg.url!, { signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(15000)]) });
+    const response = await fetch(msg.url!, { signal: withTimeout(ctrl.signal, 15000) });
     if (!response.ok) throw new Error(`Tile ${response.status}`);
     const blob = await response.blob();
     if (ctrl.signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });

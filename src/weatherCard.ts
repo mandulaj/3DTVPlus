@@ -4,6 +4,7 @@ import { ESC, onEscape } from './clickRouter';
 import { CLOUD_HOURLY_FIELDS, CLOUD_LEVELS, estimateCloudBaseM, resolveCloudProfile } from './layers/cloud3d';
 import { conditionLinksFor } from './layers/conditionLinks';
 import type { SlfLayers } from './layers/slf';
+import { openMeteoFetch, RateLimitedError } from './net';
 import { h } from './ui/dom';
 import { COMPASS, meteoSwissAddress, symbol, type Spot } from './weather';
 
@@ -151,7 +152,7 @@ export class WeatherCard {
       },
       (err) => {
         if (live()) {
-          const msg = (err as Error)?.message?.includes('429')
+          const msg = err instanceof RateLimitedError
             ? 'Open-Meteo rate limit reached (HTTP 429) — wait ~1 minute and try again.'
             : 'Forecast unavailable right now.';
           now.body.replaceChildren(h('div', { class: 'muted' }, msg));
@@ -217,7 +218,7 @@ export class WeatherCard {
       forecast_days: '8',
     });
     if (spot.ele !== undefined) query.set('elevation', String(Math.round(spot.ele)));
-    const response = await fetch(`${API}?${query}`, { signal: AbortSignal.timeout(12000) });
+    const response = await openMeteoFetch(`${API}?${query}`, { signal: AbortSignal.timeout(12000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     // The hour the current values belong to.

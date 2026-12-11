@@ -179,7 +179,7 @@ export function farBlock(near: Block): Block {
 }
 
 export class GpuShadows {
-  readonly supported: boolean;
+  private glState: 'idle' | 'ready' | 'lost' | 'failed' = 'idle';
   private canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext | null = null;
   private program: WebGLProgram | null = null;
@@ -207,8 +207,32 @@ export class GpuShadows {
     this.demCanvas.height = DEM_SIZE;
     this.demCtx = this.demCanvas.getContext('2d', { willReadFrequently: true })!;
 
-    const gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
-    this.supported = Boolean(gl && this.initGl(gl));
+    // A lost context (common on phones in the background) takes every GL object with it: drop
+    // them and build afresh on the next use once the browser gives the context back.
+    this.canvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault(); // ask for it back
+      this.glState = 'lost';
+      this.gl = null;
+      this.program = null;
+      this.vao = null;
+      this.nearTex = null;
+      this.farTex = null;
+      this.uniforms = {};
+      this.region = null;
+      this.loading = null;
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      if (this.glState === 'lost') this.glState = 'idle';
+    });
+  }
+
+  /** Whether WebGL2 works here. The context is only made on first use: most visits never need it. */
+  get supported(): boolean {
+    if (this.glState === 'idle') {
+      const gl = this.canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
+      this.glState = gl && !gl.isContextLost() && this.initGl(gl) ? 'ready' : gl?.isContextLost() ? 'lost' : 'failed';
+    }
+    return this.glState === 'ready';
   }
 
   private initGl(gl: WebGL2RenderingContext): boolean {
@@ -285,7 +309,7 @@ export class GpuShadows {
   }
 
   setVisible(on: boolean): void {
-    if (!this.supported || this.visible === on) return;
+    if (this.visible === on || (on && !this.supported)) return;
     this.visible = on;
     if (this.map.getLayer(LAYER_ID)) this.map.setLayoutProperty(LAYER_ID, 'visibility', on ? 'visible' : 'none');
     if (!on) {

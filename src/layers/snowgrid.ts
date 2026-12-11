@@ -6,6 +6,7 @@ import type { CanvasSource } from 'maplibre-gl';
 import { SLOT } from '../map';
 import { status } from '../ui/status';
 import type { Legend, SnowSampler } from './slf';
+import { withTimeout } from '../net';
 
 const SNOWGRID_API = 'https://dataset.api.hub.geosphere.at/v1/grid/historical/snowgrid_cl-v2-1d-1km';
 const ATTRIBUTION = '© <a href="https://data.hub.geosphere.at" target="_blank">GeoSphere Austria</a> SNOWGRID-CL (CC BY 4.0)';
@@ -243,7 +244,7 @@ export async function fetchSnowgrid(
       `&bbox=${bbox[0].toFixed(3)},${bbox[1].toFixed(3)},${bbox[2].toFixed(3)},${bbox[3].toFixed(3)}` +
       `&output_format=geojson`;
     try {
-      const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(18000)]) : AbortSignal.timeout(18000);
+      const sig = withTimeout(signal, 18000);
       const res = await fetch(url, { signal: sig });
       if (!res.ok) {
         lastErr = new Error(`GeoSphere SNOWGRID: HTTP ${res.status}`);

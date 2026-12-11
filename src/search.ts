@@ -5,6 +5,7 @@ import * as maplibregl from 'maplibre-gl';
 import { isTyping } from './interaction';
 import { vectorLayers } from './map';
 import { h } from './ui/dom';
+import { withTimeout } from './net';
 
 const PHOTON = 'https://photon.komoot.io/api/';
 // Everything except streets and house numbers.
@@ -119,7 +120,7 @@ export function enableSearch(map: maplibregl.Map): void {
     const query = new URLSearchParams({ q: text, limit: '8', lang: 'en', lat: centre.lat.toFixed(3), lon: centre.lng.toFixed(3) });
     for (const layer of LAYERS) query.append('layer', layer);
     try {
-      const response = await fetch(`${PHOTON}?${query}`, { signal: AbortSignal.any([searchController.signal, AbortSignal.timeout(10000)]) });
+      const response = await fetch(`${PHOTON}?${query}`, { signal: withTimeout(searchController.signal, 10000) });
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json();
       if (token !== request) return;

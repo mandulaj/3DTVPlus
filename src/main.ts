@@ -63,11 +63,20 @@ import { CamptocampOutings, NzDocTracks } from './layers/globalRoutes';
 import { MeteoOverlay } from './layers/meteoOverlay';
 import { CloudSliceController } from './layers/cloudSlice';
 import { RadarOverlay } from './layers/radarOverlay';
+import { isPersistent } from './storage';
 import { registerOfflineSw, downloadAreaForOffline, clearOfflineCache } from './offline';
 import { ASPECT_LEGEND, CONTOURS_LEGEND, registerTopoProtocol, SLOPE_LEGEND } from './layers/topoOverlays';
 import { formatGeologyHtml, geologyAt, GeologyAgeLayer, geologyLegend } from './layers/geology';
 import { decodeFilter, encodeFilter, type SacColourMode } from './layers/routeFilter';
 import { SAC_DISCIPLINES, SacRoutes, type SacDiscipline } from './layers/sac';
+
+// Stray promise failures: log them, never spam the UI.
+window.addEventListener('unhandledrejection', (event) => {
+  console.warn('Unhandled promise rejection:', event.reason);
+});
+void isPersistent().then((ok) => {
+  if (!ok) toast('Storage unavailable: tracks and layers will not be saved.', 'info');
+});
 
 // A shared link carries everything in one compressed parameter: unfold it into the ordinary
 // address before anything reads the address.

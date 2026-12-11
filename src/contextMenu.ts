@@ -12,6 +12,7 @@ import { placeName } from './places';
 import type { Planner } from './planner';
 import { symbol as weatherSymbol } from './weather';
 import type { SnowPointEstimate } from './snow/snowController';
+import { openMeteoFetch, withTimeout } from './net';
 
 const RAD = Math.PI / 180;
 export function enableContextMenu(
@@ -135,9 +136,9 @@ export function enableContextMenu(
     // Compact live weather pill (icon + temp + wind) + modelled snow depth.
     weatherAbort?.abort();
     const wCtrl = (weatherAbort = new AbortController());
-    void fetch(
+    void openMeteoFetch(
       `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&current=temperature_2m,weather_code,wind_speed_10m&hourly=snow_depth&forecast_days=1`,
-      { signal: AbortSignal.any([wCtrl.signal, AbortSignal.timeout(6000)]) },
+      { signal: withTimeout(wCtrl.signal, 6000) },
     )
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {

@@ -8,6 +8,7 @@ import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { describeStats, linesOf, trackStats } from '../trackStats';
 import type { LayerManager } from './manager';
+import { withTimeout } from '../net';
 
 /** Overlay id in catalog.ts → layer id at geo.admin.ch. */
 const ROUTE_LAYERS: Record<string, string> = {
@@ -70,7 +71,7 @@ export function enableRouteInfo(map: maplibregl.Map, layers: LayerManager, popup
     });
     let results: RouteResult[];
     try {
-      const response = await fetch(`${IDENTIFY}?${query}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
+      const response = await fetch(`${IDENTIFY}?${query}`, { signal: withTimeout(controller.signal, 10000) });
       if (!response.ok) return pass();
       results = (await response.json()).results ?? [];
     } catch {

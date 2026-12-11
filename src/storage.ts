@@ -13,19 +13,40 @@ function openDb(): Promise<IDBDatabase | null> {
   dbPromise ??= new Promise<IDBDatabase | null>((resolve) => {
     try {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
+      let blocked = false;
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
         if (!db.objectStoreNames.contains('customLayers')) db.createObjectStore('customLayers', { keyPath: 'id' });
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        // Another tab upgrading the schema: let go so it can proceed; the next call reopens.
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        // Opened after an earlier `blocked`: later calls use this connection.
+        if (blocked) dbPromise = Promise.resolve(db);
+        resolve(db);
+      };
       req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      // Blocked by another tab: use memory for now but try a real open again next time.
+      req.onblocked = () => {
+        blocked = true;
+        dbPromise = null;
+        resolve(null);
+      };
     } catch {
       resolve(null);
     }
   });
   return dbPromise;
+}
+
+/** True once a real IndexedDB is open (false: memory fallback, nothing survives a reload). */
+export async function isPersistent(): Promise<boolean> {
+  return (await openDb()) !== null;
 }
 
 export async function idbGet<T>(store: StoreName, key: string): Promise<T | undefined> {
@@ -51,6 +72,7 @@ export async function idbPut<T>(store: StoreName, key: string, value: T): Promis
     else tx.objectStore(store).put(value, key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
 }
 
@@ -65,6 +87,7 @@ export async function idbDelete(store: StoreName, key: string): Promise<void> {
     tx.objectStore(store).delete(key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB transaction aborted'));
   });
 }
 

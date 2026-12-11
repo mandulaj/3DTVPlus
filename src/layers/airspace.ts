@@ -6,6 +6,7 @@ import { elevations } from '../elevation';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
+import { withTimeout } from '../net';
 
 const SOURCE = 'openaip-airspace';
 const EXTRUSION = 'openaip-airspace-3d';
@@ -198,7 +199,7 @@ export class AirspaceLayer {
     this.onHint('Loading 3D airspace…');
     try {
       const url = `https://api.core.openaip.net/api/airspaces?bbox=${encodeURIComponent(bbox)}&limit=100`;
-      const res = await fetch(url, { headers: { 'x-openaip-api-key': key }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+      const res = await fetch(url, { headers: { 'x-openaip-api-key': key }, signal: withTimeout(controller.signal, 15000) });
       if (!res.ok) throw new Error(`OpenAIP: HTTP ${res.status}`);
       const json = await res.json();
       if (token !== this.request || !this.enabled) return;

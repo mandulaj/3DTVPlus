@@ -51,6 +51,7 @@ export class TerrainCheck {
   private summary = h('div', { class: 'check-summary' });
   private legend = h('div', { class: 'check-legend' });
   private drawButton: HTMLButtonElement;
+  private cancelButton: HTMLButtonElement;
   private outline: Point[] = [];
   private run: Run | null = null;
   private busy = false;
@@ -61,7 +62,8 @@ export class TerrainCheck {
     /** The route in the planner, if any. */
     private route: () => Point[],
   ) {
-    this.drawButton = h('button', { type: 'button', class: 'plan-button', title: 'Click the corners of an area on the map; double-click or Enter to finish, Esc to cancel', onclick: () => (interaction.drawing && this.outline ? this.finishDrawing(false) : this.startDrawing()) }, '▱ Draw area');
+    this.drawButton = h('button', { type: 'button', class: 'plan-button', title: 'Click the corners of an area on the map; double-click or Enter to finish, Esc to cancel', onclick: () => (this.drawing ? this.finishDrawing(true) : this.startDrawing()) }, '▱ Draw area');
+    this.cancelButton = h('button', { type: 'button', class: 'plan-button', hidden: true, title: 'Discard the area (Esc)', onclick: () => this.finishDrawing(false) }, 'Cancel');
     const along = h('button', { type: 'button', class: 'plan-button', title: `A strip ${CORRIDOR} m either side of the route open in the route planner`, onclick: () => void this.alongRoute() }, '〰 Along route');
     const clear = h('button', { type: 'button', class: 'plan-button', onclick: () => this.clear() }, 'Clear');
     this.level.addEventListener('change', () => (this.manual.hidden = this.level.value === '0'));
@@ -87,7 +89,7 @@ export class TerrainCheck {
         { class: 'section-body' },
         h('label', { class: 'row' }, h('span', {}, 'Danger'), this.level),
         this.manual,
-        h('div', { class: 'plan-row' }, this.drawButton, along),
+        h('div', { class: 'plan-row' }, this.drawButton, this.cancelButton, along),
         h('div', { class: 'plan-row' }, this.view, clear),
         this.status,
         this.summary,
@@ -126,6 +128,7 @@ export class TerrainCheck {
     this.map.doubleClickZoom.disable();
     this.map.getCanvas().style.cursor = 'crosshair';
     this.drawButton.textContent = '✓ Finish area';
+    this.cancelButton.hidden = false;
     this.status.textContent = 'Click the corners of the area; double-click the last one.';
     this.showOutline();
   }
@@ -136,6 +139,7 @@ export class TerrainCheck {
     interaction.setMode('explore');
     this.map.getCanvas().style.cursor = '';
     this.drawButton.textContent = '▱ Draw area';
+    this.cancelButton.hidden = true;
     window.setTimeout(() => this.map.doubleClickZoom.enable(), 300); // after this double click
     // A double click adds its point twice.
     const corners = this.outline.filter((p, i, all) => i === 0 || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > 1e-6);

@@ -74,7 +74,8 @@ export class SnowController {
     const next: EstimatedSnowState = { ...prev, ...patch };
     this.state = next;
 
-    if (!this.gpu.supported) {
+    // Asking `supported` makes the WebGL context: not before the snow is switched on.
+    if ((next.enabled || prev.enabled) && !this.gpu.supported) {
       if (next.enabled && !prev.enabled) {
         this.onError('Estimated snow requires WebGL2 support in this browser.');
         this.state.enabled = false;

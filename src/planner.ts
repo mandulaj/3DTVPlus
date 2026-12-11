@@ -1486,6 +1486,7 @@ export class Planner {
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       if (this.pinch || this.pinched) this.select(before); // the drag was the start of a pinch
       else if (!moved) this.select(null);

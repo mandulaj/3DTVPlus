@@ -2,6 +2,7 @@
 import * as maplibregl from 'maplibre-gl';
 import { h } from '../ui/dom';
 import { ensurePinSprite, SymbolPointLayer } from './symbolLayer';
+import { withTimeout } from '../net';
 
 const MIN_ZOOM = 11;
 const API = 'https://transport.opendata.ch/v1';
@@ -75,7 +76,7 @@ export class TransitStops {
     const controller = (this.controller = new AbortController());
     try {
       const res = await fetch(`${API}/locations?x=${lat.toFixed(4)}&y=${lng.toFixed(4)}&type=station`, {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+        signal: withTimeout(controller.signal, 10000),
       });
       if (!res.ok) throw new Error(`Transit API: HTTP ${res.status}`);
       const data = await res.json();

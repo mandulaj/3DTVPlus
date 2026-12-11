@@ -5,6 +5,7 @@ import * as maplibregl from 'maplibre-gl';
 import type { ImageSource, MapGeoJSONFeature } from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
+import { withTimeout } from '../net';
 
 const SLF_ATTRIBUTION = '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a>';
 
@@ -90,6 +91,19 @@ const DANGER: Record<string, { level: number; color: string }> = {
   high: { level: 4, color: '#ff0000' },
   very_high: { level: 5, color: '#a00000' },
 };
+const BULLETIN_URL = 'https://aws.slf.ch/api/bulletin/caaml/en/geojson';
+const zurichClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Zurich', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' });
+
+/**
+ * Which bulletin edition is current at `time`: a number that goes up at every publication, 08:00
+ * and 17:00 Swiss time (5 min late, to give SLF's upload time to land).
+ */
+export function bulletinEdition(time: number): number {
+  const parts = Object.fromEntries(zurichClock.formatToParts(new Date(time - 5 * 60000)).map((p) => [p.type, Number(p.value)]));
+  const day = Math.floor(Date.UTC(parts.year, parts.month - 1, parts.day) / 86400000);
+  return day * 2 + (parts.hour >= 17 ? 1 : parts.hour >= 8 ? 0 : -1); // before 08:00 still last evening's
+}
+
 interface BulletinRegion {
   box: number[];
   rings: number[][][][];
@@ -227,6 +241,12 @@ export class SlfLayers {
     map.on('styleimagemissing', (e) => {
       if (e.id.startsWith('lbl:')) this.addLabelImage(e.id);
     });
+    // A new bulletin comes out at 08:00 and 17:00: pick it up when the tab is looked at again or
+    // while it stays open.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.refreshBulletin();
+    });
+    window.setInterval(() => this.refreshBulletin(), 10 * 60000);
   }
 
   // ───────────── Snow maps (gridded) ─────────────
@@ -486,36 +506,76 @@ export class SlfLayers {
    * outside the bulletin's area. Loads the bulletin if it is not on the map.
    */
   async bulletinAt(lng: number, lat: number): Promise<string | null> {
-    if (!this.bulletinRegions) {
-      this.bulletinLoad ??= fetch('https://aws.slf.ch/api/bulletin/caaml/en/geojson', { signal: AbortSignal.timeout(15000) })
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-        .then((data) => {
-          this.bulletinRegions ??= regionsOf(data);
-          this.onBulletinChange();
-        })
-        .finally(() => (this.bulletinLoad = null));
-      await this.bulletinLoad;
-    }
-    const region = (this.bulletinRegions ?? []).find((r) => regionHolds(r, lng, lat));
+    const region = (await this.bulletin()).find((r) => regionHolds(r, lng, lat));
     return region ? this.bulletinHtml(region.properties) : null;
   }
 
   /** Compact avalanche overview (danger level, exposure/aspects, summary) with full details collapsed by default. */
   async bulletinSummaryAt(lng: number, lat: number): Promise<string | null> {
-    if (!this.bulletinRegions) {
-      this.bulletinLoad ??= fetch('https://aws.slf.ch/api/bulletin/caaml/en/geojson', { signal: AbortSignal.timeout(15000) })
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-        .then((data) => {
-          this.bulletinRegions ??= regionsOf(data);
-          this.onBulletinChange();
-        })
-        .finally(() => (this.bulletinLoad = null));
-      await this.bulletinLoad;
-    }
-    const region = (this.bulletinRegions ?? []).find((r) => regionHolds(r, lng, lat));
+    const region = (await this.bulletin()).find((r) => regionHolds(r, lng, lat));
     return region ? this.bulletinSummaryHtml(region.properties) : null;
   }
-  private bulletinLoad: Promise<void> | null = null;
+
+  private bulletinLoad: Promise<any> | null = null;
+  private bulletinLoaded = -1; // bulletinEdition() the loaded data belongs to
+
+  /**
+   * The bulletin GeoJSON, fetched once per edition and shared by every caller. A caller's `signal`
+   * only stops its own wait, not the shared download.
+   */
+  private loadBulletin(signal?: AbortSignal): Promise<any> {
+    const edition = bulletinEdition(Date.now());
+    if (!this.bulletinLoad || edition !== this.bulletinLoaded) {
+      this.bulletinLoaded = edition;
+      const load = fetch(BULLETIN_URL, { signal: AbortSignal.timeout(15000) })
+        .then((r) => {
+          if (!r.ok) throw new Error(`Avalanche bulletin: HTTP ${r.status}`);
+          return r.json();
+        })
+        .then((data) => {
+          if (this.bulletinLoad === load) {
+            this.bulletinRegions = regionsOf(data);
+            this.onBulletinChange();
+          }
+          return data;
+        });
+      load.catch(() => {
+        if (this.bulletinLoad !== load) return;
+        this.bulletinLoad = null; // try again next time
+        this.bulletinLoaded = -1;
+      });
+      this.bulletinLoad = load;
+    }
+    const shared = this.bulletinLoad;
+    if (!signal) return shared;
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason instanceof Error ? signal.reason : new DOMException('aborted', 'AbortError'));
+      if (signal.aborted) return abort();
+      signal.addEventListener('abort', abort, { once: true });
+      shared.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+  }
+
+  /** The current bulletin's regions, loading them if needed. */
+  private async bulletin(): Promise<BulletinRegion[]> {
+    try {
+      if (!this.bulletinRegions || bulletinEdition(Date.now()) !== this.bulletinLoaded) await this.loadBulletin();
+    } catch (err) {
+      if (!this.bulletinRegions) throw err; // otherwise the previous edition will do
+    }
+    return this.bulletinRegions ?? [];
+  }
+
+  /** A newer edition is out: reload what was loaded before (and redraw the layer if it is on). */
+  private refreshBulletin(): void {
+    if (!this.bulletinRegions || bulletinEdition(Date.now()) === this.bulletinLoaded) return;
+    if (this.map.getLayer('slf-bulletin')) {
+      const opacity = this.map.getPaintProperty('slf-bulletin', 'fill-opacity');
+      void this.setBulletin(true, typeof opacity === 'number' ? opacity : undefined);
+    } else {
+      this.loadBulletin().catch(() => {});
+    }
+  }
 
   /**
    * Lowest and highest danger level among the bulletin regions touching an area, with the time the
@@ -523,17 +583,8 @@ export class SlfLayers {
    * Loads the bulletin if it is not on the map.
    */
   async dangerWithin(view: { west: number; south: number; east: number; north: number }): Promise<{ min: number; max: number; colour: string; from: number; to: number } | null> {
-    if (!this.bulletinRegions) {
-      this.bulletinLoad ??= fetch('https://aws.slf.ch/api/bulletin/caaml/en/geojson', { signal: AbortSignal.timeout(15000) })
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-        .then((data) => {
-          this.bulletinRegions ??= regionsOf(data);
-        })
-        .finally(() => (this.bulletinLoad = null));
-      await this.bulletinLoad;
-    }
     let found: { min: number; max: number; colour: string; from: number; to: number } | null = null;
-    for (const region of this.bulletinRegions ?? []) {
+    for (const region of await this.bulletin()) {
       const [minX, minY, maxX, maxY] = region.box;
       if (maxX < view.west || minX > view.east || maxY < view.south || minY > view.north) continue;
       const p = region.properties;
@@ -589,13 +640,8 @@ export class SlfLayers {
     if (!on) return;
     const controller = (this.bulletinAbort = new AbortController());
     try {
-      const data = await fetch('https://aws.slf.ch/api/bulletin/caaml/en/geojson', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) }).then((r) => {
-        if (!r.ok) throw new Error(`Avalanche bulletin: HTTP ${r.status}`);
-        return r.json();
-      });
+      const data = await this.loadBulletin(controller.signal);
       if (token !== this.bulletinToken || this.map.getSource('slf-bulletin')) return;
-      this.bulletinRegions = regionsOf(data);
-      this.onBulletinChange();
       const withRating = data.features.find((f: any) => f.properties?.validTime);
       this.map.addSource('slf-bulletin', { type: 'geojson', data, attribution: `${SLF_ATTRIBUTION} avalanche bulletin (CC BY 4.0)` });
       this.map.addLayer(
@@ -765,7 +811,7 @@ export class SlfLayers {
     if (!type) return;
     const spec = STATION_TYPES[type];
     const controller = (this.stationsAbort = new AbortController());
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    const signal = withTimeout(controller.signal, 15000);
     try {
       const base = 'https://public-meas-data-v2.slf.ch/public';
       const filter = type === 'WIND_MEAN' ? '?stationTypeFilter=WIND' : '';
@@ -868,7 +914,7 @@ export class SlfLayers {
     if (!on) return;
     const controller = (this.avalanchesAbort = new AbortController());
     try {
-      const data = await fetch('https://whiterisk.ch/api/current-avalanches', { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) }).then((r) => {
+      const data = await fetch('https://whiterisk.ch/api/current-avalanches', { signal: withTimeout(controller.signal, 15000) }).then((r) => {
         if (!r.ok) throw new Error(`Recent avalanches: HTTP ${r.status}`);
         return r.json();
       });

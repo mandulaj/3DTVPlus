@@ -9,6 +9,7 @@ import { interaction } from './interaction';
 import { vectorLayers } from './map';
 import { h, toast } from './ui/dom';
 import { groundBounds } from './viewport';
+import { openMeteoFetch, withTimeout } from './net';
 
 const API = 'https://api.open-meteo.com/v1/forecast';
 const DAILY = 'weather_code,temperature_2m_min,temperature_2m_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,precipitation_sum,snowfall_sum';
@@ -260,7 +261,7 @@ export class Weather {
             forecast_days: String(DAYS),
           });
           if (group[0].ele !== undefined) query.set('elevation', group.map((s) => Math.round(s.ele!)).join(','));
-          const response = await fetch(`${API}?${query}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]) });
+          const response = await openMeteoFetch(`${API}?${query}`, { signal: withTimeout(controller.signal, 12000) });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const data = await response.json();
           (Array.isArray(data) ? data : [data]).forEach((entry: any, i: number) => {

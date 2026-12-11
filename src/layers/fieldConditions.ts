@@ -4,6 +4,7 @@
 import * as maplibregl from 'maplibre-gl';
 import { groundBounds } from '../viewport';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
+import { withTimeout } from '../net';
 
 const REGOBS_API = 'https://api.regobs.no/v5/Search';
 const AVCAN_MIN_API = 'https://avcan-services-api.prod.avalanche.ca/min/en/submissions';
@@ -166,7 +167,7 @@ export class FieldConditions {
           LangKey: 2,
           SelectedGeoHazards: [10],
         }),
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+        signal: withTimeout(controller.signal, 12000),
       })
         .then((r) => (r.ok ? r.json() : []))
         .then((json) => parseRegobsObs(Array.isArray(json) ? json : []))
@@ -176,7 +177,7 @@ export class FieldConditions {
     if (inCanada) {
       const q = new URLSearchParams({ fromdate: since.slice(0, 10), todate: new Date().toISOString().slice(0, 10), pagesize: '60' });
       tasks.push(
-        fetch(`${AVCAN_MIN_API}?${q}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]) })
+        fetch(`${AVCAN_MIN_API}?${q}`, { signal: withTimeout(controller.signal, 12000) })
           .then((r) => (r.ok ? r.json() : []))
           .then((json) =>
             parseAvCanMin(json).filter((o) => o.at[0] >= b.west && o.at[0] <= b.east && o.at[1] >= b.south && o.at[1] <= b.north),

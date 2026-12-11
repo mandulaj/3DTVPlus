@@ -12,6 +12,7 @@ import { toLv95, toWgs84 } from '../swissGrid';
 import { describeStats, mainElevation, trackStats } from '../trackStats';
 import { ASCENT_STEPS, ELEVATION_STEPS, ascentColour, difficultyColour, difficultyLegendEntries, elevationColour, filtersClimb, filtersGrade, gradeRank, isActive, passes, type RouteFilter, type SacColourMode, type Scale } from './routeFilter';
 import type { Legend } from './slf';
+import { withTimeout } from '../net';
 
 const API = 'https://www.suissealpine.sac-cas.ch/api/1';
 const PORTAL = 'https://www.sac-cas.ch/en/huts-and-tours/sac-route-portal';
@@ -412,7 +413,7 @@ export class SacRoutes {
       const token = ++this.clickToken;
       this.clickAbort?.abort();
       const controller = (this.clickAbort = new AbortController());
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+      const signal = withTimeout(controller.signal, 15000);
       const point = hits.find((f) => f.layer.id === POINTS);
       if (point) return this.showPoi(event.lngLat, Number(point.properties.id), token, signal);
       const ids = [...new Set(hits.map((f) => Number(f.properties.route_id)))].slice(0, 8);

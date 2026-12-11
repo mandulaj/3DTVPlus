@@ -2,6 +2,7 @@
 import * as maplibregl from 'maplibre-gl';
 import { groundBounds } from '../viewport';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
+import { withTimeout } from '../net';
 
 const MIN_ZOOM = 10;
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
@@ -99,7 +100,7 @@ export class ParaglidingSites {
     this.onHint('Loading launch & landing sites…');
     const query = `[out:json][timeout:15];(node["sport"="free_flying"](${b.south.toFixed(3)},${b.west.toFixed(3)},${b.north.toFixed(3)},${b.east.toFixed(3)});node["free_flying:site"](${b.south.toFixed(3)},${b.west.toFixed(3)},${b.north.toFixed(3)},${b.east.toFixed(3)}););out body 120;`;
     try {
-      const res = await fetch(OVERPASS, { method: 'POST', body: `data=${encodeURIComponent(query)}`, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+      const res = await fetch(OVERPASS, { method: 'POST', body: `data=${encodeURIComponent(query)}`, signal: withTimeout(controller.signal, 15000) });
       if (!res.ok) throw new Error(`OSM launches: HTTP ${res.status}`);
       const data = await res.json();
       if (token !== this.request || !this.enabled) return;

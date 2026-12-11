@@ -3,7 +3,7 @@ import { viewPadding } from './ui/layout';
 import * as maplibregl from 'maplibre-gl';
 import { SLOT } from './map';
 import { isCustomLayerFile } from './layers/customLayerFiles';
-import { idbDelete, idbGet, idbPut } from './storage';
+import { idbDelete, idbGet, idbPut, isPersistent } from './storage';
 import { readTrack, type Point, type Recording, type Segments } from './trackFiles';
 import { h, toast } from './ui/dom';
 
@@ -253,9 +253,12 @@ export function enableTrackDrop(map: maplibregl.Map, listParent: HTMLElement): T
           const parsed = JSON.parse(legacy);
           if (Array.isArray(parsed) && parsed.length) {
             stored = parsed;
-            await idbPut('kv', STORAGE_KEY, stored).catch(() => {});
+            // Drop the legacy copy only once it is safely on disk in IndexedDB.
+            const saved = await idbPut('kv', STORAGE_KEY, stored).then(isPersistent, () => false);
+            if (saved) localStorage.removeItem(STORAGE_KEY);
+          } else {
+            localStorage.removeItem(STORAGE_KEY);
           }
-          localStorage.removeItem(STORAGE_KEY);
         }
       } catch {
         return; // storage unavailable or damaged entry

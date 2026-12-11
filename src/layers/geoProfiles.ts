@@ -10,12 +10,12 @@ import type { GeoJSONSource } from 'maplibre-gl';
 import { ESC, RANK, offer, onEscape } from '../clickRouter';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
-import { h } from '../ui/dom';
+import { h, slider } from '../ui/dom';
 import { status } from '../ui/status';
 import { elevations } from '../elevation';
 import { joinLines, linesOf } from '../trackStats';
-import { SectionCurtain, type CurtainPoint } from './sectionCurtain';
-import { drawingBottom, heightAt, placeSection, plateScale, type PlatePoint } from './sectionPlacement';
+import { SectionCurtain } from './sectionCurtain';
+import { drawingBottom, heightAt, offsetRange, placeSection, plateScale, shiftCurtainLine, VERTICAL_OFFSET, type PlatePoint } from './sectionPlacement';
 import type { Plate } from './sectionPlate';
 
 const LAYER = 'ch.swisstopo.geologie-geologischer_atlas_profile';
@@ -36,20 +36,35 @@ const metresBetween = (a: Point, b: Point): number => {
   return 2 * 6371008 * Math.asin(Math.sqrt(h));
 };
 
-function storedPoints(id: string): [PlatePoint, PlatePoint] | null {
+interface StoredPlacement {
+  ends: [PlatePoint, PlatePoint];
+  offsetX: number;
+  offsetY: number;
+  flip: boolean;
+}
+
+function storedPlacement(id: string): StoredPlacement | null {
   try {
     const hit = JSON.parse(localStorage.getItem(PLACED_KEY) ?? '{}')[id];
-    return Array.isArray(hit) && hit.length === 4 && hit.every(Number.isFinite) ? [{ x: hit[0], y: hit[1] }, { x: hit[2], y: hit[3] }] : null;
+    if (!Array.isArray(hit) || ![4, 5, 7].includes(hit.length) || !hit.every(Number.isFinite)) return null;
+    return {
+      ends: [{ x: hit[0], y: hit[1] }, { x: hit[2], y: hit[3] }],
+      offsetX: hit.length >= 5 ? hit[4] : 0,
+      offsetY: hit.length === 7 ? hit[5] : 0,
+      flip: hit.length === 7 ? hit[6] !== 0 : false,
+    };
   } catch {
     return null;
   }
 }
 
-function storePoints(id: string, points: [PlatePoint, PlatePoint] | null): void {
+function storePlacement(id: string, points: [PlatePoint, PlatePoint] | null, offsetX = 0, offsetY = 0, flip = false): void {
   try {
     const all = JSON.parse(localStorage.getItem(PLACED_KEY) ?? '{}');
-    if (points) all[id] = [points[0].x, points[0].y, points[1].x, points[1].y].map((v) => Math.round(v * 10) / 10);
-    else delete all[id];
+    if (points) {
+      const coords = [points[0].x, points[0].y, points[1].x, points[1].y].map((v) => Math.round(v * 10) / 10);
+      all[id] = offsetX || offsetY || flip ? [...coords, Math.round(offsetX), Math.round(offsetY), flip ? 1 : 0] : coords;
+    } else delete all[id];
     localStorage.setItem(PLACED_KEY, JSON.stringify(all));
   } catch {
     /* this visit only */
@@ -275,8 +290,8 @@ export class GeoProfiles {
       return;
     }
     if (this.current !== profile) return; // another section was opened meanwhile
-    const known = again ? null : storedPoints(profile.id);
-    if (known) void this.stand(profile, plate, known);
+    const known = again ? null : storedPlacement(profile.id);
+    if (known) void this.stand(profile, plate, known.ends, known.offsetX, known.offsetY, known.flip);
     else this.askForEnds(profile, plate);
   }
 
@@ -319,7 +334,7 @@ export class GeoProfiles {
   }
 
   /** Works out where the plate stands from its two marked ends and shows it in the terrain. */
-  private async stand(profile: Profile, plate: Plate, ends: [PlatePoint, PlatePoint]): Promise<void> {
+  private async stand(profile: Profile, plate: Plate, ends: [PlatePoint, PlatePoint], initialOffsetX = 0, initialOffsetY = 0, initialFlip = false): Promise<void> {
     const path = await this.pathOf(profile);
     if (!path || this.current !== profile) return;
     const length = path.along[path.along.length - 1];
@@ -336,7 +351,11 @@ export class GeoProfiles {
       this.askForEnds(profile, plate);
       return;
     }
-    storePoints(profile.id, ends);
+    const rangeX = offsetRange(length);
+    let offsetX = Math.max(-rangeX.max, Math.min(rangeX.max, initialOffsetX));
+    let offsetY = Math.max(-VERTICAL_OFFSET.max, Math.min(VERTICAL_OFFSET.max, initialOffsetY));
+    let flip = initialFlip;
+    storePlacement(profile.id, ends, offsetX, offsetY, flip);
 
     // The part of the plate between the ends, from its top down to where the drawing stops.
     const { canvas } = plate;
@@ -355,15 +374,76 @@ export class GeoProfiles {
     picture.height = bottom;
     picture.getContext('2d')!.drawImage(canvas, x0, 0, x1 - x0, bottom, 0, 0, x1 - x0, bottom);
 
-    const line: CurtainPoint[] = path.points.map((at, i) => ({ at, u: placed.flipped ? 1 - path.along[i] / length : path.along[i] / length }));
-    this.curtain.show(picture, line, heightAt(placed, 0), heightAt(placed, bottom));
+    const baseTop = heightAt(placed, 0);
+    const baseBottom = heightAt(placed, bottom);
+    const effectiveFlipped = () => placed.flipped !== flip;
+    const line = shiftCurtainLine(path.points, path.along, effectiveFlipped(), offsetX);
+    this.curtain.show(picture, line, baseTop + offsetY, baseBottom + offsetY);
+
+    const formatOffset = (m: number) => (m === 0 ? '0 m' : `${m > 0 ? '+' : '−'}${Math.abs(Math.round(m))} m`);
+    const readoutX = h('span', { class: 'section-card-offset-val' }, formatOffset(offsetX));
+    const readoutY = h('span', { class: 'section-card-offset-val' }, formatOffset(offsetY));
+    const flipBtn = h('button', { type: 'button', class: flip ? 'active' : '', 'aria-pressed': String(flip), title: 'Flip the cross-section left-to-right along its line' }, '⇄ Flip');
+    const reset = h('button', { type: 'button', title: 'Reset horizontal and vertical offsets to 0 m', disabled: offsetX === 0 && offsetY === 0 }, 'Reset');
+
+    const applyTransform = (save: boolean) => {
+      readoutX.textContent = formatOffset(offsetX);
+      readoutY.textContent = formatOffset(offsetY);
+      reset.disabled = offsetX === 0 && offsetY === 0;
+      flipBtn.classList.toggle('active', flip);
+      flipBtn.setAttribute('aria-pressed', String(flip));
+      this.curtain.setLine(shiftCurtainLine(path.points, path.along, effectiveFlipped(), offsetX), baseTop + offsetY, baseBottom + offsetY);
+      if (save) storePlacement(profile.id, ends, offsetX, offsetY, flip);
+    };
+
+    const inputX = slider(offsetX, -rangeX.max, rangeX.max, rangeX.step, (value) => { offsetX = value; applyTransform(false); }, 'Slide the cross-section left or right along its line (double-click to reset)');
+    inputX.setAttribute('aria-label', 'Horizontal offset');
+    inputX.addEventListener('change', () => storePlacement(profile.id, ends, offsetX, offsetY, flip));
+    inputX.addEventListener('dblclick', () => { inputX.value = '0'; offsetX = 0; applyTransform(true); });
+
+    const inputY = slider(offsetY, -VERTICAL_OFFSET.max, VERTICAL_OFFSET.max, VERTICAL_OFFSET.step, (value) => { offsetY = value; applyTransform(false); }, 'Shift the cross-section up or down in elevation (double-click to reset)');
+    inputY.setAttribute('aria-label', 'Vertical offset');
+    inputY.addEventListener('change', () => storePlacement(profile.id, ends, offsetX, offsetY, flip));
+    inputY.addEventListener('dblclick', () => { inputY.value = '0'; offsetY = 0; applyTransform(true); });
+
+    flipBtn.addEventListener('click', () => {
+      flip = !flip;
+      applyTransform(true);
+    });
+    reset.addEventListener('click', () => {
+      inputX.value = '0';
+      inputY.value = '0';
+      offsetX = 0;
+      offsetY = 0;
+      applyTransform(true);
+    });
+
+    const controls = h(
+      'div',
+      { class: 'section-card-offset' },
+      h(
+        'div',
+        { class: 'section-card-offset-group' },
+        h('span', { class: 'section-card-offset-label', title: 'Slide left or right along the section line' }, '↔'),
+        inputX,
+        readoutX,
+      ),
+      h(
+        'div',
+        { class: 'section-card-offset-group' },
+        h('span', { class: 'section-card-offset-label', title: 'Shift up or down in elevation' }, '↕'),
+        inputY,
+        readoutY,
+      ),
+      h('div', { class: 'section-card-offset-actions' }, flipBtn, reset),
+    );
 
     const scale = plateScale(placed, plate.pxPerPoint);
     const expected = Number(/1:(\d+)/.exec(profile.scale)?.[1]) || null;
     const off = expected ? Math.abs(scale / expected - 1) : 0;
     const doubt = placed.mismatch > 150 || off > 0.08;
     const note = `Placed from the two ends: plate scale 1:${Math.round(scale / 100) * 100}${expected ? ` (printed ${profile.scale})` : ''}, ends agree to ${Math.round(placed.mismatch / 10) * 10} m.${doubt ? ' That is far off: “Set again” to mark the ends anew.' : ''}`;
-    this.fill(profile, h('div', {}), true, note);
+    this.fill(profile, controls, true, note);
 
     // Seen from the side, the whole section in view.
     const first = path.points[0];

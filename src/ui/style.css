@@ -2266,9 +2266,18 @@ body.planner-open #sunbar.active ~ #status {
   .section-card-links { flex-direction: column; gap: 2px; }
 }
 
-/* Section card while the section stands in the terrain: only its heading, the map stays free. */
+/* Section card while the section stands in the terrain: heading and alignment controls, the map stays free. */
 .section-card.compact { height: auto; resize: none; }
-.section-card.compact > :not(header) { display: none; }
+.section-card.compact > .section-card-source { display: none; }
+.section-card-offset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 14px; font-size: 12px; }
+.section-card-offset-group { display: flex; align-items: center; gap: 8px; flex: 1 1 200px; min-width: 0; }
+.section-card-offset-label { white-space: nowrap; color: var(--muted); font-size: 13px; line-height: 1; }
+.section-card-offset-group input[type='range'] { flex: 1; min-width: 80px; }
+.section-card-offset-val { min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+.section-card-offset-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.section-card-offset button { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.section-card-offset button.active { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.section-card-offset button:disabled { opacity: 0.45; cursor: default; }
 .section-card-links button { font-size: 12px; padding: 2px 9px; border-radius: 6px; cursor: pointer; }
 .section-card-links button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .section-card-links { align-items: center; }

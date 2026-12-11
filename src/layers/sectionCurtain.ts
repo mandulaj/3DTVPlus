@@ -58,7 +58,10 @@ void main() {
 export class SectionCurtain {
   private picture: HTMLCanvasElement | null = null;
   private mesh: Float32Array | null = null;
-  private dirty = false;
+  private meshDirty = false;
+  private textureDirty = false;
+  private topHeight = 0;
+  private bottomHeight = 0;
   private centre: [number, number] = [0, 0];
   private vao: WebGLVertexArrayObject | null = null;
   private buffer: WebGLBuffer | null = null;
@@ -74,6 +77,17 @@ export class SectionCurtain {
    * of the picture's top and bottom rows.
    */
   show(picture: HTMLCanvasElement, line: CurtainPoint[], topHeight: number, bottomHeight: number): void {
+    this.picture = picture;
+    this.textureDirty = true;
+    this.setLine(line, topHeight, bottomHeight);
+    if (!this.map.getLayer(LAYER_ID)) this.map.addLayer(this.layer());
+    this.map.triggerRepaint();
+  }
+
+  /** Updates the curtain's path and optional heights without re-uploading the texture. */
+  setLine(line: CurtainPoint[], topHeight = this.topHeight, bottomHeight = this.bottomHeight): void {
+    this.topHeight = topHeight;
+    this.bottomHeight = bottomHeight;
     const data: number[] = [];
     for (const point of line) {
       const merc = maplibregl.MercatorCoordinate.fromLngLat(point.at, 0);
@@ -81,10 +95,8 @@ export class SectionCurtain {
     }
     this.mesh = new Float32Array(data);
     this.count = line.length * 2;
-    this.picture = picture;
     this.centre = line[Math.floor(line.length / 2)].at;
-    this.dirty = true;
-    if (!this.map.getLayer(LAYER_ID)) this.map.addLayer(this.layer());
+    this.meshDirty = true;
     this.map.triggerRepaint();
   }
 
@@ -144,7 +156,8 @@ export class SectionCurtain {
         this.vao = gl.createVertexArray();
         this.buffer = gl.createBuffer();
         this.texture = gl.createTexture();
-        this.dirty = true;
+        this.meshDirty = true;
+        this.textureDirty = true;
       },
       onRemove: (_map, context) => {
         const gl = context as WebGL2RenderingContext;
@@ -172,8 +185,8 @@ export class SectionCurtain {
         gl.bindVertexArray(this.vao);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this.texture);
-        if (this.dirty) {
-          this.dirty = false;
+        if (this.meshDirty) {
+          this.meshDirty = false;
           gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
           gl.bufferData(gl.ARRAY_BUFFER, this.mesh, gl.STATIC_DRAW);
           const stride = 5 * 4;
@@ -183,6 +196,9 @@ export class SectionCurtain {
           gl.vertexAttribPointer(1, 1, gl.FLOAT, false, stride, 8);
           gl.enableVertexAttribArray(2);
           gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 12);
+        }
+        if (this.textureDirty) {
+          this.textureDirty = false;
           gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
           gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.picture);

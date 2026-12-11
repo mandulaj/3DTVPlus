@@ -1,6 +1,6 @@
 import { enableHelp } from './ui/help';
 import { viewPadding } from './ui/layout';
-import { status, worthShowing } from './ui/status';
+import { status } from './ui/status';
 import { ESC, onEscape } from './clickRouter';
 import './ui/style.css';
 import * as maplibregl from 'maplibre-gl';
@@ -197,8 +197,7 @@ map.once('load', async () => {
   const webcams = new Webcams(map, slf.popup, () => layers.getKey('windy'));
   webcams.onError = toast;
   webcams.onHint = (hint) => {
-    panel.webcamHint.textContent = hint ?? '';
-    status.hint('webcams', worthShowing(hint));
+    status.hint('webcams', hint);
   };
   panel.onWebcams = (on) => {
     webcams.setEnabled(on);
@@ -207,8 +206,7 @@ map.once('load', async () => {
   const airspace = new AirspaceLayer(map, slf.popup, () => layers.getKey('openaip'));
   airspace.onError = toast;
   airspace.onHint = (hint) => {
-    panel.airspaceHint.textContent = hint ?? '';
-    status.hint('airspace', worthShowing(hint));
+    status.hint('airspace', hint);
   };
   panel.onAirspace = (on) => {
     airspace.setEnabled(on);
@@ -221,8 +219,7 @@ map.once('load', async () => {
   const pgSites = new ParaglidingSites(map, slf.popup);
   pgSites.onError = toast;
   pgSites.onHint = (hint) => {
-    panel.pgSitesHint.textContent = hint ?? '';
-    status.hint('pgSites', worthShowing(hint));
+    status.hint('pgSites', hint);
   };
   panel.onParaglidingSites = (on) => {
     pgSites.setEnabled(on);
@@ -290,8 +287,7 @@ map.once('load', async () => {
   meteo.onError = toast;
   meteo.onLegend = (key, legend) => panel.setLegend(key, legend);
   meteo.onHint = (hint) => {
-    panel.meteoHint.textContent = hint ?? '';
-    status.hint('meteo', worthShowing(hint));
+    status.hint('meteo', hint);
   };
   const cloudSlice = new CloudSliceController(map, {
     getVolume: () => meteo.getCloudVolume(),
@@ -382,8 +378,7 @@ map.once('load', async () => {
   const fieldObs = new FieldConditions(map, slf.popup);
   fieldObs.onError = toast;
   fieldObs.onHint = (hint) => {
-    panel.fieldObsHint.textContent = hint ?? '';
-    status.hint('fieldObs', worthShowing(hint));
+    status.hint('fieldObs', hint);
   };
   panel.onFieldObs = (on) => {
     fieldObs.setEnabled(on);
@@ -392,8 +387,7 @@ map.once('load', async () => {
   const alpineStations = new AlpineStations(map, slf.popup);
   alpineStations.onError = toast;
   alpineStations.onHint = (hint) => {
-    panel.alpineStationsHint.textContent = hint ?? '';
-    status.hint('alpineStations', worthShowing(hint));
+    status.hint('alpineStations', hint);
   };
   panel.onAlpineStations = (on) => {
     alpineStations.setEnabled(on);
@@ -402,8 +396,7 @@ map.once('load', async () => {
   const skitour = new SkitourReports(map, slf.popup);
   skitour.onError = toast;
   skitour.onHint = (hint) => {
-    panel.skitourHint.textContent = hint ?? '';
-    status.hint('skitour', worthShowing(hint));
+    status.hint('skitour', hint);
   };
   panel.onSkitour = (on, days, steepOnly) => {
     skitour.setDays(days);
@@ -414,8 +407,7 @@ map.once('load', async () => {
   const nzDoc = new NzDocTracks(map, slf.popup);
   nzDoc.onError = toast;
   nzDoc.onHint = (hint) => {
-    panel.nzDocHint.textContent = hint ?? '';
-    status.hint('nzDoc', worthShowing(hint));
+    status.hint('nzDoc', hint);
   };
   panel.onNzDoc = (on) => {
     nzDoc.setEnabled(on);
@@ -424,8 +416,7 @@ map.once('load', async () => {
   const c2cOutings = new CamptocampOutings(map, slf.popup);
   c2cOutings.onError = toast;
   c2cOutings.onHint = (hint) => {
-    panel.c2cOutingsHint.textContent = hint ?? '';
-    status.hint('c2cOutings', worthShowing(hint));
+    status.hint('c2cOutings', hint);
   };
   panel.onC2cOutings = (on) => {
     c2cOutings.setEnabled(on);
@@ -446,8 +437,7 @@ map.once('load', async () => {
   const transit = new TransitStops(map, slf.popup);
   transit.onError = toast;
   transit.onHint = (hint) => {
-    panel.transitHint.textContent = hint ?? '';
-    status.hint('transit', worthShowing(hint));
+    status.hint('transit', hint);
   };
   transit.onStartRoute = (at) => planner.startAt(at);
   panel.onTransit = (on) => {
@@ -592,8 +582,7 @@ map.once('load', async () => {
   }
   for (const [id, source] of routeSources) {
     source.onHint = (hint) => {
-      panel.showRouteHint(id, hint);
-      status.hint(`routes-${id}`, worthShowing(hint));
+      status.hint(`routes-${id}`, hint);
     };
   }
   panel.onRoute = (id, on) => {
@@ -606,8 +595,7 @@ map.once('load', async () => {
     void routeSources.get(id)!.setEnabled(true);
   }
   huts.onHint = (hint) => {
-    panel.showHutHint(hint);
-    status.hint('huts', worthShowing(hint));
+    status.hint('huts', hint);
   };
   panel.onHuts = (on) => {
     huts.setEnabled(on);
@@ -618,8 +606,7 @@ map.once('load', async () => {
     huts.setEnabled(true);
   }
   reports.onHint = (hint) => {
-    panel.showReportHint(hint);
-    status.hint('reports', worthShowing(hint));
+    status.hint('reports', hint);
   };
   panel.onReports = (on, days, activity) => {
     reports.days = days;
@@ -664,8 +651,8 @@ map.once('load', async () => {
       { class: 'row' },
       profilesBox,
       layerIconEl('geology'),
-      h('span', {}, 'Geological cross-sections (CH)'),
-      info('Where the cross-sections of the Geological Atlas of Switzerland 1:25000 run. Click a line to see the section: the atlas\'s own plate, in a card over the map.', [
+      h('span', {}, 'Geological cross-sections'),
+      info('Switzerland: where the cross-sections of the Geological Atlas of Switzerland 1:25000 run. Click a line to see the section: the atlas\'s own plate, in a card over the map.', [
         { label: 'swisstopo', href: 'https://www.swisstopo.admin.ch/en/geological-atlas-of-switzerland-1-25000' },
       ]),
     ),

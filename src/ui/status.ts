@@ -1,6 +1,6 @@
-// A small line on the map itself for "working on it" and "zoom in to see …" messages. The layer
-// panel shows the same hints next to each switch, but it is closed on phones and its sections are
-// usually folded: without this, a layer that needs a closer zoom just looks broken.
+// A small line on the map itself for "working on it" and "zoom in to see …" messages: the layers'
+// short state notes are shown here (not in the panel, which is closed on phones and usually folded),
+// so a layer that needs a closer zoom does not just look broken.
 
 interface Entry {
   text: string;
@@ -76,6 +76,3 @@ export const status = {
   /** What is shown right now (for tests). */
   lines: (): string[] => [...entries.values()].filter((entry) => entry.shown).map((entry) => entry.text),
 };
-
-/** Hints worth repeating on the map: the ones that explain why nothing is visible. */
-export const worthShowing = (hint: string | null | undefined): string | null => (hint && /zoom in|loading|needs? (a|an|your) /i.test(hint) ? hint : null);

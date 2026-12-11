@@ -62,9 +62,9 @@ export class TerrainCheck {
     /** The route in the planner, if any. */
     private route: () => Point[],
   ) {
-    this.drawButton = h('button', { type: 'button', class: 'plan-button', title: 'Click the corners of an area on the map; double-click or Enter to finish, Esc to cancel', onclick: () => (this.drawing ? this.finishDrawing(true) : this.startDrawing()) }, '▱ Draw area');
+    this.drawButton = h('button', { type: 'button', class: 'plan-button', title: 'Draw an area on the map', onclick: () => (this.drawing ? this.finishDrawing(true) : this.startDrawing()) }, '▱ Draw area');
     this.cancelButton = h('button', { type: 'button', class: 'plan-button', hidden: true, title: 'Discard the area (Esc)', onclick: () => this.finishDrawing(false) }, 'Cancel');
-    const along = h('button', { type: 'button', class: 'plan-button', title: `A strip ${CORRIDOR} m either side of the route open in the route planner`, onclick: () => void this.alongRoute() }, '〰 Along route');
+    const along = h('button', { type: 'button', class: 'plan-button', title: 'Check along the planner route', onclick: () => void this.alongRoute() }, '〰 Along route');
     const clear = h('button', { type: 'button', class: 'plan-button', onclick: () => this.clear() }, 'Clear');
     this.level.addEventListener('change', () => (this.manual.hidden = this.level.value === '0'));
     this.manual.append(
@@ -81,7 +81,9 @@ export class TerrainCheck {
         info(
           'Classes the terrain in an area after the Graphical Reduction Method (SLF/SAC): danger level against slope steepness, one level lower outside the critical aspects and heights. ' +
             'From "moderate" the steepest ground within 20 m counts. Blue: gentler ground that avalanches from critical slopes above could reach (a 25° line from their top); from "considerable" that matters as much as the ground underfoot. ' +
-            'It reads only the shape of the terrain (10 m elevation data) and the danger level: it knows nothing about the snowpack, and steep spots smaller than the data are missed. A planning aid, not a decision.',
+            'It reads only the shape of the terrain (10 m elevation data) and the danger level: it knows nothing about the snowpack, and steep spots smaller than the data are missed. A planning aid, not a decision. ' +
+            `"Draw area": click the corners on the map, double-click the last one (or Enter); Esc cancels. "Along route" checks a strip ${CORRIDOR} m either side of the route open in the route planner (at most ${((MAX_CELLS * CELL * CELL) / 1e6).toFixed(0)} km² with its surroundings). ` +
+            'Without an SLF bulletin for the area, choose the danger level by hand.',
         ),
       ),
       h(
@@ -129,7 +131,7 @@ export class TerrainCheck {
     this.map.getCanvas().style.cursor = 'crosshair';
     this.drawButton.textContent = '✓ Finish area';
     this.cancelButton.hidden = false;
-    this.status.textContent = 'Click the corners of the area; double-click the last one.';
+    this.status.textContent = 'Drawing area…';
     this.showOutline();
   }
 
@@ -144,7 +146,7 @@ export class TerrainCheck {
     // A double click adds its point twice.
     const corners = this.outline.filter((p, i, all) => i === 0 || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > 1e-6);
     if (!compute || corners.length < 3) {
-      this.status.textContent = compute ? 'An area needs at least three corners.' : '';
+      this.status.textContent = compute ? 'Needs 3+ corners' : '';
       this.outline = [];
       this.showOutline();
       return;
@@ -157,7 +159,7 @@ export class TerrainCheck {
   private async alongRoute(): Promise<void> {
     const line = this.route();
     if (line.length < 2) {
-      this.status.textContent = 'Open a route in the route planner first (plan one, or click a track).';
+      this.status.textContent = 'No route open in the planner';
       return;
     }
     this.outline = [];
@@ -220,7 +222,7 @@ export class TerrainCheck {
     const width = Math.ceil(((east - west) * perLng) / CELL);
     const height = Math.ceil(((north - south) * perLat) / CELL);
     if (width * height > MAX_CELLS) {
-      this.status.textContent = `Too large: ${((width * height * CELL * CELL) / 1e6).toFixed(0)} km² (at most ${((MAX_CELLS * CELL * CELL) / 1e6).toFixed(0)} km² with its surroundings). Pick a smaller area or a shorter route.`;
+      this.status.textContent = `Too large: ${((width * height * CELL * CELL) / 1e6).toFixed(0)} km² (max ${((MAX_CELLS * CELL * CELL) / 1e6).toFixed(0)} km²)`;
       return;
     }
     const token = ++this.runToken;
@@ -351,7 +353,7 @@ export class TerrainCheck {
       }
     }
     if (!known) {
-      this.status.textContent = 'No SLF bulletin for this area (or none issued today): choose a danger level by hand.';
+      this.status.textContent = 'No SLF bulletin here: set danger by hand';
       return null;
     }
     this.conditionsNote = `Checked against today's SLF bulletin: ${[...seen.keys()].slice(0, 3).join('; ')}.`;

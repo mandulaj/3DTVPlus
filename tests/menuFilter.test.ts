@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CATALOG } from '../src/layers/catalog';
 import { REGION, intersectsViewport, matchesQuery, matchesThemes, type MenuTheme } from '../src/layers/regions';
 import { ROUTE_SOURCES } from '../src/layers/routeSources';
+import panelSource from '../src/ui/panel.ts?raw';
 
 const ZERMATT = { west: 7.5, south: 45.9, east: 8.0, north: 46.2 };
 const YOSEMITE = { west: -119.8, south: 37.6, east: -119.3, north: 37.9 };
@@ -105,5 +106,15 @@ describe('matchesQuery & catalog thematic tags', () => {
 
     const usRoutes = ROUTE_SOURCES.filter((r) => intersectsViewport(r.bounds, YOSEMITE));
     expect(usRoutes).toHaveLength(0);
+  });
+});
+
+describe('menu search after shortening row labels', () => {
+  // Row labels keep only the noun; sources and regions moved into the ⓘ. The search text of each row
+  // (registered in the panel) must still carry those words, so searching for a source finds its row.
+  const searchTexts = [...panelSource.matchAll(/searchText:\s*(?:'([^']*)'|`([^`]*)`)/g)].map((m) => m[1] ?? m[2]);
+
+  it.each(['rainviewer', 'refuges', 'gipfelbuch', 'skitour.fr', 'camptocamp', 'postauto', 'sbb', 'aineva', 'regobs', 'avcan', 'new zealand', 'windy', 'steep lines'])('"%s" still finds a row', (word) => {
+    expect(searchTexts.some((text) => matchesQuery(word, text))).toBe(true);
   });
 });

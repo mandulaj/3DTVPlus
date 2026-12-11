@@ -7,7 +7,6 @@ import type { GeoJSONSource } from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
-import { formatLastUpdate } from './gipfelbuch';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 import { withTimeout } from '../net';
 import { escapeHtml } from '../util/html';
@@ -81,12 +80,12 @@ export class NzDocTracks {
   private async load(): Promise<void> {
     if (!this.enabled) return;
     if (this.map.getZoom() < 9) {
-      this.onHint('Zoom in over New Zealand to load DOC tracks.');
+      this.onHint('Zoom in to see NZ DOC tracks');
       return;
     }
     const b = groundBounds(this.map, 60);
     if (b.east < 165 || b.west > 180 || b.north < -48 || b.south > -33) {
-      this.onHint('Pan to New Zealand to see DOC tracks.');
+      this.onHint('NZ DOC tracks: none in view');
       return;
     }
     const token = ++this.request;
@@ -109,7 +108,7 @@ export class NzDocTracks {
       const data = await res.json();
       if (token !== this.request || !this.enabled) return;
       (this.map.getSource(DOC_SOURCE) as GeoJSONSource | undefined)?.setData(data);
-      this.onHint(data.features?.length ? null : 'No DOC tracks in view.');
+      this.onHint(data.features?.length ? null : 'No NZ DOC tracks in view');
     } catch (err) {
       if (token !== this.request || (err as Error).name === 'AbortError') return;
       this.onHint(null);
@@ -179,7 +178,7 @@ export class CamptocampOutings {
   private async load(): Promise<void> {
     if (!this.enabled) return;
     if (this.map.getZoom() < 9) {
-      this.onHint('Zoom in to see recent Camptocamp outings.');
+      this.onHint('Zoom in to see Camptocamp outings');
       return;
     }
     const b = groundBounds(this.map, 60);
@@ -187,7 +186,7 @@ export class CamptocampOutings {
     const token = ++this.request;
     this.abort?.abort();
     const controller = (this.abort = new AbortController());
-    this.onHint('Loading recent Camptocamp outings…');
+    this.onHint('Loading Camptocamp outings…');
     try {
       const res = await fetch(`https://api.camptocamp.org/outings?bbox=${bbox}&limit=40&pl=en`, {
         signal: withTimeout(controller.signal, 12000),
@@ -210,12 +209,7 @@ export class CamptocampOutings {
         items.push({ id: String(id), at: [lng, lat], icon, data: { id, title, date, cond, at: [lng, lat] } });
       }
       this.symbols.setItems(items);
-      const stamp = formatLastUpdate(Date.now());
-      this.onHint(
-        items.length
-          ? `${items.length} Camptocamp outing${items.length === 1 ? '' : 's'} in view · last update ${stamp}`
-          : `No recent Camptocamp outings in view · last update ${stamp}`,
-      );
+      this.onHint(items.length ? null : 'No Camptocamp outings in view');
     } catch (err) {
       if (token !== this.request || (err as Error).name === 'AbortError') return;
       this.onHint(null);

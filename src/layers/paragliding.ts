@@ -81,7 +81,7 @@ export class ParaglidingSites {
     if (!this.enabled) return;
     if (this.map.getZoom() < MIN_ZOOM) {
       this.clearMarkers();
-      this.onHint('Zoom in to see launch & landing sites.');
+      this.onHint('Zoom in to see launch sites');
       return;
     }
     const b = groundBounds(this.map, 45);
@@ -121,7 +121,7 @@ export class ParaglidingSites {
       this.cache.set(key, sites);
       if (this.cache.size > 30) this.cache.delete(this.cache.keys().next().value!);
       this.render(sites);
-      this.onHint(sites.length ? null : 'No OSM launch/landing sites in view.');
+      this.onHint(sites.length ? null : 'No launch sites in view');
     } catch (err) {
       if (token !== this.request || (err as Error).name === 'AbortError') return;
       this.onHint(null);

@@ -187,7 +187,7 @@ export class StoredRoutes {
     if (!this.enabled || !this.index || !this.map.getSource(this.source)) return;
     const { name } = this.spec;
     if (this.map.getZoom() < MIN_ZOOM) {
-      this.onHint(`Zoom in to see ${name}.`);
+      this.onHint(`Zoom in to see ${name}`);
       return;
     }
     const view = groundBounds(this.map, 65);
@@ -208,7 +208,7 @@ export class StoredRoutes {
     status.busy(busy, null);
     if (loaded.some((cell) => cell === null)) this.onError(`Some of ${name} could not be loaded.`);
     // No hint where a collection simply has nothing: with several switched on, most views are outside some of them.
-    this.onHint(all > names.length ? 'Shown near the map centre only: zoom in for the rest.' : null);
+    this.onHint(all > names.length ? `${name}: zoom in for more` : null);
     const seen = new Set<string | number>();
     const routes: GeoJSON.Feature[] = [];
     for (const cell of loaded) {

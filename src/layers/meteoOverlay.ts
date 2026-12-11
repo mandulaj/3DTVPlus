@@ -560,21 +560,7 @@ export class MeteoOverlay {
     this.cloud3d.setVisible(true);
     this.onCloudVolume();
 
-    let peakCover = 0;
-    let peakAlt = '';
-    for (let lvl = 0; lvl < CLOUD_LEVELS.length; lvl++) {
-      for (let cell = 0; cell < cellCount; cell++) {
-        if (levels[lvl][cell] > peakCover) {
-          peakCover = levels[lvl][cell];
-          peakAlt = CLOUD_LEVELS[lvl].label;
-        }
-      }
-    }
-    this.onHint(
-      peakCover < 5
-        ? '✓ Loaded — clear skies at this hour (scrub forecast hours for clouds)'
-        : `✓ Loaded — 3D clouds up to ${Math.round(peakCover)}% (densest around ${peakAlt} AMSL)`,
-    );
+    this.onHint(null);
 
     const whenLabel = new Date(g.times[hIdx]).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
     this.onLegend('meteo', {

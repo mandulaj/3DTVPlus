@@ -21,7 +21,7 @@ import { ASPECT_DIRS, ASPECT_HEX, aspectPolarWheelSvg } from './layers/topoOverl
 import { fetchRouteMeteo, meteoColorHex, METEO_MODELS, type MeteoModel, type RouteMeteoSample } from './layers/meteoOverlay';
 import { analyzeRouteSamples, aspectFromGradient, checkWildlifeHits, computeDailySunHours, computeRouteSunlit, extractContiguousRuns, solarIncidence, SUN_HOURS_STEPS, sunHoursColour, type Aspect } from './routeAnalysis';
 import { FlyoverController } from './flyover';
-import { h, toast } from './ui/dom';
+import { h, info, toast } from './ui/dom';
 import { metresBetween as metres, RAD, type Point } from './geo';
 import { climb } from './trackStats';
 
@@ -168,6 +168,8 @@ export class Planner {
   private hazards = h('div', { class: 'plan-hazards', hidden: true });
   private flyover!: FlyoverController;
   private flyBtn!: HTMLButtonElement;
+  private flyStopBtn!: HTMLButtonElement;
+  private closeMenu = (): boolean => false;
   private flySpeedBtn!: HTMLButtonElement;
   private profileToken = 0;
   private profileTimer: number | undefined;
@@ -213,7 +215,7 @@ export class Planner {
       max: '40',
       step: '0.5',
       value: String(this.speeds[this.mode]),
-      title: 'Speed on flat ground in km/h. Slopes are timed slower or faster by a model for the chosen activity.',
+      title: 'Speed on flat ground (km/h)',
       onchange: () => {
         const value = Number(speedInput.value);
         if (!(value > 0)) return;
@@ -233,7 +235,8 @@ export class Planner {
     });
     for (const [id, mode] of Object.entries(MODES)) modeSelect.append(h('option', { value: id, selected: id === this.mode }, mode.name));
     this.colourSelect = h('select', {
-      title: 'What the colours of the profile (and of the route on the map) show. Slope angle and danger are for orientation only, not a risk assessment.',
+      title: 'Colour',
+      'aria-label': 'Colour',
       onchange: () => {
         this.colourBy = this.colourSelect.value as ColourBy;
         this.storePrefs();
@@ -244,7 +247,7 @@ export class Planner {
         this.render();
       },
     });
-    for (const [value, label] of [['auto', 'Colour: automatic'], ['gradient', 'Colour: gradient'], ['snow', 'Colour: snow map'], ['angle', 'Colour: slope angle'], ['aspect', 'Colour: slope aspect'], ['danger', 'Colour: avalanche danger'], ['sun', 'Colour: sun / shadow (now)'], ['sun-day', 'Colour: daily sun hours'], ['temp', 'Colour: temperature'], ['wind', 'Colour: wind'], ['precip', 'Colour: precipitation'], ['speed', 'Colour: recorded speed']]) {
+    for (const [value, label] of [['auto', 'Automatic'], ['gradient', 'Gradient'], ['snow', 'Snow map'], ['angle', 'Slope angle'], ['aspect', 'Slope aspect'], ['danger', 'Avalanche danger'], ['sun', 'Sun / shadow (now)'], ['sun-day', 'Daily sun hours'], ['temp', 'Temperature'], ['wind', 'Wind'], ['precip', 'Precipitation'], ['speed', 'Recorded speed']]) {
       this.colourSelect.append(h('option', { value, selected: value === this.colourBy }, label));
     }
     const startTimeBox = h('input', {
@@ -260,14 +263,15 @@ export class Planner {
       class: 'plan-time',
       value: '07:00',
       disabled: true,
-      title: 'Tour start time: time-dependent views (sun, temperature, wind, precipitation) are evaluated at your predicted arrival time along the route',
+      title: 'Tour start time',
       onchange: () => this.render(),
     });
     this.flyover = new FlyoverController(map);
     this.flySpeedBtn = h('button', { type: 'button', class: 'always', hidden: true, title: 'Flyover speed', onclick: () => this.flyover.cycleSpeed() }, '1×');
+    this.flyStopBtn = h('button', { type: 'button', class: 'always', hidden: true, title: 'Stop the flyover', onclick: () => this.flyover.stop() }, '⏹');
     this.flyBtn = button(
       '▶ Flyover',
-      '3D camera fly-along synced to the elevation profile',
+      '3D fly-along with the profile',
       () => {
         if (this.flyover.isPlaying) {
           this.flyover.stop();
@@ -284,6 +288,7 @@ export class Planner {
           (playing, speed) => {
             this.flyBtn.textContent = playing ? '⏹ Stop' : '▶ Flyover';
             this.flySpeedBtn.hidden = !playing;
+            this.flyStopBtn.hidden = !playing;
             this.flySpeedBtn.textContent = `${speed}×`;
             if (!playing) {
               this.hover.remove();
@@ -295,32 +300,66 @@ export class Planner {
       },
       'always',
     );
+    // Less used actions sit in a "⋯" menu; it is a child of the planner so the edit/view rules apply.
+    const menu = h('div', { class: 'plan-menu', hidden: true });
+    const menuBtn = h('button', { type: 'button', class: 'always plan-menu-btn', title: 'More actions', 'aria-expanded': 'false' }, '⋯');
+    const closeMenu = (this.closeMenu = (): boolean => {
+      if (menu.hidden) return false;
+      menu.hidden = true;
+      menuBtn.setAttribute('aria-expanded', 'false');
+      return true;
+    });
+    menuBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (closeMenu()) return;
+      const r = menuBtn.getBoundingClientRect();
+      menu.hidden = false;
+      menuBtn.setAttribute('aria-expanded', 'true');
+      // Fixed so the scrolling bar does not clip it; opens above the button when there is no room below.
+      const below = r.bottom + 4;
+      menu.style.left = `${Math.round(Math.max(8, Math.min(r.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 8)))}px`;
+      menu.style.top = `${Math.round(below + menu.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - menu.offsetHeight - 4) : below)}px`;
+    });
+    // A choice closes the menu (the flyover keeps running and its button turns into "Stop").
+    menu.addEventListener('click', (event) => {
+      if ((event.target as HTMLElement).closest('button')) closeMenu();
+    });
+    document.addEventListener('pointerdown', (event) => {
+      const t = event.target as Node;
+      if (!menu.hidden && !menu.contains(t) && !menuBtn.contains(t)) closeMenu();
+    });
+    onEscape(ESC.bubble, closeMenu);
+    menu.append(
+      button('Copy', 'Save a separate copy', () => this.copy(), 'edit linked'),
+      button('Reverse', 'Swap start and finish', () => this.reverse(), 'always'),
+      this.flyBtn,
+      button('🔗 Share', 'Copy a link to this route', () => this.share(), 'always'),
+      button('Export GPX', 'Download as GPX', () => this.exportGpx(), 'always'),
+    );
     this.root.append(
       h(
         'div',
         { class: 'plan-bar' },
         this.nameInput,
-        h('label', { class: 'plan-snap edit', title: 'Legs follow the SAC routes shown on the map, or hiking paths, when you click on one; clicks beside a path run straight' }, snapBox, 'Follow paths'),
+        h('label', { class: 'plan-snap edit', title: 'Snap legs to paths and SAC routes' }, snapBox, 'Follow paths'),
         h('label', { class: 'plan-snap' }, modeSelect, speedInput, 'km/h'),
-        h('label', { class: 'plan-snap', title: 'Evaluate sun, temperature, wind and precipitation at your predicted arrival time along the tour (from start time + pace)' }, startTimeBox, 'Start', this.startTimeInput),
-        this.colourSelect,
-        h('label', { class: 'plan-snap recorded-only', title: 'Profile and statistics from the heights the device recorded instead of the terrain model' }, this.recordedHeights, 'Recorded heights'),
-        button('✓ Done', 'Finish adding points (Enter or double-click)', () => this.finish(), 'drawing-only'),
-        button('+ Extend', 'Add points from the finish (or click the start dot to extend from the start)', () => this.setDrawing('end'), 'edit not-drawing'),
+        h('label', { class: 'plan-snap', title: 'Evaluate weather at arrival times' }, startTimeBox, 'Start', this.startTimeInput),
+        h('label', { class: 'plan-snap' }, 'Colour', this.colourSelect),
+        h('label', { class: 'plan-snap recorded-only', title: 'Use device heights, not terrain' }, this.recordedHeights, 'Recorded heights'),
+        button('✓ Done', 'Finish adding points (Enter)', () => this.finish(), 'drawing-only'),
+        button('+ Extend', 'Add points from the finish', () => this.setDrawing('end'), 'edit not-drawing'),
         button('↶', 'Undo (Ctrl+Z)', () => this.undo()),
         button('↷', 'Redo (Ctrl+Y)', () => this.redo()),
-        button('Reverse', 'Swap start and finish', () => this.reverse(), 'always'),
         button('Clear', 'Remove all points', () => this.clear()),
-        button('Save', 'Add this route to the track list (kept after reload); later changes are saved to it', () => this.save(), 'edit unlinked'),
-        button('Copy', 'Save a separate copy to the track list; you keep editing this track', () => this.copy(), 'edit linked'),
-        button('✎ Edit', 'Change this track: move, add and remove points', () => this.edit(), 'view'),
-        button('Save to my tracks', 'Add this track to your own track list (kept after reload)', () => this.save(), 'view unlinked'),
-        this.flyBtn,
+        button('Save', 'Save to my tracks', () => this.save(), 'edit unlinked'),
+        button('✎ Edit', 'Move, add and remove points', () => this.edit(), 'view'),
+        button('Save', 'Save to my tracks', () => this.save(), 'view unlinked'),
+        this.flyStopBtn,
         this.flySpeedBtn,
-        button('🔗 Share', 'Copy a link that shows this route to others', () => this.share(), 'always'),
-        button('Export GPX', 'Download the route as a GPX file', () => this.exportGpx(), 'always'),
+        menuBtn,
         button('✕', 'Close the planner', () => this.close(), 'always'),
       ),
+      menu,
       this.hazards,
       this.readoutRow,
       h('div', { class: 'plan-body' }, this.stats, this.chart),
@@ -575,6 +614,7 @@ export class Planner {
     const wasOpen = this.opened;
     if (wasOpen && !this.readonly) this.dropDraft(); // closing is a decision; a reload is not
     this.opened = false;
+    this.closeMenu();
     this.showTitle();
     this.setDrawing(null);
     if (wasOpen) this.options.onClose();
@@ -633,18 +673,35 @@ export class Planner {
     this.map.getCanvas().style.cursor = this.drawing ? 'crosshair' : '';
     this.root.classList.toggle('drawing', this.drawing !== null);
     this.updateEndpointClasses();
-    this.hint.textContent =
+    this.renderHint();
+  }
+
+  /** A short mode chip under the chart; how to use the current mode is in its ⓘ. */
+  private renderHint(): void {
+    const follow = 'Click on a path to follow it, beside it to go straight. Double-click or Enter to finish.';
+    const [chip, help] =
       this.drawing === 'start'
-        ? 'Extending from start: click on a path to follow it, beside it to go straight, or click the finish dot to extend from the finish. Double-click or Enter to finish.'
+        ? ['Extending from start', `${follow} Click the finish dot to extend from the finish.`]
         : this.drawing === 'end' && this.points.length > 1
-          ? 'Extending from finish: click on a path to follow it, beside it to go straight, or click the start dot to extend from the start. Double-click or Enter to finish.'
+          ? ['Extending from finish', `${follow} Click the start dot to extend from the start.`]
           : this.drawing
-            ? 'Adding points: the dotted line shows what the next click adds. Click on a path to follow it, beside it to go straight. Double-click or Enter to finish.'
+            ? ['Drawing', `The dotted line shows what the next click adds. ${follow}`]
             : this.readonly
-              ? 'Viewing a saved track. Drag across the profile to measure a part of it. "Edit" lets you change it.'
+              ? ['Viewing track', 'Drag across the profile to measure a part of it. "Edit" lets you change the track; "Save" adds it to your tracks.']
               : this.points.length
-                ? (this.trackId ? 'Editing this track: changes are saved to it. ' : '') + 'Click "+ Extend" or the start/finish dot to add points, click the line to insert a point, drag points to move them, right-click a point to delete it.'
-                : '';
+                ? [
+                    this.trackId ? 'Editing saved track' : 'Editing',
+                    (this.trackId ? 'Changes are saved to this track. ' : '"Save" adds the route to your tracks (kept after reload). ') +
+                      'Click "+ Extend" or the start/finish dot to add points, click the line to insert a point, drag points to move them, right-click a point to delete it.',
+                  ]
+                : ['', ''];
+    if (!chip) {
+      this.hint.replaceChildren();
+      return;
+    }
+    const notes =
+      ' Times use the speed on flat ground; slopes are timed by a model for the chosen activity. "Colour" picks what the profile and route line show; slope angle and danger are orientation only, not a risk assessment. "Start" evaluates sun and weather at your predicted arrival times.';
+    this.hint.replaceChildren(h('span', { class: 'plan-mode' }, chip), info(help + notes));
   }
 
   private updateEndpointClasses(): void {
@@ -1891,7 +1948,6 @@ export class Planner {
         h('b', {}, 'Steep sections'),
         h('div', {}, parts.join(' · ')),
         ...(asp ? [h('div', { class: 'muted' }, asp)] : []),
-        h('div', { class: 'muted' }, 'Click to highlight on map · orientation only'),
       ];
       badges.push(
         h(
@@ -1902,6 +1958,7 @@ export class Planner {
             role: 'button',
             'aria-pressed': String(this.hazardHighlight === 'steep'),
             'aria-label': `Steep sections: ${parts.join(', ')}`,
+            title: 'Highlight on map (orientation only)',
             onclick: () => this.toggleHazardHighlight('steep', sunlit),
           },
           '⚠ Steep',
@@ -1919,10 +1976,11 @@ export class Planner {
             role: 'button',
             'aria-pressed': String(this.hazardHighlight === 'wildlife'),
             'aria-label': `Wildlife quiet zone: ${this.wildlifeZones.join(', ')}`,
+            title: 'Highlight on map',
             onclick: () => this.toggleHazardHighlight('wildlife', sunlit),
           },
           `🦌 Wildlife (${this.wildlifeZones.length})`,
-          h('span', { class: 'plan-badge-pop' }, h('b', {}, 'Wildlife quiet zones'), h('div', {}, this.wildlifeZones.join(', ')), h('div', { class: 'muted' }, 'Click to highlight on map')),
+          h('span', { class: 'plan-badge-pop' }, h('b', {}, 'Wildlife quiet zones'), h('div', {}, this.wildlifeZones.join(', '))),
         ),
       );
     }
@@ -1934,7 +1992,7 @@ export class Planner {
           tabindex: '0',
           role: 'button',
           'aria-pressed': String(this.hazardHighlight === 'sun'),
-          title: 'Click to highlight sunlit sections on the map',
+          title: 'Highlight sunlit parts on map',
           onclick: () => this.toggleHazardHighlight('sun', sunlit),
         },
         `☀ ${summary.sunlitPct}% sunlit`,

@@ -10,7 +10,7 @@ import type { GeoJSONSource } from 'maplibre-gl';
 import { ESC, RANK, offer, onEscape } from '../clickRouter';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
-import { h, slider } from '../ui/dom';
+import { h, info, slider } from '../ui/dom';
 import { status } from '../ui/status';
 import { elevations } from '../elevation';
 import { joinLines, linesOf } from '../trackStats';
@@ -215,12 +215,12 @@ export class GeoProfiles {
       ? // The plate is a PDF, shown by the browser's own viewer (zoom and pan inside it). Its first page is a
         // cover sheet with the section's details; the drawing is on the second.
         h('iframe', { class: 'section-card-plate', src: `${profile.pdf}#page=2&view=FitH&toolbar=0`, title: profileTitle(profile), loading: 'lazy' })
-      : h('div', { class: 'muted section-card-note' }, 'This section has no plate online.');
+      : h('div', { class: 'muted section-card-note' }, 'No plate online');
     this.fill(profile, body, false);
   }
 
   /** The card: heading, links and whatever is shown under them. `compact` leaves the map free (the section stands in it). */
-  private fill(profile: Profile, body: HTMLElement, compact: boolean, note = ''): void {
+  private fill(profile: Profile, body: HTMLElement, compact: boolean, placement?: { note: string; warn: string }): void {
     const links = h('span', { class: 'section-card-links' });
     if (profile.pdf) {
       links.append(
@@ -234,9 +234,21 @@ export class GeoProfiles {
     if (profile.viewer) links.append(h('a', { href: profile.viewer, target: '_blank', rel: 'noopener', title: 'swisstopo\'s 3D geology viewer' }, 'swissgeol.ch'));
     const close = h('button', { type: 'button', class: 'weather-card-close', title: 'Close (Esc)', onclick: () => this.close() }, '×');
     this.card.replaceChildren(
-      h('header', {}, h('div', {}, h('b', {}, profileTitle(profile)), h('div', { class: 'muted' }, note || profileFacts(profile))), links, close),
+      h(
+        'header',
+        {},
+        h(
+          'div',
+          {},
+          h('b', {}, profileTitle(profile)),
+          ' ',
+          info(`${placement ? `${placement.note} ` : ''}Source: Geological Atlas of Switzerland 1:25000 © swisstopo.`, [{ label: 'swisstopo', href: 'https://www.swisstopo.admin.ch/en/geological-atlas-of-switzerland-1-25000' }]),
+          h('div', { class: 'muted' }, profileFacts(profile), placement?.warn ? h('span', { class: 'badge section-card-warn' }, placement.warn) : null),
+        ),
+        links,
+        close,
+      ),
       body,
-      h('div', { class: 'muted section-card-source' }, 'Geological Atlas of Switzerland 1:25000 © swisstopo'),
     );
     this.card.classList.toggle('compact', compact);
     this.card.hidden = false;
@@ -289,8 +301,14 @@ export class GeoProfiles {
   private askForEnds(profile: Profile, plate: Plate): void {
     this.curtain.hide();
     const picked: PlatePoint[] = [];
-    const steps = ['Click where the LEFT end of the section meets the ground.', 'Now click where the RIGHT end meets the ground.'];
-    const hint = h('div', { class: 'section-place-hint' }, steps[0]);
+    const steps = ['Click LEFT end', 'Click RIGHT end'];
+    const step = h('span', {}, steps[0]);
+    const hint = h(
+      'div',
+      { class: 'section-place-hint' },
+      step,
+      info('Click where the LEFT end of the section meets the ground on the plate, then where the RIGHT end does. + and − enlarge the plate for a precise click. The placement is remembered; "Set again" marks the ends anew.'),
+    );
     const view = h('div', { class: 'section-place' });
     plate.canvas.className = 'section-place-plate';
     const marks = h('div', { class: 'section-place-marks' });
@@ -315,7 +333,7 @@ export class GeoProfiles {
       dot.style.left = `${(point.x / plate.canvas.width) * 100}%`;
       dot.style.top = `${(point.y / plate.canvas.height) * 100}%`;
       marks.append(dot);
-      if (picked.length < 2) hint.firstChild!.textContent = steps[1];
+      if (picked.length < 2) step.textContent = steps[1];
       else void this.stand(profile, plate, [picked[0], picked[1]]);
     });
     hint.append(tools);
@@ -432,8 +450,9 @@ export class GeoProfiles {
     const expected = Number(/1:(\d+)/.exec(profile.scale)?.[1]) || null;
     const off = expected ? Math.abs(scale / expected - 1) : 0;
     const doubt = placed.mismatch > 150 || off > 0.08;
-    const note = `Placed from the two ends: plate scale 1:${Math.round(scale / 100) * 100}${expected ? ` (printed ${profile.scale})` : ''}, ends agree to ${Math.round(placed.mismatch / 10) * 10} m.${doubt ? ' That is far off: “Set again” to mark the ends anew.' : ''}`;
-    this.fill(profile, controls, true, note);
+    const agree = Math.round(placed.mismatch / 10) * 10;
+    const note = `Placed from the two ends: plate scale 1:${Math.round(scale / 100) * 100}${expected ? ` (printed ${profile.scale})` : ''}, ends agree to ${agree} m.${doubt ? ' That is far off: “Set again” to mark the ends anew.' : ''}`;
+    this.fill(profile, controls, true, { note, warn: !doubt ? '' : placed.mismatch > 150 ? `⚠ ends off by ${agree} m` : '⚠ scale off' });
 
     // Seen from the side, the whole section in view.
     const first = path.points[0];

@@ -38,14 +38,14 @@ export class Playground {
   private running = false;
   private paintButton: HTMLButtonElement;
   private releaseButton: HTMLButtonElement;
-  private status = h('div', { class: 'muted' }, 'Paint snow on a slope, then release it.');
+  private status = h('div', { class: 'muted' });
   private canvas = document.createElement('canvas');
   private drawQueued = false;
 
   constructor(private map: maplibregl.Map) {
     this.canvas.width = SIZE;
     this.canvas.height = SIZE;
-    this.paintButton = h('button', { type: 'button', class: 'plan-button', title: 'Drag on the map to lay down snow (the map does not move while this is on)', onclick: () => this.setPainting(!this.painting) }, '🖌 Paint snow');
+    this.paintButton = h('button', { type: 'button', class: 'plan-button', title: 'Drag on the map to add snow', onclick: () => this.setPainting(!this.painting) }, '🖌 Paint snow');
     this.releaseButton = h('button', { type: 'button', class: 'plan-button', title: 'Let the painted snow slide', onclick: () => (this.running ? this.stop() : this.release()) }, '▶ Release');
     const glaciers = new Glaciers(map);
     const glacierBox = h('input', { type: 'checkbox', onchange: () => glaciers.setEnabled(glacierBox.checked) });
@@ -53,7 +53,7 @@ export class Playground {
     this.element = h(
       'details',
       { class: 'section' },
-      h('summary', {}, '🧪 Playground', info('Experiments. Avalanche toy: snow flows over the terrain as a thin layer with friction (a simple Voellmy model on 10 m elevation data, within a 4 km square around where you start painting). It shows how gullies, benches and valley floors steer and stop a flow. It is not a simulation of real avalanches and says nothing about danger.')),
+      h('summary', {}, '🧪 Playground', info('Experiments. Avalanche toy: snow flows over the terrain as a thin layer with friction (a simple Voellmy model on 10 m elevation data, within a 4 km square around where you start painting). It shows how gullies, benches and valley floors steer and stop a flow. It is not a simulation of real avalanches and says nothing about danger. How to: "Paint snow", then drag on a slope (the map stays put while painting); the play area is the 4 km around your first stroke. "Release" lets the snow slide; "Stop" puts it back where it was painted; "Clear" starts a new play area.')),
       h(
         'div',
         { class: 'section-body' },
@@ -119,7 +119,7 @@ export class Playground {
     this.map.getCanvas().style.cursor = on ? 'crosshair' : '';
     // The map stays put while painting.
     for (const handler of [this.map.dragPan, this.map.dragRotate, this.map.touchZoomRotate, this.map.doubleClickZoom]) on ? handler.disable() : handler.enable();
-    if (on) this.status.textContent = this.area ? 'Drag on the map to add snow.' : 'Drag on a slope to add snow. The play area is the 4 km around your first stroke.';
+    if (on) this.status.textContent = 'Painting';
   }
 
   /** The play area: fixed by the first stroke, with its terrain loaded once. */
@@ -134,7 +134,7 @@ export class Playground {
       try {
         const ground = await heightGrid(west, south, east, north, SIZE, SIZE);
         this.area = { west, south, east, north, grid: { width: SIZE, height: SIZE, cell: CELL, ground } };
-        this.status.textContent = 'Drag on the map to add snow.';
+        this.status.textContent = 'Painting';
         return this.area;
       } catch (error) {
         toast(`Playground: ${(error as Error).message}`);
@@ -152,7 +152,7 @@ export class Playground {
     const cy = ((area.north - lat) / (area.north - area.south)) * SIZE;
     const r = this.brush / CELL;
     if (cx < -r || cy < -r || cx > SIZE + r || cy > SIZE + r) {
-      this.status.textContent = 'Outside the play area (4 km around the first stroke). "Clear" starts a new one.';
+      this.status.textContent = 'Outside the play area';
       return;
     }
     for (let y = Math.max(1, Math.floor(cy - r)); y <= Math.min(SIZE - 2, Math.ceil(cy + r)); y++) {
@@ -169,7 +169,7 @@ export class Playground {
 
   private release(): void {
     if (!this.area || !this.snow.some((d) => d > 0.02)) {
-      this.status.textContent = 'Paint some snow first.';
+      this.status.textContent = 'No snow painted';
       return;
     }
     this.setPainting(false);
@@ -184,7 +184,7 @@ export class Playground {
         this.snow = frame.final;
         this.running = false;
         this.releaseButton.textContent = '▶ Release';
-        this.status.textContent = `Came to rest after ${frame.seconds.toFixed(0)} s.`;
+        this.status.textContent = `At rest after ${frame.seconds.toFixed(0)} s`;
       }
     };
     this.running = true;
@@ -197,7 +197,7 @@ export class Playground {
     this.worker?.postMessage({ type: 'stop' } satisfies FlowMessage);
     this.releaseButton.textContent = '▶ Release';
     this.draw(this.snow, null); // back to the snow as painted
-    this.status.textContent = 'Stopped: the snow is back where it was painted.';
+    this.status.textContent = 'Stopped';
   }
 
   private reset(): void {
@@ -208,7 +208,7 @@ export class Playground {
     this.loading = null;
     if (this.map.getLayer(SOURCE)) this.map.removeLayer(SOURCE);
     if (this.map.getSource(SOURCE)) this.map.removeSource(SOURCE);
-    this.status.textContent = 'Paint snow on a slope, then release it.';
+    this.status.textContent = '';
   }
 
   /** Shows snow depths (in metres, or in `unit` metres per count) on the terrain; moving snow is tinted. */

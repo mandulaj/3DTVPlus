@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from '../src/ui/dom';
-import { status, worthShowing } from '../src/ui/status';
+import { status } from '../src/ui/status';
 
 describe('status line', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -25,10 +25,16 @@ describe('status line', () => {
     expect(status.lines()).toEqual([]);
   });
 
-  it('repeats only hints that explain why nothing is visible', () => {
-    expect(worthShowing('Zoom in to see webcams.')).toBe('Zoom in to see webcams.');
-    expect(worthShowing('133 reports · list refreshed today')).toBeNull();
-    expect(worthShowing(null)).toBeNull();
+  it('shows at most three lines, work in progress first', () => {
+    status.hint('a', 'Zoom in to see huts');
+    status.hint('b', 'No webcams here');
+    status.hint('c', 'Zoom in to see airspace');
+    status.busy('d', 'Loading…');
+    vi.advanceTimersByTime(500);
+    expect(document.getElementById('status')?.children.length).toBe(3);
+    expect(document.getElementById('status')?.firstElementChild?.textContent).toBe('Loading…');
+    for (const key of ['a', 'b', 'c']) status.hint(key, null);
+    status.busy('d', null);
   });
 });
 

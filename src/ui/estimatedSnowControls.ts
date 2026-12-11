@@ -45,11 +45,12 @@ export function buildEstimatedSnowControls(
     {
       type: 'button',
       class: 'snow-aerial-btn',
+      title: 'Best on aerial imagery: switch to Aerial Auto',
       onclick: () => callbacks.onSwitchToAerialAuto(),
     },
-    'Switch to Aerial Auto',
+    '🛰 Aerial',
   );
-  const aerialNudge = h('div', { class: 'snow-aerial-nudge' }, h('span', {}, 'Best on aerial imagery · '), aerialBtn);
+  const aerialNudge = h('div', { class: 'snow-aerial-nudge' }, aerialBtn);
 
   // Mode segmented toggle: Manual | Live model
   const manualModeBtn = h('button', { type: 'button', onclick: () => callbacks.onChange({ mode: 'manual' }) }, 'Manual');
@@ -262,7 +263,7 @@ export function buildEstimatedSnowControls(
       h('div', { class: 'row snow-slider-head' }, h('span', {}, 'Gully fill & ridge scour'), gullyVal),
       gullySlider,
       h('div', { class: 'row snow-inline-ctrl' }, h('span', {}, 'Wind drift'), windSelect),
-      h('div', { class: 'row snow-slider-head' }, h('span', {}, 'Intensity / opacity'), opacityVal),
+      h('div', { class: 'row snow-slider-head' }, h('span', {}, 'Intensity'), opacityVal),
       opacitySlider,
       h('div', { class: 'row snow-inline-ctrl' }, h('span', {}, 'Style'), styleGroup),
       h(
@@ -285,9 +286,9 @@ export function buildEstimatedSnowControls(
       { class: 'row' },
       masterBox,
       layerIconEl('estSnow'),
-      h('span', {}, 'Estimated snow (3D terrain)'),
+      h('span', {}, 'Estimated snow'),
       info(
-        'Synthesizes realistic winter snow cover from high-resolution 3D topography: elevation snowline, steep cliff shedding, gully/couloir filling, sun-shaded melt, and optional wind drift. Can fuse live SLF, GeoSphere SNOWGRID, or Open-Meteo snow models. Best over high-res aerial imagery (SWISSIMAGE 10 cm, Austria 30 cm, Esri).',
+        'Synthesizes realistic winter snow cover on the 3D terrain from high-resolution topography: elevation snowline, steep cliff shedding, gully/couloir filling, sun-shaded melt, and optional wind drift. Can fuse live SLF, GeoSphere SNOWGRID, or Open-Meteo snow models. Best over high-res aerial imagery (SWISSIMAGE 10 cm, Austria 30 cm, Esri).',
       ),
     ),
     extra,

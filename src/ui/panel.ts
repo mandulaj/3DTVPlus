@@ -1,4 +1,3 @@
-import { openHelp } from './help';
 import type * as maplibregl from 'maplibre-gl';
 import type { AutoBaseMode } from '../layers/autoBase';
 import { CATALOG, KEY_PROVIDERS, byId, defaultParam, type KeyProvider, type LayerDef } from '../layers/catalog';
@@ -27,6 +26,14 @@ import { groundBounds } from '../viewport';
 import { renderLegendBox } from './legends';
 import { baseIconKey, baseOptionGlyph, LAYER_ICON_SVG, layerIconEl, overlayIconKey } from './layerIcons';
 import { h, info, slider } from './dom';
+import { status } from './status';
+
+/** The region-aware base modes, named as on the map's base-map button. */
+const AUTO_BASES: { id: AutoBaseMode; name: string }[] = [
+  { id: 'topo', name: 'Topo Auto' },
+  { id: 'winter', name: 'Winter Auto' },
+  { id: 'aerial', name: 'Aerial Auto' },
+];
 import { KEYS, readJson, writeJson } from '../util/store';
 
 export interface SlfState {
@@ -167,7 +174,7 @@ export class Panel {
   private filterTimer: number | null = null;
   private sacBoxes = new Map<SacDiscipline, HTMLInputElement>();
   private sacExpands = new Map<SacDiscipline, RouteOptionsUi>();
-  private sacParts: { body: HTMLElement; hint: HTMLElement; ids: SacDiscipline[] }[] = [];
+  private sacParts: { body: HTMLElement; ids: SacDiscipline[] }[] = [];
   private reliefScale = 1;
   /** Set by the app: switches the peak labels. */
   onPeaks: (on: boolean) => void = () => {};
@@ -185,10 +192,7 @@ export class Panel {
   showSkitour: (days: number, steepOnly: boolean) => void = () => {};
   hideSkitour: () => void = () => {};
   fieldObsBox = h('input', { type: 'checkbox', onchange: () => this.onFieldObs(this.fieldObsBox.checked) });
-  fieldObsHint = h('div', { class: 'muted' });
   alpineStationsBox = h('input', { type: 'checkbox', onchange: () => this.onAlpineStations(this.alpineStationsBox.checked) });
-  alpineStationsHint = h('div', { class: 'muted' });
-  skitourHint = h('div', { class: 'muted' });
   onNzDoc: (on: boolean) => void = () => {};
   onC2cOutings: (on: boolean) => void = () => {};
   onMeteoVar: (v: MeteoVar | null) => void = () => {};
@@ -206,17 +210,11 @@ export class Panel {
   onOfflineDownload: (onProgress: (text: string) => void) => Promise<void> = async () => {};
   onOfflineClear: () => Promise<void> = async () => {};
   readonly airspaceBox = h('input', { type: 'checkbox', onchange: () => this.onAirspace(this.airspaceBox.checked) });
-  readonly airspaceHint = h('div', { class: 'muted' });
   readonly pgSitesBox = h('input', { type: 'checkbox', onchange: () => this.onParaglidingSites(this.pgSitesBox.checked) });
-  readonly pgSitesHint = h('div', { class: 'muted' });
   readonly transitBox = h('input', { type: 'checkbox', onchange: () => this.onTransit(this.transitBox.checked) });
-  readonly transitHint = h('div', { class: 'muted' });
   readonly eawsBox = h('input', { type: 'checkbox', onchange: () => this.onEaws(this.eawsBox.checked) });
   readonly nzDocBox = h('input', { type: 'checkbox', onchange: () => this.onNzDoc(this.nzDocBox.checked) });
-  readonly nzDocHint = h('div', { class: 'muted' });
   readonly c2cOutingsBox = h('input', { type: 'checkbox', onchange: () => this.onC2cOutings(this.c2cOutingsBox.checked) });
-  readonly c2cOutingsHint = h('div', { class: 'muted' });
-  readonly meteoHint = h('div', { class: 'muted' });
   readonly radarBox = h('input', { type: 'checkbox' });
   private radarSlider!: HTMLInputElement;
   private radarLabel = h('span', { class: 'muted' }, '…');
@@ -234,7 +232,6 @@ export class Panel {
   /** An API key was entered or removed under Settings. */
   onKey: (provider: KeyProvider) => void = () => {};
   webcamBox = h('input', { type: 'checkbox', onchange: () => this.onWebcams(this.webcamBox.checked) });
-  webcamHint = h('div', { class: 'muted' });
   weatherBox = h('input', { type: 'checkbox', onchange: () => this.onWeather(this.weatherBox.checked) });
   /** Adds a tool's own block to a section of the panel (by topic; unknown topics go above Settings). */
   addTo(topic: string, block: HTMLElement): void {
@@ -254,7 +251,7 @@ export class Panel {
         this.registerItem({
           el: block,
           sectionId: 'geology',
-          searchText: `geology cross-section profile atlas rock ${block.textContent ?? ''}`,
+          searchText: `geology cross-section profile atlas rock switzerland ch ${block.textContent ?? ''}`,
           themes: ['geology'],
           coverage: REGION.CH,
           isActive: () => Boolean(block.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked),
@@ -368,7 +365,7 @@ export class Panel {
       this.buildMore(),
       this.buildSettings(),
     );
-    this.sac.onHint = (hint) => this.sacParts.forEach((part) => (part.hint.textContent = hint ?? ''));
+    this.sac.onHint = (hint) => status.hint('sac', hint);
     this.renderSac();
     this.renderGuru();
     this.syncSlf();
@@ -646,7 +643,7 @@ export class Panel {
   syncCloudSlice(on: boolean): void {
     if (!this.cloudSliceBtn) return;
     this.cloudSliceBtn.classList.toggle('on', on);
-    this.cloudSliceBtn.textContent = on ? '✂ Hide 3D slice plane' : '✂ 3D slice plane (2D profile)';
+    this.cloudSliceBtn.textContent = on ? '✂ Hide slice' : '✂ Slice';
   }
 
   private buildWeather(): HTMLElement {
@@ -654,7 +651,7 @@ export class Panel {
       'select',
       {
         class: 'wide counted',
-        title: 'Windy-style gridded weather overlay draped on 3D terrain (Open-Meteo)',
+        title: 'Meteo map layer',
         onchange: () => {
           const v = (varSelect.value || null) as MeteoVar | null;
           meteoExtra.hidden = !v;
@@ -669,7 +666,7 @@ export class Panel {
       'select',
       {
         class: 'wide',
-        title: 'Weather forecast model used for both the Meteo map overlay and route weather colouring',
+        title: 'Forecast model',
         onchange: () => this.onMeteoModel(modelSelect.value as MeteoModel),
       },
       ...(Object.entries(METEO_MODELS) as [MeteoModel, { name: string }][]).map(([id, spec]) => h('option', { value: id }, `Model: ${spec.name}`)),
@@ -693,14 +690,14 @@ export class Panel {
         type: 'button',
         class: 'wide cloud-slice-toggle',
         hidden: true,
-        title: 'Place a vertical 3D slice plane through the clouds and scrub a live 2D altitude cross-section',
+        title: 'Vertical cloud cross-section',
         onclick: () => {
           const next = !cloudSliceBtn.classList.contains('on');
           this.syncCloudSlice(next);
           this.onCloudSlice(next);
         },
       },
-      '✂ 3D slice plane (2D profile)',
+      '✂ Slice',
     );
     const meteoExtra = h(
       'div',
@@ -764,8 +761,8 @@ export class Panel {
             { class: 'row' },
             this.radarBox,
             layerIconEl('radar'),
-            h('span', {}, 'Precipitation radar (RainViewer, global)'),
-            info('Global Doppler radar composite (past ~2 hours + short-term nowcast where available) with timeline scrubber and play loop.', [
+            h('span', {}, 'Radar'),
+            info('Precipitation radar from RainViewer (global): Doppler composite of the past ~2 hours plus a short nowcast where available, with timeline scrubber and play loop.', [
               { label: 'RainViewer', href: 'https://www.rainviewer.com' },
             ]),
           ),
@@ -776,9 +773,16 @@ export class Panel {
         isActive: () => this.radarBox.checked,
       }),
       ...this.overlayRowsFor('weather'),
-      h('div', { class: 'group-title' }, 'Meteo map overlay (Windy-style)'),
+      h(
+        'div',
+        { class: 'group-title' },
+        'Meteo map ',
+        info('Windy-style gridded forecast (Open-Meteo) draped on the 3D terrain. The model is also used for route weather colouring in the planner. With cloud cover, "✂ Slice" places a vertical slice plane through the 3D clouds with a 2D altitude cross-section.', [
+          { label: 'Open-Meteo', href: 'https://open-meteo.com' },
+        ]),
+      ),
       this.registerItem({
-        el: h('div', { class: 'meteo-block' }, varSelect, modelSelect, meteoExtra, this.meteoHint),
+        el: h('div', { class: 'meteo-block' }, varSelect, modelSelect, meteoExtra),
         sectionId: 'weather',
         searchText: 'meteo map windy wind gusts temperature freezing level snow depth cloud cover rain weather forecast 3d slice',
         isActive: () => Boolean(varSelect.value),
@@ -798,7 +802,6 @@ export class Panel {
               [{ label: 'Windy Webcams API', href: 'https://api.windy.com' }, { label: 'OpenStreetMap', href: 'https://www.openstreetmap.org' }],
             ),
           ),
-          this.webcamHint,
         ),
         sectionId: 'weather',
         searchText: 'webcams cameras live view snow conditions weather windy',
@@ -975,9 +978,8 @@ export class Panel {
     const skExtra = h(
       'div',
       { class: 'row-extra report-options', hidden: true },
-      h('div', { class: 'row' }, h('span', {}, 'Since'), skDays),
-      h('label', { class: 'row' }, skSteep, h('span', {}, 'Steep only (Toponeige ≥4.1)')),
-      this.skitourHint,
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Since'), skDays),
+      h('label', { class: 'row', title: 'Toponeige 4.1 and steeper' }, skSteep, h('span', {}, 'Steep only')),
     );
     const applySkitour = () => {
       skExtra.hidden = !skBox.checked;
@@ -1021,16 +1023,16 @@ export class Panel {
             { class: 'row' },
             skBox,
             layerIconEl('fieldObs'),
-            h('span', {}, 'Skitour.fr outings & steep lines'),
+            h('span', {}, 'Skitour.fr outings'),
             info(
-              'Recent ski-touring & pente raide (Toponeige 4.x–5.x) outings from Skitour.fr as rounded-square badges with skiability dots and direct links. Refreshed twice daily via GitHub Action.',
+              'Recent ski-touring & pente raide / steep lines (Toponeige 4.x–5.x) outings from Skitour.fr as rounded-square badges with skiability dots and direct links. "Steep only" keeps Toponeige 4.1 and steeper. Refreshed twice daily via GitHub Action.',
               [{ label: 'Skitour.fr', href: 'https://skitour.fr' }],
             ),
           ),
           skExtra,
         ),
         sectionId: 'reports',
-        searchText: 'skitour.fr ski touring steep skiing pente raide toponeige outings reports snow france alps',
+        searchText: 'skitour.fr ski touring steep lines skiing pente raide toponeige outings reports snow france alps',
         themes: ['ski'],
         coverage: REGION.ALPS,
         isActive: () => skBox.checked,
@@ -1044,13 +1046,12 @@ export class Panel {
             { class: 'row' },
             this.c2cOutingsBox,
             layerIconEl('fieldObs'),
-            h('span', {}, 'Camptocamp live outings (FR/CH/IT/ES)'),
-            info('Recent community condition reports from api.camptocamp.org in the current viewport.', [{ label: 'Camptocamp.org', href: 'https://www.camptocamp.org' }]),
+            h('span', {}, 'Camptocamp outings'),
+            info('Live, recent community condition reports from api.camptocamp.org in the current viewport (FR/CH/IT/ES).', [{ label: 'Camptocamp.org', href: 'https://www.camptocamp.org' }]),
           ),
-          this.c2cOutingsHint,
         ),
         sectionId: 'reports',
-        searchText: 'camptocamp live outings condition reports ski touring mountaineering climbing alps',
+        searchText: 'camptocamp live outings condition reports ski touring mountaineering climbing alps fr ch it es',
         themes: ['ski', 'hiking', 'mountaineering'],
         coverage: REGION.ALPS,
         isActive: () => this.c2cOutingsBox.checked,
@@ -1080,16 +1081,15 @@ export class Panel {
             { class: 'row' },
             this.transitBox,
             layerIconEl('transit'),
-            h('span', {}, 'Mountain transit stops (SBB/PostAuto)'),
-            info('Public transport stops near the map centre (from zoom 11) with live departures, SBB timetable links, and one-click route start.', [
+            h('span', {}, 'Transit stops'),
+            info('Mountain public transport stops (SBB/PostAuto) near the map centre (from zoom 11) with live departures, SBB timetable links, and one-click route start.', [
               { label: 'SBB Timetable', href: 'https://www.sbb.ch' },
               { label: 'transport.opendata.ch', href: 'https://transport.opendata.ch' },
             ]),
           ),
-          this.transitHint,
         ),
         sectionId: 'pois',
-        searchText: 'transit train bus postauto sbb public transport stops timetable switzerland',
+        searchText: 'mountain transit train bus postauto sbb public transport stops timetable switzerland',
         themes: ['ski', 'hiking', 'mountaineering', 'cycling', 'paragliding', 'geology'],
         coverage: REGION.CH,
         isActive: () => this.transitBox.checked,
@@ -1112,15 +1112,14 @@ export class Panel {
             { class: 'row' },
             this.nzDocBox,
             layerIconEl('hiking'),
-            h('span', {}, 'New Zealand DOC Tracks (live)'),
+            h('span', {}, 'NZ DOC tracks'),
             info('Live hiking tracks from NZ Department of Conservation ArcGIS REST API (CC BY 4.0).', [
               { label: 'NZ DOC', href: 'https://www.doc.govt.nz' },
             ]),
           ),
-          this.nzDocHint,
         ),
         sectionId: 'global',
-        searchText: 'new zealand doc hiking tracks trails tramping',
+        searchText: 'new zealand nz doc hiking tracks trails tramping live',
         themes: ['hiking', 'mountaineering'],
         coverage: REGION.NZ,
         isActive: () => this.nzDocBox.checked,
@@ -1155,7 +1154,7 @@ export class Panel {
         'div',
         { class: 'row' },
         h('button', { type: 'button', class: 'plan-button', onclick: choose }, '+ Import layer'),
-        info('Import GeoJSON, KML, or georeferenced raster JSON files (or drag and drop them anywhere on the map). Layers stay saved locally in your browser (IndexedDB).'),
+        info('Import GeoJSON, KML/KMZ, GeoTIFF (.tif) or georeferenced raster JSON files (or drag and drop them anywhere on the map). Layers stay saved locally in your browser (IndexedDB).'),
       ),
       this.customLayersList,
     );
@@ -1165,7 +1164,7 @@ export class Panel {
     const custom = this.customLayersRef;
     this.customLayersList.replaceChildren();
     if (!custom || !custom.layers.length) {
-      this.customLayersList.append(h('div', { class: 'muted' }, 'Drop a .geojson, .kml, .kmz or GeoTIFF (.tif) file on the map to add a custom layer.'));
+      this.customLayersList.append(h('div', { class: 'muted' }, 'No custom layers'));
       this.countActive();
       return;
     }
@@ -1263,7 +1262,7 @@ export class Panel {
     this.guruSlot.replaceChildren(
       h(
         'label',
-        { class: 'row', title: 'Ski tours across the Alps with Skitourenguru\'s avalanche risk rating for today. Downloads about 14 MB.' },
+        { class: 'row' },
         box,
         layerIconEl('avalancheZone'),
         h('span', {}, 'Skitourenguru avalanche risk rating'),
@@ -1389,8 +1388,8 @@ export class Panel {
           { class: 'row' },
           this.eawsBox,
           layerIconEl('avalancheZone'),
-          h('span', {}, 'Avalanche bulletin AT/IT (EAWS + AINEVA)'),
-          info('Live CAAMLv6 avalanche bulletins for Tyrol, South Tyrol, Trentino (avalanche.report) and Italian Alps (AINEVA, CC BY 4.0). Also feeds route planner danger colouring.', [
+          h('span', {}, 'Avalanche bulletin AT/IT'),
+          info('Live CAAMLv6 avalanche bulletins (EAWS + AINEVA) for Tyrol, South Tyrol, Trentino (avalanche.report) and Italian Alps (AINEVA, CC BY 4.0). Also feeds route planner danger colouring.', [
             { label: 'avalanche.report', href: 'https://avalanche.report' },
             { label: 'AINEVA', href: 'https://aineva.it' },
             { label: 'EAWS', href: 'https://www.avalanches.org' },
@@ -1418,7 +1417,6 @@ export class Panel {
               { label: 'South Tyrol Weather', href: 'https://weather.provinz.bz.it' },
             ]),
           ),
-          this.alpineStationsHint,
         ),
         sectionId: 'snow',
         searchText: 'live mountain weather snow depth stations wind temperature austria italy south tyrol trentino euregio tawes geosphere ski',
@@ -1435,16 +1433,15 @@ export class Panel {
             { class: 'row' },
             this.fieldObsBox,
             layerIconEl('fieldObs'),
-            h('span', {}, 'Field observations (Regobs / AvCan MIN)'),
+            h('span', {}, 'Field observations'),
             info('Live crowdsourced & professional snowpack profiles, danger signs and avalanche observations from Varsom/Regobs (Norway/Global, NLOD) and Avalanche Canada MIN.', [
               { label: 'Regobs.no', href: 'https://www.regobs.no' },
               { label: 'Avalanche Canada MIN', href: 'https://avalanche.ca' },
             ]),
           ),
-          this.fieldObsHint,
         ),
         sectionId: 'snow',
-        searchText: 'field observations snowpack avalanche danger signs regobs varsom norway canada min ski touring',
+        searchText: 'field observations snowpack avalanche danger signs regobs varsom norway canada avcan min ski touring',
         themes: ['ski', 'mountaineering'],
         isActive: () => this.fieldObsBox.checked,
       }),
@@ -1491,7 +1488,6 @@ export class Panel {
               { label: 'OpenAIP', href: 'https://www.openaip.net' },
             ]),
           ),
-          this.airspaceHint,
         ),
         sectionId: 'paragliding',
         searchText: '3d airspace openaip paragliding flying aviation ctr tma restricted',
@@ -1513,7 +1509,6 @@ export class Panel {
               { label: 'SHV / FSVL', href: 'https://www.shv-fsvl.ch' },
             ]),
           ),
-          this.pgSitesHint,
         ),
         sectionId: 'paragliding',
         searchText: 'paragliding launch take-off landing site startplatz landeplatz flying wind',
@@ -1540,7 +1535,6 @@ export class Panel {
   onRoute: (id: string, on: boolean) => void = () => {};
   onRouteFilter: (id: string, filter: RouteFilter | null) => void = () => {};
   private routeBoxes = new Map<string, HTMLInputElement>();
-  private routeHints = new Map<string, HTMLElement>();
 
   private routeRow(spec: RouteSpec, sectionId: string): HTMLElement {
     const box = h('input', {
@@ -1551,14 +1545,12 @@ export class Panel {
       },
     });
     this.routeBoxes.set(spec.id, box);
-    const hint = h('div', { class: 'muted' });
-    this.routeHints.set(spec.id, hint);
     const swatch = h('i', { class: 'swatch' });
     swatch.style.background = spec.colour;
     const label = h('label', { class: 'row' }, box, swatch, h('span', {}, spec.name), info(`${spec.about ? `${spec.about} ` : ''}${spec.credit}. A copy stored with this site, not updated live; covers ${spec.coverage}.${spec.backupFor ? ' Listed while the SAC route portal is switched off (Settings): the portal shows the same routes.' : ''} Click a route for details. The route planner follows the lines.`));
     let el: HTMLElement;
     if (!spec.scale) {
-      el = h('div', {}, label, hint);
+      el = h('div', {}, label);
     } else {
       // Declared first: the filter reports its state while it is being built.
       let options: RouteOptionsUi | undefined = undefined;
@@ -1576,7 +1568,7 @@ export class Panel {
       });
       this.filterUis.set(spec.id, filter);
       this.routeOptions.set(spec.id, options);
-      el = h('div', {}, h('div', { class: 'filter-row' }, label, options.toggle), options.body, hint);
+      el = h('div', {}, h('div', { class: 'filter-row' }, label, options.toggle), options.body);
     }
     return this.registerItem({
       el,
@@ -1620,16 +1612,10 @@ export class Panel {
     this.syncRouteOptions(id);
   }
 
-  showRouteHint(id: string, hint: string | null): void {
-    const element = this.routeHints.get(id);
-    if (element) element.textContent = hint ?? '';
-  }
-
   // ── Huts ──
 
   onHuts: (on: boolean) => void = () => {};
   private hutBoxes: HTMLInputElement[] = [];
-  private hutHints: HTMLElement[] = [];
 
   /** The hut switch appears under several topics: the copies stay in step. */
   private hutRow(): HTMLElement[] {
@@ -1641,21 +1627,18 @@ export class Panel {
         this.onHuts(box.checked);
       },
     });
-    const hint = h('div', { class: 'muted' });
     this.hutBoxes.push(box);
-    this.hutHints.push(hint);
     return [
       h(
         'label',
         { class: 'row' },
         box,
         layerIconEl('hut'),
-        h('span', {}, 'Huts and shelters (refuges.info)'),
+        h('span', {}, 'Huts and shelters'),
         info('Staffed huts, unstaffed shelters and lodgings from refuges.info (CC BY-SA), asked live for the area in view. Mainly the French and western Alps and the Pyrenees. Click one for details and a link.', [
           { label: 'refuges.info', href: 'https://www.refuges.info' },
         ]),
       ),
-      hint,
     ];
   }
 
@@ -1664,17 +1647,12 @@ export class Panel {
     this.countActive();
   }
 
-  showHutHint(hint: string | null): void {
-    for (const element of this.hutHints) element.textContent = hint ?? '';
-  }
-
   // ── Condition reports (gipfelbuch.ch) ──
 
   onReports: (on: boolean, days: number, activity: ReportTheme | '') => void = () => {};
   private reportActivities: HTMLSelectElement[] = [];
   private reportBoxes: HTMLInputElement[] = [];
   private reportSpans: HTMLSelectElement[] = [];
-  private reportHints: HTMLElement[] = [];
   private reportExtras: HTMLElement[] = [];
 
   /** Like the hut switch, this appears under several topics and the copies stay in step. */
@@ -1685,13 +1663,11 @@ export class Panel {
     };
     const box = h('input', { type: 'checkbox', 'data-shared': 'reports', onchange: change });
     const span = h('select', { title: 'Show reports since', onchange: change }, ...REPORT_SPANS.map((s) => h('option', { value: String(s.days), selected: s.days === 7 }, s.name)));
-    const hint = h('div', { class: 'muted' });
     const activity = h('select', { title: 'Show reports of this kind of tour', onchange: change }, ...REPORT_ACTIVITIES.map((a) => h('option', { value: a.id }, a.name)));
-    const extra = h('div', { class: 'row-extra report-options', hidden: true }, h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Since'), span), h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Show'), activity), hint);
+    const extra = h('div', { class: 'row-extra report-options', hidden: true }, h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Since'), span), h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Show'), activity));
     this.reportActivities.push(activity);
     this.reportBoxes.push(box);
     this.reportSpans.push(span);
-    this.reportHints.push(hint);
     this.reportExtras.push(extra);
     return [
       h(
@@ -1699,7 +1675,7 @@ export class Panel {
         { class: 'row' },
         box,
         layerIconEl('fieldObs'),
-        h('span', {}, 'Condition reports (gipfelbuch.ch)'),
+        h('span', {}, 'Condition reports'),
         info('Recent tour reports from gipfelbuch.ch. Pin colour shows the activity (blue snow, green hiking, gray climbing) and fades with age; the corner dot shows reported conditions. Click a pin for an excerpt and link.', [
           { label: 'gipfelbuch.ch', href: 'https://www.gipfelbuch.ch' },
         ]),
@@ -1727,10 +1703,6 @@ export class Panel {
     this.countActive();
   }
 
-  showReportHint(hint: string | null): void {
-    for (const element of this.reportHints) element.textContent = hint ?? '';
-  }
-
   // ── SAC routes ──
 
   private filterUis = new Map<string, RouteFilterUi>();
@@ -1743,7 +1715,7 @@ export class Panel {
 
   /** The SAC route kinds that belong to a topic, as a block of its section. */
   private sacPart(topic: string): HTMLElement {
-    const part = { body: h('div', { class: 'sac-body' }), hint: h('div', { class: 'muted' }), ids: TOPIC_SAC[topic] };
+    const part = { body: h('div', { class: 'sac-body' }), ids: TOPIC_SAC[topic] };
     this.sacParts.push(part);
     return this.registerItem({
       el: part.body,
@@ -1766,7 +1738,14 @@ export class Panel {
       const names = part.ids.map((id) => SAC_DISCIPLINES[id].name.toLowerCase()).join(', ');
       if (!unofficial.enabled) {
         part.body.replaceChildren(
-          h('div', { class: 'muted sac-note' }, `SAC route portal (${names}): SAC content without an open licence, loaded only if you switch unofficial data on. `, h('a', { href: '#', onclick: (event: Event) => { event.preventDefault(); this.showSettings(); } }, 'Open Settings')),
+          h(
+            'div',
+            { class: 'muted sac-note' },
+            'SAC routes · ',
+            h('a', { href: '#', onclick: (event: Event) => { event.preventDefault(); this.showSettings(); } }, 'enable in Settings'),
+            ' ',
+            info(`SAC route portal (${names}): SAC content without an open licence, loaded only if you switch on "Show unofficial third-party data" in Settings.`),
+          ),
         );
         continue;
       }
@@ -1820,7 +1799,7 @@ export class Panel {
         rowWrap.style.setProperty('--item-theme', discipline.colour);
         return [rowWrap];
       });
-      part.body.replaceChildren(...rows, part.hint);
+      part.body.replaceChildren(...rows);
     }
     this.countActive();
   }
@@ -2041,8 +2020,8 @@ export class Panel {
     });
     select.append(h('option', { value: '' }, 'Apply preset…'));
     for (const preset of PRESETS) select.append(h('option', { value: preset.id }, preset.name));
-    const plan = h('button', { type: 'button', class: 'plan-button', title: 'Draw a route on the map: distance, ascent, elevation profile, GPX export', onclick: () => this.onPlan() }, '✎ Plan a route');
-    const open = h('button', { type: 'button', class: 'plan-button', title: 'Show recorded tracks from GPX, TCX or FIT files on the map (or drop the files on the page)', onclick: () => this.onImport() }, '⇪ Import track');
+    const plan = h('button', { type: 'button', class: 'plan-button', title: 'Plan a route', onclick: () => this.onPlan() }, '✎ Plan');
+    const open = h('button', { type: 'button', class: 'plan-button', title: 'Import GPX, TCX or FIT tracks', onclick: () => this.onImport() }, '⇪ Import');
     return h('div', { class: 'section-body preset-box' }, select, h('div', { class: 'plan-row' }, plan, open));
   }
 
@@ -2154,7 +2133,6 @@ export class Panel {
 
   // ── Base map ──
 
-  private baseQuickBtns = new Map<AutoBaseMode | 'relief', HTMLButtonElement>();
   private baseActiveIcon = h('i', { class: 'base-active-icon', 'aria-hidden': 'true' });
   private baseAutoStatus = h('div', { class: 'muted base-auto-status', hidden: true });
 
@@ -2170,33 +2148,11 @@ export class Panel {
   }
 
   private buildBase(): HTMLElement {
-    const quickSpecs: { id: AutoBaseMode | 'relief'; label: string; icon: keyof typeof LAYER_ICON_SVG; title: string }[] = [
-      { id: 'topo', label: 'Topo', icon: 'baseTopo', title: 'Topo Auto: best regional topographic map automatically' },
-      { id: 'winter', label: 'Winter', icon: 'baseWinter', title: 'Winter Auto: swisstopo winter in CH, Mapy winter elsewhere (falls back to regional topo)' },
-      { id: 'aerial', label: 'Aerial', icon: 'baseAerial', title: 'Aerial Auto: SWISSIMAGE 10 cm / Austria 30 cm / South Tyrol / IGN France / Esri' },
-      { id: 'relief', label: 'Relief', icon: 'baseRelief', title: 'Pure 3D Mapterhorn DEM relief (no raster base map)' },
-    ];
-    const quickBar = h(
-      'div',
-      { class: 'base-quick-bar', role: 'group', 'aria-label': 'Auto base map mode' },
-      ...quickSpecs.map((spec) => {
-        const btn = h(
-          'button',
-          {
-            type: 'button',
-            class: 'base-quick-btn',
-            title: spec.title,
-            onclick: () => this.pickBaseMode(spec.id),
-          },
-          layerIconEl(spec.icon),
-          h('span', {}, spec.label),
-        );
-        this.baseQuickBtns.set(spec.id, btn);
-        return btn;
-      }),
-    );
-
-    const select = h('select', { class: 'wide', onchange: () => this.pickBase(select.value) });
+    // The Auto modes (also on the map's base-map button) head the list; the rest are single maps.
+    const select = h('select', {
+      class: 'wide',
+      onchange: () => (select.value.startsWith('auto:') ? this.pickBaseMode(select.value.slice(5) as AutoBaseMode) : this.pickBase(select.value)),
+    });
     this.baseSelect = select;
     this.syncBaseOptions();
     this.peaksBox = h('input', { type: 'checkbox', checked: this.terrain.peaks, onchange: () => this.setPeaks(this.peaksBox.checked) });
@@ -2208,7 +2164,6 @@ export class Panel {
         el: h(
           'div',
           {},
-          quickBar,
           this.baseAutoStatus,
           h('div', { class: 'base-select-row' }, this.baseActiveIcon, select, this.baseInfoSlot),
           this.baseParamBox,
@@ -2266,7 +2221,14 @@ export class Panel {
     }
     const current = this.layers.baseId ?? '';
     const fragment = document.createDocumentFragment();
-    fragment.append(h('option', { value: '' }, `${baseOptionGlyph(null)} None (relief only)`));
+    fragment.append(
+      h(
+        'optgroup',
+        { label: 'Auto (best map for the region)' },
+        ...AUTO_BASES.map((auto) => h('option', { value: `auto:${auto.id}` }, auto.name)),
+      ),
+      h('option', { value: '' }, `${baseOptionGlyph(null)} Relief (no base map)`),
+    );
     for (const [group, defs] of groupBy(CATALOG.filter((l) => l.role === 'base'), (l) => l.group)) {
       const visibleDefs = defs.filter(
         (def) => this.showAllRegions || def.id === current || intersectsViewport(def.coverage, view),
@@ -2277,7 +2239,8 @@ export class Panel {
       fragment.append(optgroup);
     }
     this.baseSelect.replaceChildren(fragment);
-    this.baseSelect.value = current;
+    const auto = this.layers.autoBaseMode;
+    this.baseSelect.value = auto ? `auto:${auto}` : current;
   }
 
   private pickBase(id: string): void {
@@ -2322,10 +2285,7 @@ export class Panel {
 
   syncBase(): void {
     this.syncBaseOptions();
-    this.baseSelect.value = this.layers.baseId ?? '';
     const autoMode = this.layers.autoBaseMode;
-    const activeQuick: AutoBaseMode | 'relief' | null = autoMode ?? (this.layers.baseId === null ? 'relief' : null);
-    for (const [id, btn] of this.baseQuickBtns) btn.classList.toggle('on', id === activeQuick);
     this.baseActiveIcon.innerHTML = LAYER_ICON_SVG[baseIconKey(this.layers.baseId)];
     const def = this.layers.baseId ? byId.get(this.layers.baseId) : undefined;
     if (autoMode) {
@@ -2524,7 +2484,7 @@ export class Panel {
         { class: 'row' },
         bulletin,
         layerIconEl('avalancheZone'),
-        h('span', {}, 'Avalanche bulletin (danger level)'),
+        h('span', {}, 'Avalanche bulletin CH'),
         info('Official Swiss daily avalanche bulletin (danger levels 1–5, problem types, critical aspects & elevations). Click any region for details.', [
           { label: 'WhiteRisk Bulletin', href: 'https://whiterisk.ch/en/conditions' },
         ]),
@@ -2692,33 +2652,38 @@ export class Panel {
       {
         type: 'button',
         class: 'plan-button',
-        title: 'Cache visible DEM and base map tiles in this browser for offline alpine use',
+        title: 'Cache this area for offline use',
         onclick: () => {
           downloadBtn.disabled = true;
           void this.onOfflineDownload((text) => (offlineStatus.textContent = text)).finally(() => (downloadBtn.disabled = false));
         },
       },
-      '⬇ Download area for offline',
+      '⬇ Offline area',
     );
     const clearCacheBtn = h(
       'button',
       {
         type: 'button',
         class: 'plan-button',
-        title: 'Remove cached offline map tiles',
+        title: 'Remove cached offline tiles',
         onclick: () => void this.onOfflineClear().then(() => (offlineStatus.textContent = 'Offline tile cache cleared.')),
       },
-      'Clear offline cache',
+      'Clear offline',
     );
     const unofficialBox = h('input', { type: 'checkbox', checked: unofficial.enabled, onchange: () => this.setUnofficial(unofficialBox.checked) });
     return (this.settingsSection = section(
       '⚙️ Settings',
       false,
       h('label', { class: 'row' }, unofficialBox, h('span', {}, 'Show unofficial third-party data'), info('SAC route portal lines and Skitourenguru risk ratings. This is their content, fetched live from their servers; no licence has been granted for showing it here. Off unless you switch it on in this browser.')),
-      h('div', { class: 'row' }, h('span', {}, 'Mouse, touch and keyboard controls'), h('button', { type: 'button', class: 'plan-button', title: 'All controls and shortcuts (? key)', onclick: openHelp }, 'Show')),
       ...keys,
       h('div', { class: 'group-title' }, 'Offline backcountry PWA'),
-      h('div', { class: 'row' }, downloadBtn, clearCacheBtn),
+      h(
+        'div',
+        { class: 'row' },
+        downloadBtn,
+        clearCacheBtn,
+        info('"Offline area" caches the elevation and base map tiles of the area in view in this browser, for use without a connection in the mountains. "Clear offline" removes them again.'),
+      ),
       offlineStatus,
       h('label', { class: 'row' }, h('span', {}, 'CORS proxy prefix'), info('Only for layers marked "proxy" (SLF terrain maps). The tile URL is appended to this prefix. Not needed when the page\'s own server forwards proxy/slf-map/ (see README).')),
       input,

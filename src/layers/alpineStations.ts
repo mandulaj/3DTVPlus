@@ -265,7 +265,7 @@ export class AlpineStations {
     if (!this.enabled) return;
     if (this.map.getZoom() < MIN_ZOOM) {
       this.clear();
-      this.onHint('Zoom in to see AT / South Tyrol live stations.');
+      this.onHint('Zoom in to see AT/IT stations');
       return;
     }
     const tok = ++this.request;
@@ -285,7 +285,7 @@ export class AlpineStations {
         return { id: st.id, at: st.at, icon, sortKey: st.eleM ?? 0, data: st };
       });
       this.symbols.setItems(items);
-      this.onHint(visible.length ? `${visible.length} live AT/IT stations` : 'No AT/South Tyrol stations in view.');
+      this.onHint(visible.length ? null : 'No AT/IT stations in view');
     } catch (err) {
       if (tok === this.request) this.onError((err as Error).message);
     }

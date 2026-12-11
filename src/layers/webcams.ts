@@ -85,7 +85,7 @@ export class Webcams {
     if (!this.enabled) return;
     if (this.map.getZoom() < MIN_ZOOM) {
       this.show([]);
-      this.onHint('Zoom in to see webcams.');
+      this.onHint('Zoom in to see webcams');
       return;
     }
     const token = ++this.request;
@@ -106,7 +106,7 @@ export class Webcams {
     }
     if (token !== this.request || !this.enabled) return;
     const inView = cams.filter((cam) => cam.at[0] >= view.west && cam.at[0] <= view.east && cam.at[1] >= view.south && cam.at[1] <= view.north);
-    this.onHint(inView.length ? (this.windyKey() ? null : 'From OpenStreetMap (Switzerland and around): links only. A Windy key (Settings) adds webcams with preview pictures.') : 'No webcams known here.');
+    this.onHint(inView.length ? null : 'No webcams here');
     this.show(inView.slice(0, MAX_SHOWN));
   }
 

@@ -309,7 +309,7 @@ export class SacRoutes {
     }
     this.ensureLayers();
     if (this.map.getZoom() < MIN_ZOOM) {
-      this.onHint('Zoom in to see SAC routes.');
+      this.onHint('Zoom in to see SAC routes');
       return;
     }
     const viewBounds = groundBounds(this.map, 55);
@@ -329,7 +329,7 @@ export class SacRoutes {
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) wanted.push([x, y]);
     wanted.sort((a, b) => Math.hypot((a[0] + 0.5) * CELL - centre[0], (a[1] + 0.5) * CELL - centre[1]) - Math.hypot((b[0] + 0.5) * CELL - centre[0], (b[1] + 0.5) * CELL - centre[1]));
     const view = wanted.slice(0, MAX_CELLS_PER_VIEW);
-    this.onHint(wanted.length > view.length ? 'SAC routes shown near the map centre only: zoom in for the rest.' : null);
+    this.onHint(wanted.length > view.length ? 'SAC routes: zoom in for more' : null);
 
     const viewKey = view.map(([x, y]) => `${x},${y}`).join('|');
     if (viewKey === this.drawnViewKey) return;

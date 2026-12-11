@@ -5,7 +5,7 @@
 import * as maplibregl from 'maplibre-gl';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
-import { h, slider } from '../ui/dom';
+import { h, info, slider } from '../ui/dom';
 import { sampleCloudVolume, type Cloud3DVolume, type CloudSliceSpec } from './cloud3d';
 import { metresBetween } from '../geo';
 
@@ -95,7 +95,7 @@ export class CloudSliceController {
     private opts: CloudSliceOptions,
   ) {
     this.titleEl = h('b', {}, 'Cloud cross-section');
-    this.readoutEl = h('div', { class: 'muted cloud-slice-readout' }, 'Hover profile to inspect altitude & terrain · drag A/B pins on map');
+    this.readoutEl = h('div', { class: 'muted cloud-slice-readout' });
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'cloud-slice-canvas';
 
@@ -162,7 +162,7 @@ export class CloudSliceController {
       h(
         'header',
         { class: 'cloud-slice-head' },
-        this.titleEl,
+        h('span', {}, this.titleEl, ' ', info('Hover the profile to read altitude, ground height and cloud cover. Drag the A/B pins on the map to move the slice; Scrub and Angle move and turn it.')),
         h(
           'div',
           { class: 'cloud-slice-actions' },
@@ -534,7 +534,7 @@ export class CloudSliceController {
       this.hoverAltM = null;
       this.hoverMarker?.remove();
       this.hoverMarker = null;
-      this.readoutEl.textContent = 'Hover profile to inspect altitude & terrain · drag A/B pins on map';
+      this.readoutEl.textContent = '';
       this.renderAll();
     });
   }

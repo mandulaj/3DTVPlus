@@ -181,11 +181,11 @@ export class AirspaceLayer {
     if (!this.enabled) return;
     const key = this.getKey().trim();
     if (!key) {
-      this.onHint('3D Airspace needs a free OpenAIP API key (enter under Settings).');
+      this.onHint('Airspace needs OpenAIP key (Settings)');
       return;
     }
     if (this.map.getZoom() < MIN_ZOOM) {
-      this.onHint('Zoom in to load 3D airspace.');
+      this.onHint('Zoom in to see airspace');
       return;
     }
     const b = groundBounds(this.map, 90);
@@ -194,7 +194,7 @@ export class AirspaceLayer {
     const token = ++this.request;
     this.controller?.abort();
     const controller = (this.controller = new AbortController());
-    this.onHint('Loading 3D airspace…');
+    this.onHint('Loading airspace…');
     try {
       const url = `https://api.core.openaip.net/api/airspaces?bbox=${encodeURIComponent(bbox)}&limit=100`;
       const res = await fetch(url, { headers: { 'x-openaip-api-key': key }, signal: withTimeout(controller.signal, 15000) });
@@ -223,7 +223,7 @@ export class AirspaceLayer {
           };
         });
       (this.map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features });
-      this.onHint(features.length ? null : 'No airspace in view.');
+      this.onHint(features.length ? null : 'No airspace in view');
     } catch (err) {
       if (token !== this.request || (err as Error).name === 'AbortError') return;
       this.onHint(null);

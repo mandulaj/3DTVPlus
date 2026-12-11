@@ -79,7 +79,7 @@ export class Huts {
     if (!this.enabled) return;
     if (this.map.getZoom() < MIN_ZOOM) {
       this.show([]);
-      this.onHint('Zoom in to see huts.');
+      this.onHint('Zoom in to see huts');
       return;
     }
     const token = ++this.request;
@@ -102,7 +102,7 @@ export class Huts {
     }
     if (token !== this.request || !this.enabled) return;
     const inView = huts.filter((hut) => hut.at[0] >= view.west && hut.at[0] <= view.east && hut.at[1] >= view.south && hut.at[1] <= view.north);
-    this.onHint(inView.length ? null : 'No huts known here (refuges.info covers mainly the French and western Alps).');
+    this.onHint(inView.length ? null : 'No huts here');
     this.show(inView.slice(0, MAX_SHOWN));
   }
 

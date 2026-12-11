@@ -191,7 +191,7 @@ export class QuickLayersControl {
 
     const { btn, wrap } = this.makeTool(
       LAYER_ICON_SVG.baseTopo,
-      'Base map (click: flip Aerial Auto ↔ Topo Auto · hover: all Auto modes)',
+      'Base map (click: Aerial ↔ Topo Auto)',
       'Base map',
       () => true,
       () => {
@@ -232,7 +232,7 @@ export class QuickLayersControl {
 
     const { btn } = this.makeTool(
       LAYER_ICON_SVG.slope,
-      'Slope angle (30–55°+ in 5° steps) — hover when active for intensity',
+      'Slope angle (hover: intensity)',
       'Slope angle',
       () => this.layers.overlays.has('topo-slope'),
       () => {
@@ -266,7 +266,7 @@ export class QuickLayersControl {
 
     const { btn } = this.makeTool(
       LAYER_ICON_SVG.aspect,
-      'Slope aspect (N/E/S/W) — hover when active for intensity',
+      'Slope aspect (hover: intensity)',
       'Slope aspect',
       () => this.layers.overlays.has('topo-aspect'),
       () => {
@@ -297,7 +297,7 @@ export class QuickLayersControl {
 
     const { btn } = this.makeTool(
       LAYER_ICON_SVG.contours,
-      'Contour lines (DEM, global) — hover when active for intensity',
+      'Contour lines (hover: intensity)',
       'Contour lines',
       () => this.layers.overlays.has('topo-contours'),
       () => {
@@ -311,7 +311,6 @@ export class QuickLayersControl {
         h('div', { class: 'ql-head' }, h('strong', {}, 'Contour lines'), this.contoursOpacityVal),
         h('div', { class: 'ql-label muted' }, 'Intensity'),
         this.contoursOpacitySlider,
-        h('div', { class: 'muted', style: 'font-size:10.5px' }, '10/50 m (z14+) · 20/100 m (z13)'),
       ],
     );
     this.contoursBtn = btn;
@@ -319,7 +318,7 @@ export class QuickLayersControl {
 
   private buildSnowTool(): void {
     this.snowModeManual = h('button', { type: 'button', onclick: () => this.hooks.onSnowPatch({ mode: 'manual' }) }, 'Manual');
-    this.snowModeLive = h('button', { type: 'button', onclick: () => this.hooks.onSnowPatch({ mode: 'live' }) }, 'Live');
+    this.snowModeLive = h('button', { type: 'button', onclick: () => this.hooks.onSnowPatch({ mode: 'live' }) }, 'Live model');
     const modeBar = h('div', { class: 'segmented ql-mode' }, this.snowModeManual, this.snowModeLive);
 
     this.snowAmountLabel = h('span', {}, 'Snow amount');
@@ -352,7 +351,7 @@ export class QuickLayersControl {
 
     const { btn } = this.makeTool(
       LAYER_ICON_SVG.estSnow,
-      'Estimated snow (3D terrain) — hover when active for snow & intensity controls',
+      'Estimated snow (hover: controls)',
       'Estimated snow',
       () => this.snow.state.enabled,
       () => {
@@ -431,14 +430,14 @@ export class QuickLayersControl {
     this.snowModeManual.classList.toggle('on', st.mode === 'manual');
     this.snowModeLive.classList.toggle('on', st.mode === 'live');
     if (st.mode === 'live') {
-      this.snowAmountLabel.textContent = 'Snow adjust';
+      this.snowAmountLabel.textContent = 'Snow adjustment';
       this.snowAmountSlider.min = '-50';
       this.snowAmountSlider.max = '100';
       this.snowAmountSlider.step = '5';
       this.snowAmountSlider.value = String(st.liveAdjustPct);
       this.snowAmountVal.textContent = st.liveAdjustPct === 0 ? '±0%' : `${st.liveAdjustPct > 0 ? '+' : ''}${st.liveAdjustPct}%`;
 
-      this.snowLineLabel.textContent = 'Line shift';
+      this.snowLineLabel.textContent = 'Snowline shift';
       this.snowLineSlider.min = '-600';
       this.snowLineSlider.max = '600';
       this.snowLineSlider.step = '50';

@@ -289,7 +289,7 @@ export function enableLookAround(map: maplibregl.Map): LookAround {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'look-mode';
-  button.title = 'Look around: drag turns the camera in place (same as Shift+drag or dragging with the middle button). Key: L';
+  button.title = 'Look around: drag turns camera (L)';
   button.textContent = '👁';
   const toggleLookMode = () => {
     lookMode = !lookMode;

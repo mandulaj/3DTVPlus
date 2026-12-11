@@ -65,7 +65,7 @@ export class TransitStops {
     if (!this.enabled) return;
     if (this.map.getZoom() < MIN_ZOOM) {
       this.clearMarkers();
-      this.onHint('Zoom in to see transit stops.');
+      this.onHint('Zoom in to see transit stops');
       return;
     }
     const { lng, lat } = this.map.getCenter();
@@ -84,7 +84,7 @@ export class TransitStops {
         .slice(0, 30)
         .map((s) => ({ id: String(s.id), name: String(s.name), lat: Number(s.coordinate.x), lng: Number(s.coordinate.y) }));
       this.render(stations);
-      this.onHint(stations.length ? null : 'No Swiss transit stops near map centre.');
+      this.onHint(stations.length ? null : 'No transit stops here');
     } catch (err) {
       if (token !== this.request || (err as Error).name === 'AbortError') return;
       this.onHint(null);

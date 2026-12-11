@@ -5,7 +5,7 @@ import { CLOUD_HOURLY_FIELDS, CLOUD_LEVELS, estimateCloudBaseM, resolveCloudProf
 import { conditionLinksFor } from './layers/conditionLinks';
 import type { SlfLayers } from './layers/slf';
 import { openMeteoFetch, RateLimitedError } from './net';
-import { h } from './ui/dom';
+import { h, info } from './ui/dom';
 import { COMPASS, meteoSwissAddress, symbol, type Spot } from './weather';
 
 const API = 'https://api.open-meteo.com/v1/forecast';
@@ -78,11 +78,11 @@ export class WeatherCard {
     const title = h('a', { class: 'weather-card-title', target: '_blank', rel: 'noopener', href: `https://www.yr.no/en/forecast/daily-table/${lat.toFixed(4)},${lng.toFixed(4)}`, title: 'Open the full forecast (yr.no)' }, spot.name, ' ↗');
     const where = h('div', { class: 'muted weather-card-where' }, `${spot.ele !== undefined ? `${Math.round(spot.ele)} m · ` : ''}${lat.toFixed(5)}°N ${lng.toFixed(5)}°E`);
     const now = section('Now');
-    const clouds = section('Clouds & altitude (72 h)');
-    const snow = section('Snow depth');
+    const clouds = section('Clouds & altitude (72 h)', 'Hover the chart to read the cloud cover, cloud base, freezing level and precipitation at that hour and altitude.');
+    const snow = section('Snow depth', 'Measured at the nearest SLF stations.');
     const bulletin = section('Avalanche bulletin');
-    const past = section(`Last ${PAST_DAYS} days`);
-    const next = section('Next 7 days');
+    const past = section(`Last ${PAST_DAYS} days`, 'New snow is a model estimate (Open-Meteo).');
+    const next = section('Next 7 days', 'New snow is a model estimate (Open-Meteo).');
     const condLinks = conditionLinksFor(lng, lat, spot.name);
     const localConds = condLinks.length
       ? section('Local conditions & steep topos')
@@ -103,8 +103,20 @@ export class WeatherCard {
     bulletin.box.hidden = true;
     now.body.append(h('div', { class: 'muted' }, 'Loading…'));
     this.root.replaceChildren(
-      h('header', {}, h('b', {}, 'Weather & conditions'), h('button', { type: 'button', class: 'weather-card-close', title: 'Close (Esc)', onclick: () => this.close() }, '×')),
-      h('div', { class: 'weather-card-body' }, h('div', { class: 'weather-card-head' }, title, where), now.box, clouds.box, localConds?.box, snow.box, bulletin.box, past.box, next.box, h('div', { class: 'muted weather-card-source' }, 'Weather: Open-Meteo (MeteoSwiss ICON model in and around Switzerland). Snow and avalanche data: SLF.')),
+      h(
+        'header',
+        {},
+        h(
+          'b',
+          {},
+          'Weather & conditions ',
+          info('Weather: Open-Meteo (MeteoSwiss ICON model in and around Switzerland). Snow and avalanche data: SLF.', [
+            { label: 'Open-Meteo', href: 'https://open-meteo.com' },
+            { label: 'SLF', href: 'https://www.slf.ch' },
+          ]),
+        ),
+        h('button', { type: 'button', class: 'weather-card-close', title: 'Close (Esc)', onclick: () => this.close() }, '×')),
+      h('div', { class: 'weather-card-body' }, h('div', { class: 'weather-card-head' }, title, where), now.box, clouds.box, localConds?.box, snow.box, bulletin.box, past.box, next.box),
     );
     this.root.hidden = false;
     const live = () => token === this.request;
@@ -147,8 +159,8 @@ export class WeatherCard {
         const before = report.days.filter((d) => d.date < today).slice(-PAST_DAYS);
         const after = report.days.filter((d) => d.date >= today).slice(0, 7);
         const total = (days: typeof before) => days.reduce((sum, d) => sum + d.snow, 0);
-        past.body.replaceChildren(h('div', {}, 'New snow ', h('b', {}, `${round(total(before))} cm`), h('span', { class: 'muted' }, ' (model estimate)')), table(before));
-        next.body.replaceChildren(h('div', {}, 'New snow ', h('b', {}, `${round(total(after))} cm`), h('span', { class: 'muted' }, ' (model estimate)')), table(after, today));
+        past.body.replaceChildren(h('div', {}, 'New snow ', h('b', {}, `${round(total(before))} cm`), ), table(before));
+        next.body.replaceChildren(h('div', {}, 'New snow ', h('b', {}, `${round(total(after))} cm`), ), table(after, today));
       },
       (err) => {
         if (live()) {
@@ -176,7 +188,6 @@ export class WeatherCard {
                 h('b', {}, `${round(station.value)} cm`, new24 && new24.value >= 1 ? h('span', { class: 'weather-card-fresh' }, ` +${round(new24.value)} cm 24 h`) : ''),
               );
             }),
-            h('div', { class: 'muted' }, 'Measured at the nearest stations.'),
           );
         },
         () => {},
@@ -261,8 +272,8 @@ export class WeatherCard {
   }
 }
 
-function section(name: string): { box: HTMLElement; title: HTMLElement; body: HTMLElement } {
-  const title = h('h4', {}, name);
+function section(name: string, help?: string): { box: HTMLElement; title: HTMLElement; body: HTMLElement } {
+  const title = h('h4', {}, name, help ? ' ' : null, help ? info(help) : null);
   const body = h('div', {});
   return { box: h('section', {}, title, body), title, body };
 }
@@ -332,7 +343,7 @@ function renderCloudMeteogram(hours: MeteogramHour[], elevationM: number): HTMLE
   canvas.style.width = `${W}px`;
   canvas.style.height = `${H}px`;
 
-  const readout = h('div', { class: 'muted meteogram-readout' }, 'Hover to inspect altitude cloud profile');
+  const readout = h('div', { class: 'muted meteogram-readout' });
   const legend = h(
     'div',
     { class: 'meteogram-legend muted' },
@@ -521,7 +532,7 @@ function renderCloudMeteogram(hours: MeteogramHour[], elevationM: number): HTMLE
   });
   canvas.addEventListener('pointerleave', () => {
     draw(null);
-    readout.textContent = 'Hover to inspect altitude cloud profile';
+    readout.textContent = '';
   });
 
   return h('div', { class: 'meteogram-wrap' }, canvas, readout, legend);

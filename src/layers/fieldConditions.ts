@@ -139,7 +139,7 @@ export class FieldConditions {
     if (!this.enabled) return;
     if (this.map.getZoom() < MIN_ZOOM) {
       this.clear();
-      this.onHint('Zoom in to load Regobs / AvCan MIN field observations.');
+      this.onHint('Zoom in to see field observations');
       return;
     }
     const token = ++this.request;
@@ -196,6 +196,6 @@ export class FieldConditions {
       data: o,
     }));
     this.symbols.setItems(items);
-    this.onHint(obs.length ? `${obs.length} field observations (last 14 d)` : 'No Regobs / MIN observations in view (last 14 d).');
+    this.onHint(obs.length ? null : 'No field observations in view');
   }
 }

@@ -157,6 +157,8 @@ export class Gipfelbuch {
   onHint: (hint: string | null) => void = () => {};
   private symbols: SymbolPointLayer<Report[]>;
   private stored: Promise<{ updated: string; reports: Report[] }> | null = null;
+  /** When the report list was last refreshed (shown in the popup). */
+  private updated = '';
   private request = 0;
   private timer: number | undefined;
 
@@ -243,8 +245,8 @@ export class Gipfelbuch {
       return { id: key, at: newest.at, icon: spriteId, sortKey: groups.length - idx, data: reports };
     });
     this.symbols.setItems(items);
-    const stamp = formatLastUpdate(data.updated);
-    this.onHint(`${shown.length} report${shown.length === 1 ? '' : 's'}${stamp ? ` · last update ${stamp}` : ''}`);
+    this.updated = data.updated;
+    this.onHint(shown.length ? null : 'No condition reports in view');
   }
 
   private open(reports: Report[]): void {
@@ -275,6 +277,6 @@ export class Gipfelbuch {
         );
       })
       .join('');
-    this.popup.setLngLat(reports[0].at).setHTML(`<div class="popup reports">${body}<div class="muted">Source: gipfelbuch.ch</div></div>`).addTo(this.map);
+    this.popup.setLngLat(reports[0].at).setHTML(`<div class="popup reports">${body}<div class="muted">Source: gipfelbuch.ch${this.updated ? ` · updated ${escapeHtml(formatLastUpdate(this.updated))}` : ''}</div></div>`).addTo(this.map);
   }
 }

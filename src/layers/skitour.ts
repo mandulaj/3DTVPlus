@@ -155,7 +155,8 @@ export class SkitourReports {
     const list = this.outings ?? [];
     if (!list.length) {
       this.clear();
-      this.onHint('No Skitour.fr snapshot yet — set SKITOUR_API_KEY in GitHub Secrets to enable scheduled sync.');
+      console.warn('No Skitour.fr snapshot yet: set SKITOUR_API_KEY in GitHub Secrets to enable the scheduled sync.');
+      this.onHint('No Skitour.fr data yet');
       return;
     }
     const b = groundBounds(this.map, 90);
@@ -203,8 +204,7 @@ export class SkitourReports {
     }
     this.symbols.setItems(symbolItems);
 
-    const stamp = this.updated ? formatLastUpdate(this.updated) : '';
-    this.onHint(`${filtered.length} Skitour.fr outing${filtered.length === 1 ? '' : 's'} in view${stamp ? ` · last update ${stamp}` : ''}`);
+    this.onHint(filtered.length ? null : 'No Skitour.fr outings in view');
   }
 
   private openPopup(items: SkitourOuting[]): void {
@@ -236,6 +236,7 @@ export class SkitourReports {
         );
       })
       .join('');
-    this.popup.setLngLat(items[0].at).setHTML(`<div class="popup reports">${html}</div>`).addTo(this.map);
+    const stamp = this.updated ? ` · updated ${escapeHtml(formatLastUpdate(this.updated))}` : '';
+    this.popup.setLngLat(items[0].at).setHTML(`<div class="popup reports">${html}<div class="muted">Source: Skitour.fr${stamp}</div></div>`).addTo(this.map);
   }
 }

@@ -3,9 +3,8 @@ import type { LayerSpecification, SourceSpecification, StyleSpecification } from
 import { upscaled, DEFAULT_GLYPHS, SLOT } from '../map';
 import { formatAutoBaseParam, resolveAutoBase, type AutoBaseMode } from './autoBase';
 import { KEY_PROVIDERS, byId, defaultParam, type KeyProvider, type LayerDef } from './catalog';
+import { KEYS, readText, writeText } from '../util/store';
 
-const PROXY_KEY = 'terrain-viewer.corsProxy';
-const KEY_PREFIX = 'terrain-viewer.apiKey.';
 // A proxy living next to the page: `vite dev`/`vite preview`, or a server that forwards this
 // path to map.slf.ch. Relative to the page, so it also works when the page sits in a subfolder.
 const DEV_PROXY = new URL('proxy/slf-map', document.baseURI).href;
@@ -43,26 +42,17 @@ export class LayerManager {
   // ── CORS proxy for the few hosts without CORS headers ──
 
   get userProxy(): string {
-    try {
-      return localStorage.getItem(PROXY_KEY) ?? '';
-    } catch {
-      return '';
-    }
+    return readText(KEYS.corsProxy) ?? '';
   }
 
   set userProxy(value: string) {
-    try {
-      if (value) localStorage.setItem(PROXY_KEY, value);
-      else localStorage.removeItem(PROXY_KEY);
-    } catch {
-      /* storage unavailable: setting lasts for this session only */
-    }
+    writeText(KEYS.corsProxy, value); // storage unavailable: nothing kept
   }
 
   /** API keys stay in this browser's storage: never in the page URL or the built file. */
   getKey(provider: KeyProvider): string {
     try {
-      return localStorage.getItem(KEY_PREFIX + provider) ?? '';
+      return localStorage.getItem(KEYS.apiKeyPrefix + provider) ?? '';
     } catch {
       return this.sessionKeys.get(provider) ?? '';
     }
@@ -70,12 +60,7 @@ export class LayerManager {
 
   setKey(provider: KeyProvider, value: string): void {
     this.sessionKeys.set(provider, value);
-    try {
-      if (value) localStorage.setItem(KEY_PREFIX + provider, value);
-      else localStorage.removeItem(KEY_PREFIX + provider);
-    } catch {
-      /* storage unavailable: key lasts for this session only */
-    }
+    writeText(KEYS.apiKeyPrefix + provider, value); // else lasts for this session only
   }
   private sessionKeys = new Map<KeyProvider, string>();
 

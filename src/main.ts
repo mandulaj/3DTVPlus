@@ -538,12 +538,12 @@ map.once('load', async () => {
   );
   enableSearch(map);
   enableHelp(map);
-  Object.assign(window, { planner });
+  if (import.meta.env.DEV) Object.assign(window, { planner });
   panel.onImport = () => tracks.chooseFiles();
   panel.addTo('snow', new TerrainCheck(map, slf, () => planner.line).element);
   const playground = new Playground(map);
   panel.addTo('playground', playground.element);
-  Object.assign(window, { playground });
+  if (import.meta.env.DEV) Object.assign(window, { playground });
   panel.onPlan = () => (planner.isOpen ? planner.close() : planner.open());
 
   await baseReady;
@@ -648,7 +648,7 @@ map.once('load', async () => {
   // Geological cross-sections: lines on the map, the atlas plate on a click.
   const geoProfiles = new GeoProfiles(map, slf.popup);
   geoProfiles.onError = toast;
-  Object.assign(window, { geoProfiles });
+  if (import.meta.env.DEV) Object.assign(window, { geoProfiles });
   const profilesBox = h('input', {
     type: 'checkbox',
     onchange: () => {
@@ -746,9 +746,25 @@ async function openSharedTrack(planner: Planner): Promise<void> {
   const packed = hash.get('track');
   const file = hash.get('gpx');
   if (!sharedView?.coords && !packed && !file) return;
+  if (sharedView?.coords || packed) return showSharedTrack(planner, null);
+  let url: URL;
+  try {
+    url = new URL(file!, location.href);
+    if (!/^https?:$/.test(url.protocol)) throw new Error();
+  } catch {
+    toast('Shared track could not be opened: not a web address');
+    return;
+  }
+  // A file from another site is only fetched once asked: a link should not make the page call anywhere.
+  if (url.origin === location.origin) return showSharedTrack(planner, url);
+  toast(`Shared link wants to load a track from ${url.host}`, 'info', { label: 'Load', run: () => void showSharedTrack(planner, url) });
+}
+
+async function showSharedTrack(planner: Planner, file: URL | null): Promise<void> {
   try {
     let coords: [number, number][];
     let name = hash.get('tn') ?? 'Shared track';
+    const packed = hash.get('track');
     if (sharedView?.coords) {
       coords = sharedView.coords;
       name = sharedView.name || name;
@@ -758,8 +774,9 @@ async function openSharedTrack(planner: Planner): Promise<void> {
     else {
       const response = await fetch(file!);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      coords = parseTrack(file!, await response.arrayBuffer()).flat();
-      if (!hash.get('tn')) name = decodeURIComponent(file!.split(/[?#]/)[0].split('/').pop() ?? name);
+      const fileName = file!.pathname.split('/').pop() || 'track.gpx';
+      coords = parseTrack(fileName, await response.arrayBuffer()).flat();
+      if (!hash.get('tn')) name = decodeURIComponent(fileName);
     }
     if (coords.length < 2) throw new Error('no track points found');
     planner.view(name, coords);
@@ -774,5 +791,5 @@ async function openSharedTrack(planner: Planner): Promise<void> {
   }
 }
 
-// Handy for debugging from the console.
-Object.assign(window, { map, layers, slf, sun, guru, sac, c2c, routeSources, huts, look });
+// Handy for debugging from the console (dev server only).
+if (import.meta.env.DEV) Object.assign(window, { map, layers, slf, sun, guru, sac, c2c, routeSources, huts, look });

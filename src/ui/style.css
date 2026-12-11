@@ -284,6 +284,7 @@ input {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
   padding-left: 22px;
 }
 .row-extra[hidden] {
@@ -338,35 +339,13 @@ input[type='range'] {
 .legends[hidden] {
   display: none;
 }
-.legend,
-.legend-window {
+.legend {
   background: var(--bg);
   border-radius: 8px;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
 }
 .legend {
   padding: 7px 10px;
-}
-.legend-window-header {
-  padding: 7px 10px;
-  font-weight: 600;
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.legend-window-header::-webkit-details-marker {
-  display: none;
-}
-.legend-window-header::after {
-  content: '▾';
-  font-size: 11px;
-  color: var(--muted);
-}
-.legend-window:not([open]) .legend-window-header::after {
-  content: '▸';
 }
 .legend-window-body {
   padding: 0 10px 8px;
@@ -669,7 +648,7 @@ body.weather-on #toast {
 #status {
   position: fixed;
   right: 10px;
-  bottom: calc(64px + var(--bottom-stack, 0px));
+  bottom: 64px;
   max-width: min(60vw, 340px);
   padding: 5px 10px;
   border-radius: 8px;
@@ -722,36 +701,6 @@ body.weather-on #toast {
   .sun-controls > .muted {
     display: none;
   }
-}
-
-/* ── sun disc in the sky ── */
-.sun-disc {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-  transition: opacity 0.3s;
-}
-.sun-disc::before,
-.sun-disc::after {
-  content: '';
-  position: absolute;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
-.sun-disc::before {
-  width: calc(var(--size) * 9);
-  height: calc(var(--size) * 9);
-  background: radial-gradient(circle, var(--glow) 0%, transparent 65%);
-  mix-blend-mode: screen;
-}
-.sun-disc::after {
-  width: var(--size);
-  height: var(--size);
-  background: radial-gradient(circle, #fff 0%, var(--core) 55%, transparent 100%);
-  box-shadow: 0 0 calc(var(--size) * 0.6) var(--core);
 }
 
 /* ── dropped tracks ── */
@@ -896,7 +845,6 @@ body.weather-on #toast {
   border-collapse: collapse;
 }
 
-
 .swatch {
   flex: none;
   width: 14px;
@@ -905,38 +853,6 @@ body.weather-on #toast {
 }
 .sub-option {
   flex-basis: 100%;
-}
-.row-extra {
-  flex-wrap: wrap;
-}
-
-/* ── peak labels ── */
-.peak {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  cursor: pointer;
-  transition: opacity 0.2s;
-}
-.peak-label {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(20, 26, 38, 0.82);
-  color: #fff;
-  font-size: 11.5px;
-  white-space: nowrap;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-}
-.peak:hover .peak-label {
-  background: var(--accent);
-}
-.peak-distance {
-  opacity: 0.75;
-}
-.peak-stem {
-  width: 2px;
-  height: 34px;
-  background: linear-gradient(rgba(20, 26, 38, 0.9), rgba(255, 255, 255, 0.9));
 }
 
 /* ── route planner ── */
@@ -1039,24 +955,11 @@ body.planner-open #sunbar {
   height: 100%;
   display: block;
 }
-.plan-axis,
 .plan-readout {
   position: absolute;
   font-size: 10.5px;
   color: var(--muted);
   pointer-events: none;
-}
-.plan-axis.top {
-  left: 4px;
-  top: 0;
-}
-.plan-axis.bottom {
-  left: 4px;
-  bottom: 1px;
-}
-.plan-axis.right {
-  right: 2px;
-  bottom: 1px;
 }
 .plan-readout {
   top: 0;
@@ -1267,7 +1170,6 @@ body.planner-open #panel {
   pointer-events: auto;
 }
 
-
 /* Controls that only make sense for a recording with heights. */
 #planner:not(.has-recorded-heights) .recorded-only {
   display: none;
@@ -1305,85 +1207,6 @@ body.planner-open #panel {
 }
 .plan-chart {
   touch-action: none; /* the chart handles its own drags and pinches */
-}
-
-/* ── SAC route colouring options ── */
-.sac-expand {
-  flex: none;
-  padding: 1px 6px;
-  font-size: 11px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--fg);
-  cursor: pointer;
-}
-.sac-expand.on {
-  border-color: var(--accent);
-  color: var(--accent);
-  font-weight: 600;
-}
-.sac-options {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 2px 0 6px 22px;
-  font-size: 12px;
-}
-.sac-options[hidden],
-.sac-expand[hidden] {
-  display: none;
-}
-.sac-options select {
-  flex: 1;
-  max-width: 170px;
-}
-
-/* ── Paragliding & transit pins ── */
-.pg-pin {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  font-weight: 700;
-  color: #fff;
-  background: #0284c7;
-  border: 2px solid #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
-}
-.pg-pin.landing {
-  background: #16a34a;
-  font-size: 11px;
-}
-.transit-pin {
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  display: grid;
-  place-items: center;
-  font-size: 12px;
-  background: #e11d48;
-  color: #fff;
-  border: 1.5px solid #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
-}
-.c2c-outing-pin {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 11px;
-  font-weight: 700;
-  background: #ea580c;
-  color: #fff;
-  border: 1.5px solid #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
-  cursor: pointer;
 }
 
 /* ── Planner hazard badges ── */
@@ -1502,7 +1325,7 @@ body.planner-open #panel {
   width: 78px;
   font-size: 12px;
   padding: 1px 4px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 4px;
   background: var(--bg);
   color: var(--fg);
@@ -1600,10 +1423,6 @@ body.planner-open #panel {
   .track-row button {
     min-height: 34px;
   }
-  .peak-label {
-    padding: 4px 8px;
-    font-size: 12.5px;
-  }
   .row {
     padding: 5px 0;
   }
@@ -1611,14 +1430,6 @@ body.planner-open #panel {
     width: 18px;
     height: 18px;
   }
-}
-
-/* ── peak labels that would overlap, or sit behind terrain ── */
-.peak.crowded {
-  visibility: hidden;
-}
-.peak[style*='opacity: 0;'] {
-  pointer-events: none;
 }
 
 /* ── values under the cursor, above the profile ── */
@@ -1955,8 +1766,6 @@ body.weather-on .search {
 .cond-links { display: flex; flex-wrap: wrap; gap: 5px; }
 .cond-link-pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; background: rgba(31, 111, 235, 0.12); color: var(--accent); text-decoration: none; font-weight: 500; }
 .cond-link-pill:hover { background: rgba(31, 111, 235, 0.22); text-decoration: underline; }
-.alpine-station-pill { border: 1.5px solid #fff; background: #0f766e; color: #fff; border-radius: 999px; padding: 1px 6px; font-size: 11px; font-weight: 700; cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45); white-space: nowrap; }
-.alpine-station-pill:hover { filter: brightness(1.15); transform: scale(1.08); }
 .weather-card-source { font-size: 11px; }
 .weather-card .popup { padding: 0; max-width: none; }
 .weather-card .popup h3 { font-size: 14px; margin: 0 0 6px; }
@@ -1968,13 +1777,7 @@ body.weather-on .search {
 /* Webcam markers and the preview in their popup. */
 .webcam { border: 1.5px solid #fff; background: #1c2330; border-radius: 50%; width: 26px; height: 26px; padding: 0; font-size: 13px; line-height: 1; cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4); }
 .webcam:hover { background: #1f6feb; }
-/* Condition reports (gipfelbuch.ch): pins coloured by activity & age, corner dot for conditions. */
-.report-pin { position: relative; border: 2px solid #fff; background: var(--pin-bg, #8492a6); color: var(--pin-fg, #fff); border-radius: 50% 50% 50% 4px; width: 30px; height: 30px; padding: 0; font-size: 15px; line-height: 1; cursor: pointer; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55); }
-.report-pin:hover { filter: brightness(1.1); transform: scale(1.12); }
-.skitour-pin { border-radius: 7px 7px 7px 2px; width: 28px; height: 28px; font-size: 14px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
-.skitour-pin.steep { border-color: #fde047; box-shadow: 0 0 0 1.5px rgba(126, 34, 206, 0.8), 0 2px 7px rgba(0, 0, 0, 0.55); }
-.report-verdict { position: absolute; bottom: -4px; right: -4px; width: 13px; height: 13px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55); pointer-events: none; box-sizing: border-box; }
-.report-count { position: absolute; top: -7px; right: -8px; min-width: 15px; padding: 0 3px; border-radius: 8px; background: #1c2330; color: #fff; font-size: 10px; line-height: 15px; }
+/* Condition reports (gipfelbuch.ch). */
 .report-options { flex-direction: column; align-items: stretch; gap: 2px; }
 .report-options[hidden] { display: none; }
 .report-verdict-inline i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.9); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35); box-sizing: border-box; }

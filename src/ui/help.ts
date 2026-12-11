@@ -5,8 +5,8 @@ import type * as maplibregl from 'maplibre-gl';
 import { ESC, onEscape } from '../clickRouter';
 import { isTyping } from '../interaction';
 import { h, toast } from './dom';
+import { KEYS, writeText } from '../util/store';
 
-const SEEN_KEY = 'terrain-viewer.helpSeen';
 
 /** [what you do, what happens]; exported for the README-style listing in tests. */
 export const HELP: { title: string; rows: [string, string][] }[] = [
@@ -96,11 +96,7 @@ export function openHelp(): void {
   }
   root.hidden = false;
   root.querySelector<HTMLElement>('.help-close')?.focus();
-  try {
-    localStorage.setItem(SEEN_KEY, '1');
-  } catch {
-    /* shown again next time */
-  }
+  writeText(KEYS.helpSeen, '1'); // else shown again next time
 }
 
 export function closeHelp(): void {
@@ -120,7 +116,7 @@ export function enableHelp(map: maplibregl.Map): void {
   // Once: the two things nobody finds on their own.
   let seen = true;
   try {
-    seen = localStorage.getItem(SEEN_KEY) === '1';
+    seen = localStorage.getItem(KEYS.helpSeen) === '1';
   } catch {
     /* no storage: no pointer either, rather than one on every visit */
   }
@@ -128,11 +124,7 @@ export function enableHelp(map: maplibregl.Map): void {
     window.setTimeout(() => {
       const touch = window.matchMedia('(pointer: coarse)').matches;
       toast(`${touch ? 'Long-press' : 'Right-click'} the map for height, snow and weather at a spot.`, 'info', { label: 'All controls', run: openHelp });
-      try {
-        localStorage.setItem(SEEN_KEY, '1');
-      } catch {
-        /* ignore */
-      }
+      writeText(KEYS.helpSeen, '1');
     }, 4000);
   }
 }

@@ -6,6 +6,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import workerSource from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw';
 import BlanklessWorker from './blankless.worker?worker&inline';
 import type { BlanklessRequest, BlanklessResponse } from './blankless.worker';
+import { KEYS, readText, writeText } from './util/store';
 
 export const DEM_TILES = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
 export const DEM_MAXZOOM = 17;
@@ -333,17 +334,13 @@ export function writeHash(update: Record<string, string | null>): void {
   rememberView(params);
 }
 
-const LAST_VIEW_KEY = 'terrain-viewer.lastView';
 /** Entries that belong to one shared link, not to "where I was": never carried into the next visit. */
 const ONE_TIME_KEYS = ['track', 'tn', 'gpx', 's'];
 
 function rememberView(params: URLSearchParams): void {
-  try {
-    const kept = [...params.entries()].filter(([k]) => !ONE_TIME_KEYS.includes(k));
-    localStorage.setItem(LAST_VIEW_KEY, kept.map(([k, v]) => `${k}=${k === 'map' ? v : encodeURIComponent(v)}`).join('&'));
-  } catch {
-    /* storage unavailable: every visit starts fresh */
-  }
+  const kept = [...params.entries()].filter(([k]) => !ONE_TIME_KEYS.includes(k));
+  // Storage unavailable: every visit starts fresh.
+  writeText(KEYS.lastView, kept.map(([k, v]) => `${k}=${k === 'map' ? v : encodeURIComponent(v)}`).join('&'));
 }
 
 /**
@@ -352,12 +349,8 @@ function rememberView(params: URLSearchParams): void {
  */
 export function restoreLastView(): void {
   if (location.hash.length > 1) return;
-  try {
-    const last = localStorage.getItem(LAST_VIEW_KEY);
-    if (last) history.replaceState(history.state, '', `#${last}`);
-  } catch {
-    /* start fresh */
-  }
+  const last = readText(KEYS.lastView);
+  if (last) history.replaceState(history.state, '', `#${last}`);
 }
 
 /**

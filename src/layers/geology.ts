@@ -3,6 +3,7 @@ import type * as maplibregl from 'maplibre-gl';
 import { SLOT } from '../map';
 import type { Legend } from './slf';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
 
 export interface GeologyInfo {
   name: string;
@@ -17,9 +18,6 @@ export interface GeologyInfo {
   sourceRef?: string;
   links: { label: string; href: string }[];
 }
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 const safeHref = (url: unknown): string | undefined => {
   const s = String(url ?? '').trim();

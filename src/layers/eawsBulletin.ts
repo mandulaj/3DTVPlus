@@ -4,6 +4,7 @@ import type * as maplibregl from 'maplibre-gl';
 import { SLOT } from '../map';
 import { aspectRoseSvg, type DangerSampler, type Legend } from './slf';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
 
 const SOURCE = 'eaws-bulletin';
 const FILL = 'eaws-bulletin';
@@ -21,8 +22,6 @@ const DANGER: Record<string, { level: number; color: string }> = {
   very_high: { level: 5, color: '#a00000' },
 };
 
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const pretty = (s: unknown) => String(s ?? '').replace(/_/g, ' ').toLowerCase();
 
 export interface EawsRegion {

@@ -6,8 +6,8 @@
 // on the same track can land on different overlapping lines and the path runs to wherever those
 // happen to join and back.
 
-type Point = [lng: number, lat: number];
-const RAD = Math.PI / 180;
+import { metresBetween as metres, RAD, type Point } from './geo';
+
 const MAX_HOOKS = 10;
 // Leaving the clicked spot for a place further along costs more than walking there on the line:
 // otherwise the path may start a little way ahead of the click.
@@ -17,11 +17,6 @@ const JUNCTION_REACH = 4; // metres: a line ending this close to another line jo
 // Grid for finding the segments near a point without scanning all of them.
 const CELL_LNG = 0.0008;
 const CELL_LAT = 0.0005; // about 55 m
-
-function metres(a: Point, b: Point): number {
-  const s = Math.sin(((b[1] - a[1]) * RAD) / 2) ** 2 + Math.cos(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.sin(((b[0] - a[0]) * RAD) / 2) ** 2;
-  return 2 * 6371008 * Math.asin(Math.sqrt(s));
-}
 
 /** Where a point attaches to the network: a spot on the segment between two nodes. */
 interface Hook {

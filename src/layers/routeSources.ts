@@ -13,7 +13,7 @@ const ACTIVITY_NAMES: Record<string, string> = {
   ice_climbing: 'Ice climbing',
 };
 
-function c2cSpec(id: string, activity: string, name: string, colour: string, topic: 'ski' | 'hiking', optional = false): RouteSpec {
+function c2cSpec(id: string, activity: string, name: string, colour: string, topic: 'ski' | 'hiking'): RouteSpec {
   return {
     about: `${name} described by the Camptocamp community: an independent Alps-wide collection, with dots for routes that have no drawn line.`,
     id,
@@ -23,7 +23,6 @@ function c2cSpec(id: string, activity: string, name: string, colour: string, top
     bounds: REGION.ALPS,
     themes: topic === 'ski' ? ['ski'] : ['mountaineering'],
     keywords: topic === 'ski' ? 'ski touring snowshoe camptocamp route alps winter' : 'mountaineering climbing hiking rock ice camptocamp route alps',
-    optional,
     cellPath: `./data/camptocamp/${activity}`,
     indexPath: './data/camptocamp/index.json',
     readIndex: (json) => {
@@ -122,11 +121,7 @@ const snowshoe: RouteSpec = {
 export const ROUTE_SOURCES: RouteSpec[] = [
   { ...network('stg-ch', 'Ski routes Switzerland (open data)', '#0ea5e9', 'stg-ch', 'Switzerland and Liechtenstein', REGION.CH, 'Ski routes © <a href="https://www.swisstopo.admin.ch" target="_blank">swisstopo</a> / SAC, via <a href="https://github.com/skitourenguru/Routes" target="_blank">Skitourenguru</a>', 'Ski routes: © swisstopo / SAC (open data), via the Skitourenguru route network', 'The official swisstopo/SAC ski routes as open data (filterable and planner-snappable; replaces the static swisstopo map picture).'), backupFor: 'ski_tour' },
   snowshoe,
-  c2cSpec('c2c', 'skitouring', 'Camptocamp ski tours', '#ea580c', 'ski', false),
-  c2cSpec('c2c-snowshoe', 'snowshoeing', 'Camptocamp snowshoe', '#f59e0b', 'ski', true),
-  c2cSpec('c2c-mountain', 'mountain_climbing', 'Camptocamp mountaineering', '#7c3aed', 'hiking', true),
-  c2cSpec('c2c-rock', 'rock_climbing', 'Camptocamp rock climbing', '#e11d48', 'hiking', true),
-  c2cSpec('c2c-ice', 'ice_climbing', 'Camptocamp ice climbing', '#0284c7', 'hiking', true),
+  c2cSpec('c2c', 'skitouring', 'Camptocamp ski tours', '#ea580c', 'ski'),
   network('stg-at', 'Ski routes Austria, Bavaria, South Tyrol', '#0d9488', 'stg-at', 'Austria, Bavaria and South Tyrol', REGION.AT_BY_BZ, '© ÖAV, DAV, AVS – Ski Touring Routes for Austria, Germany and South Tyrol, <a href="https://creativecommons.org/licenses/by-nd/4.0/" target="_blank">CC BY-ND 4.0</a>', '© ÖAV, DAV, AVS – Ski Touring Routes for Austria, Germany and South Tyrol, CC BY-ND 4.0', 'Ski routes of the alpine clubs, from Skitourenguru\'s route network.'),
   network('stg-fr', 'Ski routes French Alps, Pyrenees', '#db2777', 'stg-fr', 'French Alps and Pyrenees', REGION.FR_ALPS_PYR, 'Ski routes: <a href="https://www.petzl.com" target="_blank">Petzl Foundation</a> with <a href="https://www.skitourenguru.com" target="_blank">Skitourenguru GmbH</a>, <a href="https://creativecommons.org/licenses/by-nd/4.0/" target="_blank">CC BY-ND 4.0</a>', 'Ski routes created and maintained by the Petzl Foundation in cooperation with Skitourenguru GmbH, CC BY-ND 4.0', 'Ski routes from Skitourenguru\'s route network (their smoothed lines).'),
 ];

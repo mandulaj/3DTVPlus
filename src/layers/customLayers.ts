@@ -7,6 +7,7 @@ import { SLOT } from '../map';
 import { idbDelete, idbGetAll, idbPut } from '../storage';
 import { parseCustomLayerFile, type BBox } from './customLayerFiles';
 import { toast } from '../ui/dom';
+import { escapeHtml } from '../util/html';
 
 const saveFailed = (): void => toast('Could not save custom layers to browser storage.');
 
@@ -28,9 +29,6 @@ export interface CustomLayerRecord {
 }
 
 const PALETTE = ['#ff4d00', '#0077ff', '#e02475', '#159947', '#8b5cf6', '#f59e0b', '#06b6d4'];
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 export class CustomLayers {
   readonly layers: CustomLayerRecord[] = [];

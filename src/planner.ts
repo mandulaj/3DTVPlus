@@ -1,7 +1,8 @@
 // Route planner: click points on the map, legs follow paths where a path is close enough and run
 // straight otherwise. A bottom widget shows distance, ascent, descent and an elevation profile,
 // and exports GPX. Dropped tracks can be opened in it and edited the same way.
-import { idbDelete, idbGet, idbPut } from './storage';
+import { idbDelete, idbPut } from './storage';
+import { idbGetMigrated, KEYS, LEGACY_KEYS, readJson, writeJson } from './util/store';
 import { viewPadding } from './ui/layout';
 import { status } from './ui/status';
 import { ESC, RANK, offer, onEscape } from './clickRouter';
@@ -21,10 +22,10 @@ import { fetchRouteMeteo, meteoColorHex, METEO_MODELS, type MeteoModel, type Rou
 import { analyzeRouteSamples, aspectFromGradient, checkWildlifeHits, computeDailySunHours, computeRouteSunlit, extractContiguousRuns, solarIncidence, SUN_HOURS_STEPS, sunHoursColour, type Aspect } from './routeAnalysis';
 import { FlyoverController } from './flyover';
 import { h, toast } from './ui/dom';
+import { metresBetween as metres, RAD, type Point } from './geo';
+import { climb } from './trackStats';
 
 const APP_TITLE = document.title;
-
-type Point = [lng: number, lat: number];
 
 interface Waypoint {
   at: Point;
@@ -47,7 +48,6 @@ const ROUTER = 'https://brouter.de/brouter';
 const PROFILE = 'hiking-mountain';
 const COLOUR = '#ff2d6f';
 const STEP = 30; // metres between profile samples
-const HYSTERESIS = 5; // metres of height change ignored as noise when summing ascent
 const SNAP_PIXELS = 14; // a click closer than this to a path follows it; further away the leg runs straight
 const SNAP_MIN_METRES = 20;
 // OpenStreetMap paths rarely sit exactly where the map image draws them: allow more slack.
@@ -63,16 +63,6 @@ type ColourBy = 'auto' | 'gradient' | 'snow' | 'angle' | 'aspect' | 'danger' | '
 const PAUSE_SPEED = 0.3; // m/s: slower than this over a stretch counts as standing
 const MAX_RECORDED_SAMPLES = 3000;
 
-const SPEED_KEY = 'terrain-viewer.planner.speeds';
-const PREFS_KEY = 'terrain-viewer.planner.prefs';
-/** The route being drawn but not saved yet, kept across a reload (IndexedDB). */
-const DRAFT_KEY = 'planner-draft';
-const RAD = Math.PI / 180;
-
-function metres(a: Point, b: Point): number {
-  const s = Math.sin(((b[1] - a[1]) * RAD) / 2) ** 2 + Math.cos(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.sin(((b[0] - a[0]) * RAD) / 2) ** 2;
-  return 2 * 6371008 * Math.asin(Math.sqrt(s));
-}
 const lengthOf = (coords: Point[]) => coords.reduce((sum, c, i) => (i ? sum + metres(coords[i - 1], c) : 0), 0);
 
 /** A path between two points along OpenStreetMap trails, or null unless both lie within `reach` metres of one. */
@@ -202,16 +192,12 @@ export class Planner {
     document.body.append(this.root);
     // `edit` controls are hidden while a track is only being viewed.
     const button = (label: string, title: string, onclick: () => void, kind = 'edit') => h('button', { type: 'button', class: kind, title, onclick }, label);
-    try {
-      Object.assign(this.speeds, JSON.parse(localStorage.getItem(SPEED_KEY) ?? '{}'));
-      // Activity, colouring and path-following are remembered like the speeds.
-      const prefs = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as { mode?: string; colourBy?: string; snap?: boolean };
-      if (prefs.mode && prefs.mode in MODES) this.mode = prefs.mode as Mode;
-      if (typeof prefs.colourBy === 'string') this.colourBy = prefs.colourBy as ColourBy;
-      if (typeof prefs.snap === 'boolean') this.snap = prefs.snap;
-    } catch {
-      /* defaults */
-    }
+    Object.assign(this.speeds, readJson(KEYS.plannerSpeeds, {}));
+    // Activity, colouring and path-following are remembered like the speeds.
+    const prefs = readJson<{ mode?: string; colourBy?: string; snap?: boolean }>(KEYS.plannerPrefs, {});
+    if (prefs.mode && prefs.mode in MODES) this.mode = prefs.mode as Mode;
+    if (typeof prefs.colourBy === 'string') this.colourBy = prefs.colourBy as ColourBy;
+    if (typeof prefs.snap === 'boolean') this.snap = prefs.snap;
     const snapBox = h('input', {
       type: 'checkbox',
       checked: this.snap,
@@ -232,11 +218,7 @@ export class Planner {
         const value = Number(speedInput.value);
         if (!(value > 0)) return;
         this.speeds[this.mode] = value;
-        try {
-          localStorage.setItem(SPEED_KEY, JSON.stringify(this.speeds));
-        } catch {
-          /* kept for this session */
-        }
+        writeJson(KEYS.plannerSpeeds, this.speeds); // else kept for this session
         this.render();
       },
     });
@@ -516,12 +498,8 @@ export class Planner {
 
   /** Editing a track from the list changes that track: written back shortly after each change. */
   private storePrefs(): void {
-    try {
-      // "Recorded speed" only exists for a recording: not a choice to come back to.
-      localStorage.setItem(PREFS_KEY, JSON.stringify({ mode: this.mode, colourBy: this.colourBy === 'speed' ? 'auto' : this.colourBy, snap: this.snap }));
-    } catch {
-      /* kept for this session */
-    }
+    // "Recorded speed" only exists for a recording: not a choice to come back to.
+    writeJson(KEYS.plannerPrefs, { mode: this.mode, colourBy: this.colourBy === 'speed' ? 'auto' : this.colourBy, snap: this.snap });
   }
 
   private draftTimer: number | undefined;
@@ -532,19 +510,19 @@ export class Planner {
     this.draftTimer = window.setTimeout(() => {
       const coords = this.coords();
       // Saved to the track list (linked) or emptied: nothing left to rescue.
-      if (this.trackId || coords.length < 2) void idbDelete('kv', DRAFT_KEY).catch(() => {});
-      else void idbPut('kv', DRAFT_KEY, { name: this.name(), edited: this.nameEdited, coords }).catch(() => {});
+      if (this.trackId || coords.length < 2) void idbDelete('kv', KEYS.plannerDraft).catch(() => {});
+      else void idbPut('kv', KEYS.plannerDraft, { v: 1, name: this.name(), edited: this.nameEdited, coords }).catch(() => {});
     }, 800);
   }
 
   private dropDraft(): void {
     clearTimeout(this.draftTimer);
-    void idbDelete('kv', DRAFT_KEY).catch(() => {});
+    void idbDelete('kv', KEYS.plannerDraft).catch(() => {});
   }
 
   /** Brings back the route that was being drawn when the page was last closed. */
   async restoreDraft(): Promise<boolean> {
-    const draft = await idbGet<{ name?: string; edited?: boolean; coords?: Point[] }>('kv', DRAFT_KEY).catch(() => undefined);
+    const draft = await idbGetMigrated<{ v?: number; name?: string; edited?: boolean; coords?: Point[] }>(KEYS.plannerDraft, LEGACY_KEYS.plannerDraft).catch(() => undefined);
     const coords = (draft?.coords ?? []).filter((c) => Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]));
     if (this.opened || coords.length < 2) return false;
     this.load(String(draft?.name ?? 'New route'), coords, null, false);
@@ -1188,19 +1166,11 @@ export class Planner {
     let lowest = Infinity;
     let highest = -Infinity;
     if (p.height.length) {
-      // Sum climbs and descents between turning points, ignoring wiggles smaller than the threshold.
-      let anchor = p.height[from];
-      for (let i = from; i <= to; i++) {
-        const z = p.height[i];
+      const heights = p.height.slice(from, to + 1);
+      ({ up, down } = climb(heights));
+      for (const z of heights) {
         if (z < lowest) lowest = z;
         if (z > highest) highest = z;
-        if (z - anchor >= HYSTERESIS) {
-          up += z - anchor;
-          anchor = z;
-        } else if (anchor - z >= HYSTERESIS) {
-          down += anchor - z;
-          anchor = z;
-        }
       }
     }
     // Time: every stretch at the flat speed times the mode's factor for its slope.
@@ -1509,7 +1479,6 @@ export class Planner {
       (this.map.getSource(GRADE) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
       return;
     }
-    const total = p.distance[p.distance.length - 1];
     // Recorded heights instead of the terrain model, if asked for and available.
     this.root.classList.toggle('has-recorded-heights', !!p.recEle);
     p.height = this.recordedHeights.checked && p.recEle ? p.recEle : p.terrain;

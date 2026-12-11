@@ -1,8 +1,8 @@
 // Length, ascent and descent of a route drawn on the map, measured along its line on the elevation model.
 import { elevations } from './elevation';
+import { metresBetween as metres, type Point } from './geo';
 
-type Point = [lng: number, lat: number];
-const RAD = Math.PI / 180;
+export { metres };
 const JOIN_REACH = 15; // metres: segment ends this close belong together
 const STEP = 30; // metres between height samples
 const HYSTERESIS = 5; // metres of height change ignored as noise
@@ -13,11 +13,6 @@ export interface TrackStats {
   down: number;
   lowest: number;
   highest: number;
-}
-
-export function metres(a: Point, b: Point): number {
-  const s = Math.sin(((b[1] - a[1]) * RAD) / 2) ** 2 + Math.cos(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.sin(((b[0] - a[0]) * RAD) / 2) ** 2;
-  return 2 * 6371008 * Math.asin(Math.sqrt(s));
 }
 
 /**
@@ -128,14 +123,6 @@ export async function mainElevation(lines: Point[][], heightsOf: (points: Point[
   let highest = -Infinity;
   for (const z of heights) if (z > highest) highest = z;
   return { up: climb(heights).up, highest };
-}
-
-/**
- * Height gain of a route for comparing routes: that of its longest continuous path, from its
- * lower to its higher end. (Summing all pieces would count a separate descent line as climbing.)
- */
-export async function mainClimb(lines: Point[][], heightsOf: (points: Point[]) => Promise<number[]> = elevations): Promise<number | null> {
-  return (await mainElevation(lines, heightsOf))?.up ?? null;
 }
 
 /** "4.2 km · ↑ 850 m · ↓ 120 m · 1650–2480 m" */

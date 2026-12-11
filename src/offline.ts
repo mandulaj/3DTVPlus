@@ -2,11 +2,11 @@
 import type * as maplibregl from 'maplibre-gl';
 import { byId, defaultParam } from './layers/catalog';
 import type { LayerManager } from './layers/manager';
+import { DEM_TILES } from './map';
 
 // Cache names: keep in sync with public/sw.js, which serves tiles from both.
 const TILE_CACHE = 'terrain-tiles-v2'; // browsing cache (trimmed, expires)
 const OFFLINE_CACHE = 'terrain-offline-v1'; // "Download area": never trimmed
-const DEM_TILES = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
 const MAX_TILES = 160;
 
 export function registerOfflineSw(): void {

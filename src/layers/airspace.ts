@@ -7,14 +7,12 @@ import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
 
 const SOURCE = 'openaip-airspace';
 const EXTRUSION = 'openaip-airspace-3d';
 const OUTLINE = 'openaip-airspace-outline';
 const MIN_ZOOM = 7;
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 export interface AirspaceLimit {
   value: number;

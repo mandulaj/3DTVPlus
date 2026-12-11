@@ -3,6 +3,7 @@
 import * as maplibregl from 'maplibre-gl';
 import { groundBounds } from '../viewport';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
+import { escapeHtml } from '../util/html';
 
 const API = 'https://www.refuges.info/api/bbox';
 const KINDS = 'cabane,refuge,gite'; // unstaffed shelter, staffed hut, lodging
@@ -21,8 +22,6 @@ interface Hut {
   link: string;
 }
 
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 /** French kind names as refuges.info gives them, in English. */
 const KIND_NAMES: [RegExp, string, string][] = [
   [/refuge gard/i, 'Staffed hut', 'staffed'],

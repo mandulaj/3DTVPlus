@@ -7,6 +7,7 @@ import * as maplibregl from 'maplibre-gl';
 import { groundBounds } from '../viewport';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 import type { Legend } from './slf';
+import { escapeHtml } from '../util/html';
 
 const DATA = './data/gipfelbuch.json';
 const SITE = 'https://www.gipfelbuch.ch/verhaeltnisse/';
@@ -71,9 +72,6 @@ const HIKING_SYMS = new Set(['alpwanderung', 'wanderung', 'bike']);
 
 const ICONS: Record<string, string> = { ski: '⛷️', schneeschuh: '❄️', alpwanderung: '🥾', hochtour: '⛏️', klettertour: '🧗', klettersteig: '🪜', eisklettern: '🧊', bike: '🚲' };
 const VERDICT_BY_KEY = new Map(REPORT_VERDICTS.map((v) => [v.key, v]));
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** Whole days between the day of the tour and today. */
 export function ageInDays(date: string, now = new Date()): number {

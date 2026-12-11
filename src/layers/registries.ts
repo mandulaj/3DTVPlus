@@ -6,57 +6,6 @@ import type { DangerSampler, SnowSampler } from './slf';
 
 export type RouteActivity = 'ski' | 'snowshoe' | 'hiking' | 'cycling' | 'other';
 
-export interface LayerLicense {
-  /** SPDX or short licence identifier (e.g. 'ODbL-1.0', 'CC-BY-SA-4.0', 'CC-BY-4.0', 'OGD-CH', 'Unofficial'). */
-  spdx: string;
-  /** HTML attribution snippet shown dynamically when the layer is active. */
-  attribution: string;
-  unofficial?: boolean;
-}
-
-/** Unified declarative interface for modular map layer plugins with strict license isolation. */
-export interface LayerPlugin {
-  readonly id: string;
-  readonly name: string;
-  readonly category: 'routes' | 'snow' | 'paragliding' | 'weather' | 'transit' | 'custom';
-  readonly license: LayerLicense;
-  readonly enabled: boolean;
-  setEnabled(on: boolean): void | Promise<void>;
-  routable?: () => [number, number][][];
-  activity?: RouteActivity;
-}
-
-export class LayerPluginRegistry {
-  private plugins = new Map<string, LayerPlugin>();
-
-  constructor(private networks?: RoutableNetworkRegistry) {}
-
-  register(plugin: LayerPlugin): void {
-    this.plugins.set(plugin.id, plugin);
-    if (plugin.routable && this.networks) {
-      this.networks.register(plugin.id, plugin.activity ?? 'other', plugin.routable);
-    }
-  }
-
-  unregister(id: string): void {
-    this.plugins.delete(id);
-    this.networks?.unregister(id);
-  }
-
-  get(id: string): LayerPlugin | undefined {
-    return this.plugins.get(id);
-  }
-
-  all(): LayerPlugin[] {
-    return [...this.plugins.values()];
-  }
-
-  /** Distinct attribution HTML strings for all currently enabled plugins (strict license isolation). */
-  activeAttributions(): string[] {
-    return [...new Set([...this.plugins.values()].filter((p) => p.enabled).map((p) => p.license.attribution))];
-  }
-}
-
 export interface ConditionsProvider {
   id: string;
   snowSampler?(): SnowSampler | null;

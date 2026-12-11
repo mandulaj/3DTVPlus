@@ -9,6 +9,7 @@ import { SLOT } from '../map';
 import { describeStats, linesOf, trackStats } from '../trackStats';
 import type { LayerManager } from './manager';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
 
 /** Overlay id in catalog.ts → layer id at geo.admin.ch. */
 const ROUTE_LAYERS: Record<string, string> = {
@@ -19,8 +20,6 @@ const IDENTIFY = 'https://api3.geo.admin.ch/rest/services/all/MapServer/identify
 const HIGHLIGHT = 'route-highlight';
 const CLICK_RADIUS = 9; // px
 
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const safeHref = (url: unknown): string | null => (typeof url === 'string' && /^https?:\/\//i.test(url) ? url : null);
 
 interface RouteResult {

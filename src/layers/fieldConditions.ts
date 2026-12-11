@@ -5,6 +5,7 @@ import * as maplibregl from 'maplibre-gl';
 import { groundBounds } from '../viewport';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
 
 const REGOBS_API = 'https://api.regobs.no/v5/Search';
 const AVCAN_MIN_API = 'https://avcan-services-api.prod.avalanche.ca/min/en/submissions';
@@ -21,9 +22,6 @@ export interface FieldObs {
   at: [number, number];
   href: string;
 }
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** Parse Regobs v5 search response items into normalized FieldObs entries. */
 export function parseRegobsObs(items: any[]): FieldObs[] {

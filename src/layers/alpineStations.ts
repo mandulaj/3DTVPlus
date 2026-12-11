@@ -5,6 +5,7 @@
 import * as maplibregl from 'maplibre-gl';
 import { groundBounds } from '../viewport';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
+import { escapeHtml } from '../util/html';
 
 const TAWES_META = 'https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min/metadata';
 const TAWES_DATA = 'https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min?parameters=TL,FF,FFX,DD,SCHNEE&output_format=geojson';
@@ -26,9 +27,6 @@ export interface AlpineStation {
   snowCm: number | null;
   href: string;
 }
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** Parse GeoSphere Austria TAWES GeoJSON response + metadata lookup into AlpineStation entries. */
 export function parseGeoSphereTawes(geo: any, namesById: Map<string, { name: string; ele: number | null }>): AlpineStation[] {

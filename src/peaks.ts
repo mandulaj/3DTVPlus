@@ -4,6 +4,7 @@ import * as maplibregl from 'maplibre-gl';
 import { vectorLayers } from './map';
 import { ensurePeakSprite, SymbolPointLayer, type SymbolPointItem } from './layers/symbolLayer';
 import type { LookAround } from './lookAround';
+import { metresBetween, RAD } from './geo';
 
 const SOURCE = 'water'; // OpenFreeMap vector tiles (map.ts): they also carry OpenStreetMap peaks
 const PROBE = 'peaks-probe'; // invisible layer: keeps the peak data loaded
@@ -12,7 +13,6 @@ const MAX_LABELS = 48;
 const CLEAR_X = 170;
 const CLEAR_Y = 42;
 const SUMMIT_EYE_HEIGHT = 25; // metres above the summit: clear of the terrain mesh
-const RAD = Math.PI / 180;
 
 interface Peak {
   key: string;
@@ -157,10 +157,7 @@ export class PeakLabels {
 }
 
 function distance(camera: { lngLat: maplibregl.LngLat; altitude: number }, peak: Peak): number {
-  const lat1 = camera.lngLat.lat * RAD;
-  const lat2 = peak.lngLat[1] * RAD;
-  const a = Math.sin((lat2 - lat1) / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(((peak.lngLat[0] - camera.lngLat.lng) * RAD) / 2) ** 2;
-  const ground = 2 * 6371008 * Math.asin(Math.sqrt(a));
+  const ground = metresBetween([camera.lngLat.lng, camera.lngLat.lat], peak.lngLat);
   return Math.hypot(ground, camera.altitude - peak.ele);
 }
 

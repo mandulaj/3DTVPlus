@@ -5,6 +5,7 @@ import * as maplibregl from 'maplibre-gl';
 import { groundBounds } from '../viewport';
 import { ensurePinSprite, SymbolPointLayer } from './symbolLayer';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
 
 const DATA = './data/webcams.json';
 const WINDY = 'https://api.windy.com/webcams/api/v3/webcams';
@@ -25,8 +26,6 @@ interface Cam {
   source: 'osm' | 'windy' | 'southtyrol';
 }
 
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 /** Only web addresses are taken from the data; anything else (javascript: …) is dropped. */
 const webAddress = (text: unknown): string | null => {
   const value = String(text ?? '').trim();

@@ -6,6 +6,8 @@ import type * as maplibregl from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import type { Legend } from './slf';
+import { escapeHtml } from '../util/html';
+import { mercToLngLat } from '../geo';
 
 const DATA = 'https://www.skitourenguru.com/calc_data2/json';
 const SITE = 'https://www.skitourenguru.com/';
@@ -13,11 +15,6 @@ const ID = 'guru-routes';
 const ATTRIBUTION = '© <a href="https://www.skitourenguru.com" target="_blank">Skitourenguru</a>';
 // Their scale: 0–1 low, 1–2 elevated, 2–3 high risk.
 const COLOURS = { none: '#9aa3ad', low: '#33cc66', elevated: '#ff9933', high: '#e30613' };
-
-const R = 6378137;
-const toLngLat = (x: number, y: number): [number, number] => [(x / R) * (180 / Math.PI), (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * (180 / Math.PI)];
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 export class Skitourenguru {
   onLegend: (key: string, legend: Legend | null) => void = () => {};
@@ -53,7 +50,7 @@ export class Skitourenguru {
         if (risk >= 0) rated++;
         return {
           type: 'Feature' as const,
-          geometry: { type: 'Point' as const, coordinates: toLngLat(f.geometry.coordinates[0], f.geometry.coordinates[1]) },
+          geometry: { type: 'Point' as const, coordinates: mercToLngLat(f.geometry.coordinates[0], f.geometry.coordinates[1]) },
           properties: { start: p.start, stop: p.stop, startEle: p.startEle, stopEle: p.stopEle, ascent: p.ele, length: p.len, hours: p.time, risk },
         };
       });

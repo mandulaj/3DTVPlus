@@ -6,6 +6,7 @@ import { groundBounds } from '../viewport';
 import { ageInDays, formatLastUpdate, pinForeground } from './gipfelbuch';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 import type { Legend } from './slf';
+import { escapeHtml } from '../util/html';
 
 const DATA = './data/skitour.json';
 const MAX_SHOWN = 400;
@@ -41,9 +42,6 @@ const SKIABILITY_DOTS: Record<number, { label: string; colour: string }> = {
   2: { label: '2/5 poor', colour: '#f97316' },
   1: { label: '1/5 very poor', colour: '#ef4444' },
 };
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** True if Toponeige ski rating is steep skiing (4.1 or higher). */
 export function isSteepToponeige(ski?: string): boolean {

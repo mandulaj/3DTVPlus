@@ -5,21 +5,10 @@ import { inSwitzerland, REGION, type BBox } from './regions';
 
 export type AutoBaseMode = 'aerial' | 'topo' | 'winter';
 
-export const AUTO_BASE_LABELS: Record<AutoBaseMode, string> = {
-  aerial: 'Aerial (Auto)',
-  topo: 'Topo (Auto)',
-  winter: 'Winter (Auto)',
-};
-
 const AERIAL_IDS = new Set(['ch-ortho', 'at-tirol-ortho', 'at-ortho', 'fr-ortho', 'it-bz-ortho', 'esri-imagery', 's2cloudless', 'gibs-hls']);
-const WINTER_IDS = new Set(['ch-map-winter', 'ch-vt-winter', 'mapy-winter']);
 
 export function isAerialBase(baseId: string | null): boolean {
   return baseId !== null && AERIAL_IDS.has(baseId);
-}
-
-export function isWinterBase(baseId: string | null): boolean {
-  return baseId !== null && WINTER_IDS.has(baseId);
 }
 
 export function parseAutoBaseParam(raw: string | null | undefined): AutoBaseMode | null {

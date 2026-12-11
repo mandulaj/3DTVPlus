@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isCustomLayerFile, parseCustomLayer, parseCustomLayerFile } from '../src/layers/customLayerFiles';
-import { lv95ToWgs84 } from '../src/layers/kmzTiff';
+import { toWgs84 as lv95ToWgs84 } from '../src/swissGrid';
 
 /** Builds a minimal uncompressed (method 0) ZIP archive for testing KMZ parsing. */
 function makeZip(files: Record<string, Uint8Array>): Uint8Array {

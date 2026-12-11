@@ -13,6 +13,7 @@ import { describeStats, mainElevation, trackStats } from '../trackStats';
 import { ASCENT_STEPS, ELEVATION_STEPS, ascentColour, difficultyColour, difficultyLegendEntries, elevationColour, filtersClimb, filtersGrade, gradeRank, isActive, passes, type RouteFilter, type SacColourMode, type Scale } from './routeFilter';
 import type { Legend } from './slf';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
 
 const API = 'https://www.suissealpine.sac-cas.ch/api/1';
 const PORTAL = 'https://www.sac-cas.ch/en/huts-and-tours/sac-route-portal';
@@ -38,8 +39,6 @@ const CELL = 16000; // metres (LV95): one request per cell
 const MAX_CELLS_PER_VIEW = 9;
 const MAX_CACHED_CELLS = 40;
 
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const text = (value: unknown): string => (value && typeof value === 'object' ? String(Object.values(value)[0] ?? '') : String(value ?? ''));
 
 interface Cell {

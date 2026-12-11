@@ -7,6 +7,7 @@ import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
 import { h, slider } from '../ui/dom';
 import { sampleCloudVolume, type Cloud3DVolume, type CloudSliceSpec } from './cloud3d';
+import { metresBetween } from '../geo';
 
 const MAX_ALT_M = 10_000;
 const TEX_W = 96;
@@ -52,13 +53,7 @@ export function computeSliceEndpoints(
 
 /** Great-circle distance in km between two `[lng, lat]` points. */
 export function sliceDistanceKm(a: [number, number], b: [number, number]): number {
-  const toRad = Math.PI / 180;
-  const dLat = (b[1] - a[1]) * toRad;
-  const dLng = (b[0] - a[0]) * toRad;
-  const lat1 = a[1] * toRad;
-  const lat2 = b[1] * toRad;
-  const s = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
-  return 2 * 6371.008 * Math.asin(Math.min(1, Math.sqrt(s)));
+  return metresBetween(a, b) / 1000;
 }
 
 export interface CloudSliceOptions {

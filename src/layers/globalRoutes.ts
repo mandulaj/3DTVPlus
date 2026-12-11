@@ -10,9 +10,8 @@ import { groundBounds } from '../viewport';
 import { formatLastUpdate } from './gipfelbuch';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 import { withTimeout } from '../net';
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+import { escapeHtml } from '../util/html';
+import { lngLatToMerc, mercToLngLat } from '../geo';
 
 const DOC_SOURCE = 'nz-doc-tracks';
 const DOC_LINE = 'nz-doc-tracks-line';
@@ -119,15 +118,7 @@ export class NzDocTracks {
   }
 }
 
-const R = 6378137;
-const toMerc = (lng: number, lat: number) => [
-  Math.round((lng * Math.PI * R) / 180),
-  Math.round(R * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))),
-];
-const fromMerc = ([x, y]: [number, number]): [number, number] => [
-  (x / R) * (180 / Math.PI),
-  (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * (180 / Math.PI),
-];
+const toMerc = (lng: number, lat: number) => lngLatToMerc(lng, lat).map(Math.round);
 
 interface OutingItem {
   id: number;
@@ -211,7 +202,7 @@ export class CamptocampOutings {
         if (!d.geometry?.geom) continue;
         const parsed = JSON.parse(d.geometry.geom);
         if (!Array.isArray(parsed?.coordinates)) continue;
-        const [lng, lat] = fromMerc(parsed.coordinates);
+        const [lng, lat] = mercToLngLat(parsed.coordinates[0], parsed.coordinates[1]);
         const id = Number(d.document_id);
         const title = d.locales?.[0]?.title ?? 'Outing';
         const date = String(d.date_end ?? d.date_start ?? '');

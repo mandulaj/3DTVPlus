@@ -9,11 +9,12 @@ import type { Bounds } from '../viewport';
 import type { GpuPriorData } from './gpuSnow';
 import type { SnowLiveSource } from './snowModel';
 import { openMeteoFetch, withTimeout } from '../net';
+import { lngLatToMerc, MERC_R } from '../geo';
 
 const OPEN_METEO = 'https://api.open-meteo.com/v1/forecast';
 const GEOSPHERE_NWP = 'https://dataset.api.hub.geosphere.at/v1/grid/forecast/nwp-v2-1h-1km';
 const CACHE_TTL_MS = 15 * 60_000;
-const HALF_CIRC = Math.PI * 6378137;
+const HALF_CIRC = Math.PI * MERC_R;
 
 export interface LiveSnowSample {
   depthCm: number;
@@ -401,8 +402,7 @@ async function fetchSlfPrior(view: Bounds, slf: SlfLayers, signal?: AbortSignal)
     estimatedSnowlineM: stats.snowlineM,
     autoWindDeg: null,
     sampleAt: (lng, lat) => {
-      const x = (lng * Math.PI * 6378137) / 180;
-      const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * 6378137;
+      const [x, y] = lngLatToMerc(lng, lat);
       const col = Math.floor(((x - minX) / (maxX - minX)) * grid.width);
       const row = Math.floor(((maxY - y) / (maxY - minY)) * grid.height);
       if (col < 0 || row < 0 || col >= grid.width || row >= grid.height) return null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConditionsRegistry, LayerPluginRegistry, RoutableNetworkRegistry } from '../src/layers/registries';
+import { ConditionsRegistry, RoutableNetworkRegistry } from '../src/layers/registries';
 
 describe('RoutableNetworkRegistry', () => {
   it('combines lines across providers and filters by activity', () => {
@@ -36,30 +36,3 @@ describe('ConditionsRegistry', () => {
   });
 });
 
-describe('LayerPluginRegistry', () => {
-  it('tracks license-isolated attributions and publishes routable lines', () => {
-    const nets = new RoutableNetworkRegistry();
-    const plugins = new LayerPluginRegistry(nets);
-    let on = true;
-    const line: [number, number][][] = [[[7.5, 46.5], [7.6, 46.6]]];
-    plugins.register({
-      id: 'osm-vf',
-      name: 'Via ferrata',
-      category: 'routes',
-      activity: 'hiking',
-      license: { spdx: 'ODbL-1.0', attribution: '© OSM' },
-      get enabled() {
-        return on;
-      },
-      setEnabled(next) {
-        on = next;
-      },
-      routable: () => (on ? line : []),
-    });
-    expect(plugins.activeAttributions()).toEqual(['© OSM']);
-    expect(nets.lines(['hiking'])).toBe(line);
-    plugins.get('osm-vf')!.setEnabled(false);
-    expect(plugins.activeAttributions()).toEqual([]);
-    expect(nets.lines(['hiking'])).toEqual([]);
-  });
-});

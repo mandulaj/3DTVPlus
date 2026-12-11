@@ -14,9 +14,11 @@ import { h, slider } from '../ui/dom';
 import { status } from '../ui/status';
 import { elevations } from '../elevation';
 import { joinLines, linesOf } from '../trackStats';
+import { metresBetween, RAD, type Point } from '../geo';
 import { SectionCurtain } from './sectionCurtain';
 import { drawingBottom, heightAt, offsetRange, placeSection, plateScale, shiftCurtainLine, VERTICAL_OFFSET, type PlatePoint } from './sectionPlacement';
 import type { Plate } from './sectionPlate';
+import { KEYS, readJson, writeJson } from '../util/store';
 
 const LAYER = 'ch.swisstopo.geologie-geologischer_atlas_profile';
 const API = 'https://api3.geo.admin.ch/rest/services/all/MapServer/identify';
@@ -27,15 +29,7 @@ const LINE = 'geo-profiles-line';
 const CASING = 'geo-profiles-casing';
 const MARKED = 'geo-profiles-marked';
 const COLOUR = '#c026d3';
-const PLACED_KEY = 'terrain-viewer.sections'; // where the ends of sections were set on their plates, by section id
 const MAX_PLACED = 200;
-
-type Point = [number, number];
-const RAD = Math.PI / 180;
-const metresBetween = (a: Point, b: Point): number => {
-  const h = Math.sin(((b[1] - a[1]) * RAD) / 2) ** 2 + Math.cos(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.sin(((b[0] - a[0]) * RAD) / 2) ** 2;
-  return 2 * 6371008 * Math.asin(Math.sqrt(h));
-};
 
 interface StoredPlacement {
   ends: [PlatePoint, PlatePoint];
@@ -45,39 +39,30 @@ interface StoredPlacement {
 }
 
 function storedPlacement(id: string): StoredPlacement | null {
-  try {
-    const hit = JSON.parse(localStorage.getItem(PLACED_KEY) ?? '{}')[id];
-    if (!Array.isArray(hit) || ![4, 5, 7].includes(hit.length) || !hit.every(Number.isFinite)) return null;
-    return {
-      ends: [{ x: hit[0], y: hit[1] }, { x: hit[2], y: hit[3] }],
-      offsetX: hit.length >= 5 ? hit[4] : 0,
-      offsetY: hit.length === 7 ? hit[5] : 0,
-      flip: hit.length === 7 ? hit[6] !== 0 : false,
-    };
-  } catch {
-    return null;
-  }
+  // Where the ends of sections were set on their plates, by section id.
+  const hit = readJson<Record<string, unknown>>(KEYS.sections, {})[id];
+  if (!Array.isArray(hit) || ![4, 5, 7].includes(hit.length) || !hit.every(Number.isFinite)) return null;
+  return {
+    ends: [{ x: hit[0], y: hit[1] }, { x: hit[2], y: hit[3] }],
+    offsetX: hit.length >= 5 ? hit[4] : 0,
+    offsetY: hit.length === 7 ? hit[5] : 0,
+    flip: hit.length === 7 ? hit[6] !== 0 : false,
+  };
 }
 
 function storePlacement(id: string, points: [PlatePoint, PlatePoint] | null, offsetX = 0, offsetY = 0, flip = false): void {
-  try {
-    const all = JSON.parse(localStorage.getItem(PLACED_KEY) ?? '{}');
-    if (points) {
-      const coords = [points[0].x, points[0].y, points[1].x, points[1].y].map((v) => Math.round(v * 10) / 10);
-      delete all[id]; // re-insert: the newest placements come last
-      all[id] = offsetX || offsetY || flip ? [...coords, Math.round(offsetX), Math.round(offsetY), flip ? 1 : 0] : coords;
-      // Keep the most recent ones only (key order is insertion order, apart from integer-like ids).
-      const keys = Object.keys(all);
-      for (const old of keys.slice(0, Math.max(0, keys.length - MAX_PLACED))) delete all[old];
-    } else delete all[id];
-    localStorage.setItem(PLACED_KEY, JSON.stringify(all));
-  } catch {
-    /* this visit only */
-  }
+  const all = readJson<Record<string, number[]>>(KEYS.sections, {});
+  if (points) {
+    const coords = [points[0].x, points[0].y, points[1].x, points[1].y].map((v) => Math.round(v * 10) / 10);
+    delete all[id]; // re-insert: the newest placements come last
+    all[id] = offsetX || offsetY || flip ? [...coords, Math.round(offsetX), Math.round(offsetY), flip ? 1 : 0] : coords;
+    // Keep the most recent ones only (key order is insertion order, apart from integer-like ids).
+    const keys = Object.keys(all);
+    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_PLACED))) delete all[old];
+  } else delete all[id];
+  writeJson(KEYS.sections, all); // else this visit only
 }
 
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 /** Only swisstopo's own addresses are opened or embedded. */
 const trusted = (url: unknown): string | null => (typeof url === 'string' && /^https:\/\/([a-z0-9-]+\.)*(geo\.admin\.ch|swisstopo\.admin\.ch|swissgeol\.ch)\//.test(url) ? url : null);
 

@@ -6,6 +6,8 @@ import type { ImageSource, MapGeoJSONFeature } from 'maplibre-gl';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
+import { lngLatToMerc, mercToLngLat } from '../geo';
 
 const SLF_ATTRIBUTION = '© <a href="https://www.slf.ch" target="_blank">WSL-SLF</a>';
 
@@ -148,14 +150,7 @@ function regionHolds(region: BulletinRegion, lng: number, lat: number): boolean 
 
 const SUBDIVISION: Record<string, string> = { minus: '−', neutral: '=', plus: '+' };
 
-const R = 6378137;
-const mercToLngLat = (x: number, y: number): [number, number] => [
-  (x / R) * (180 / Math.PI),
-  (2 * Math.atan(Math.exp(y / R)) - Math.PI / 2) * (180 / Math.PI),
-];
 
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 /** Bulletin texts contain <br/> only; everything else is escaped. */
 const richText = (s: unknown) => escapeHtml(s).replace(/&lt;br\s*\/?&gt;/g, '<br>');
 /** Longer bulletin texts are HTML: keep simple structure, drop everything else (attributes, scripts, links). */
@@ -313,8 +308,7 @@ export class SlfLayers {
       unit: 'cm',
       shown: this.snowShown,
       at: (lng, lat) => {
-        const x = (lng * Math.PI * R) / 180;
-        const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * R;
+        const [x, y] = lngLatToMerc(lng, lat);
         const column = Math.floor(((x - minX) / (maxX - minX)) * grid.width);
         const row = Math.floor(((maxY - y) / (maxY - minY)) * grid.height);
         if (column < 0 || row < 0 || column >= grid.width || row >= grid.height || grid.mask[row * grid.width + column] === 0) return null;
@@ -339,8 +333,7 @@ export class SlfLayers {
       unit: scale.unit,
       shown: this.snowShown,
       at: (lng, lat) => {
-        const x = (lng * Math.PI * R) / 180;
-        const y = Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * R;
+        const [x, y] = lngLatToMerc(lng, lat);
         const column = Math.floor(((x - minX) / (maxX - minX)) * width);
         const row = Math.floor(((maxY - y) / (maxY - minY)) * height);
         if (column < 0 || row < 0 || column >= width || row >= height || mask[row * width + column] === 0) return null;

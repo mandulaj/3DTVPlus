@@ -3,6 +3,7 @@ import * as maplibregl from 'maplibre-gl';
 import { groundBounds } from '../viewport';
 import { ensurePinSprite, SymbolPointLayer, type SymbolPointItem } from './symbolLayer';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
 
 const MIN_ZOOM = 10;
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
@@ -16,9 +17,6 @@ interface Site {
   ele?: string;
   orientations?: string;
 }
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 export class ParaglidingSites {
   enabled = false;

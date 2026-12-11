@@ -3,6 +3,7 @@ import * as maplibregl from 'maplibre-gl';
 import { h } from '../ui/dom';
 import { ensurePinSprite, SymbolPointLayer } from './symbolLayer';
 import { withTimeout } from '../net';
+import { escapeHtml } from '../util/html';
 
 const MIN_ZOOM = 11;
 const API = 'https://transport.opendata.ch/v1';
@@ -13,9 +14,6 @@ interface Station {
   lng: number;
   lat: number;
 }
-
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 export class TransitStops {
   enabled = false;

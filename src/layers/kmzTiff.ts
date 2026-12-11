@@ -1,5 +1,7 @@
 // Pure zero-dependency binary parsers for KMZ (ZIP + KML/GroundOverlay) and GeoTIFF (.tif/.tiff/.geotiff).
 import type { BBox, ParsedCustomLayer } from './customLayerFiles';
+import { mercToLngLat } from '../geo';
+import { toWgs84 } from '../swissGrid';
 
 const MAX_DECOMPRESSED_BYTES = 32 * 1024 * 1024; // 32 MB safety cap against zip/deflate bombs
 const MAX_RASTER_DIM = 2048;
@@ -143,46 +145,16 @@ export function guessImageMime(path: string): string {
 
 // ───────────── Coordinate Reference Conversions ─────────────
 
-const MERC_R = 6378137;
-
-function mercToWgs84(x: number, y: number): [number, number] {
-  const lng = (x / MERC_R) * (180 / Math.PI);
-  const lat = (2 * Math.atan(Math.exp(y / MERC_R)) - Math.PI / 2) * (180 / Math.PI);
-  return [lng, lat];
-}
-
-/** Swisstopo official approximate formula: CH1903+ / LV95 (EPSG:2056) → WGS84 [lng, lat]. */
-export function lv95ToWgs84(east: number, north: number): [number, number] {
-  const y = (east - 2600000) / 1_000_000;
-  const x = (north - 1200000) / 1_000_000;
-  const lng =
-    (2.6779094 +
-      4.728982 * y +
-      0.791484 * y * x +
-      0.1306 * y * x * x -
-      0.0436 * y * y * y) *
-    (100 / 36);
-  const lat =
-    (16.9023892 +
-      3.238272 * x -
-      0.270978 * y * y -
-      0.002528 * x * x -
-      0.0447 * y * y * x -
-      0.014 * x * x * x) *
-    (100 / 36);
-  return [lng, lat];
-}
-
 function projectToWgs84(x: number, y: number, epsg: number | null): [number, number] {
   if (epsg === 4326) return [x, y];
-  if (epsg === 3857 || epsg === 900913) return mercToWgs84(x, y);
-  if (epsg === 2056) return lv95ToWgs84(x, y);
-  if (epsg === 21781) return lv95ToWgs84(x + 2_000_000, y + 1_000_000);
+  if (epsg === 3857 || epsg === 900913) return mercToLngLat(x, y);
+  if (epsg === 2056) return toWgs84(x, y);
+  if (epsg === 21781) return toWgs84(x + 2_000_000, y + 1_000_000);
   // Heuristic fallback when GeoKey CRS is absent
   if (Math.abs(x) <= 180 && Math.abs(y) <= 90) return [x, y];
-  if (x >= 2_450_000 && x <= 2_900_000 && y >= 1_050_000 && y <= 1_350_000) return lv95ToWgs84(x, y);
-  if (x >= 450_000 && x <= 900_000 && y >= 50_000 && y <= 350_000) return lv95ToWgs84(x + 2_000_000, y + 1_000_000);
-  if (Math.abs(x) <= 20_040_000 && Math.abs(y) <= 20_040_000) return mercToWgs84(x, y);
+  if (x >= 2_450_000 && x <= 2_900_000 && y >= 1_050_000 && y <= 1_350_000) return toWgs84(x, y);
+  if (x >= 450_000 && x <= 900_000 && y >= 50_000 && y <= 350_000) return toWgs84(x + 2_000_000, y + 1_000_000);
+  if (Math.abs(x) <= 20_040_000 && Math.abs(y) <= 20_040_000) return mercToLngLat(x, y);
   throw new Error(`unsupported GeoTIFF CRS${epsg ? ` (EPSG:${epsg})` : ''}`);
 }
 

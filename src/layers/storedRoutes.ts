@@ -11,9 +11,10 @@ import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
 import { describeStats, linesOf, mainElevation, trackStats } from '../trackStats';
 import { cellsInView } from './routeCells';
-import { ascentColour, elevationColour, filtersClimb, gradeRank, isActive, passes, rankColour, type RouteColourMode, type RouteFilter, type Scale } from './routeFilter';
+import { ascentColour, elevationColour, filtersClimb, isActive, passes, rankColour, type RouteColourMode, type RouteFilter, type Scale } from './routeFilter';
 import type { BBox, MenuTheme } from './regions';
 import type { SacDiscipline } from './sac';
+import { escapeHtml } from '../util/html';
 
 type Properties = Record<string, any>;
 
@@ -31,8 +32,6 @@ export interface RouteSpec {
   themes?: MenuTheme[];
   /** Extra thematic search keywords. */
   keywords?: string;
-  /** If true, hide in the menu unless its index file lists at least one cell. */
-  optional?: boolean;
   /** Folder of the cell files and address of the index. */
   cellPath: string;
   indexPath: string;
@@ -66,8 +65,6 @@ export interface RouteSpec {
 
 const MIN_ZOOM = 9;
 const COLOUR = '_colour'; // property a route's colour is drawn from, when it is not the collection's own
-const escapeHtml = (s: unknown) =>
-  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const NO_LINES: [number, number][][] = [];
 
 /** All sources on a map share one popup: a click lists the routes of every source under it. */
@@ -97,7 +94,7 @@ export class StoredRoutes {
 
   constructor(
     private map: maplibregl.Map,
-    private popup: maplibregl.Popup,
+    popup: maplibregl.Popup,
     readonly spec: RouteSpec,
   ) {
     this.source = `routes-${spec.id}`;

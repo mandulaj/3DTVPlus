@@ -303,8 +303,3 @@ export async function checkWildlifeHits(coords: Point[], signal?: AbortSignal): 
   hitIndices.sort((a, b) => a - b);
   return { names: [...found], hitIndices };
 }
-
-/** Check whether a route inside Switzerland intersects any official BAFU winter wildlife quiet zone. */
-export async function checkWildlifeZones(coords: Point[], signal?: AbortSignal): Promise<string[]> {
-  return (await checkWildlifeHits(coords, signal)).names;
-}

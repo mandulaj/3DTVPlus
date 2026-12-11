@@ -53,7 +53,7 @@ export class QuickLayersControl {
   private items: { el: HTMLElement; flyout: HTMLElement; isActive: () => boolean; closeTimer?: number }[] = [];
 
   constructor(
-    private map: maplibregl.Map,
+    map: maplibregl.Map,
     private layers: LayerManager,
     private snow: SnowController,
     private hooks: QuickLayersHooks,

@@ -27,6 +27,7 @@ import { groundBounds } from '../viewport';
 import { renderLegendBox } from './legends';
 import { baseIconKey, baseOptionGlyph, LAYER_ICON_SVG, layerIconEl, overlayIconKey } from './layerIcons';
 import { h, info, slider } from './dom';
+import { KEYS, readJson, writeJson } from '../util/store';
 
 export interface SlfState {
   snow: SnowProduct | '';
@@ -817,20 +818,12 @@ export class Panel {
   private openState: Record<string, boolean> = Panel.storedLayout().open ?? {};
 
   private static storedLayout(): { open?: Record<string, boolean>; collapsed?: boolean } {
-    try {
-      const stored = JSON.parse(localStorage.getItem('terrain-viewer.panel') ?? '{}');
-      return stored && typeof stored === 'object' ? stored : {};
-    } catch {
-      return {};
-    }
+    const stored = readJson<{ open?: Record<string, boolean>; collapsed?: boolean }>(KEYS.panel, {});
+    return typeof stored === 'object' ? stored : {};
   }
 
   private storeLayout(): void {
-    try {
-      localStorage.setItem('terrain-viewer.panel', JSON.stringify({ open: this.openState, collapsed: this.root.classList.contains('collapsed') }));
-    } catch {
-      /* kept for this visit */
-    }
+    writeJson(KEYS.panel, { open: this.openState, collapsed: this.root.classList.contains('collapsed') }); // else kept for this visit
   }
 
   private topic(id: string, title: string, open: boolean, ...children: (Node | null)[]): HTMLDetailsElement {
@@ -1245,7 +1238,7 @@ export class Panel {
       false,
       h('div', { class: 'group-title' }, 'Routes'),
       this.sacPart('ski'),
-      ...this.routes.filter((spec) => (spec.topic ?? 'ski') === 'ski' && !spec.optional).map((spec) => this.routeRow(spec, 'ski')),
+      ...this.routes.filter((spec) => (spec.topic ?? 'ski') === 'ski').map((spec) => this.routeRow(spec, 'ski')),
       ...this.overlayRowsFor('skiMaps', 'ski'),
       h('div', { class: 'group-title' }, 'Winter layers'),
       ...this.overlayRowsFor('ski'),
@@ -1471,7 +1464,7 @@ export class Panel {
       false,
       ...this.overlayRowsFor('hiking'),
       this.sacPart('hiking'),
-      ...this.routes.filter((spec) => spec.topic === 'hiking' && !spec.optional).map((spec) => this.routeRow(spec, 'hiking')),
+      ...this.routes.filter((spec) => spec.topic === 'hiking').map((spec) => this.routeRow(spec, 'hiking')),
     );
   }
 

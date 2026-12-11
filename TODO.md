@@ -140,10 +140,6 @@ A prioritized roadmap for improving stability, performance, modularity, and outd
   "Avalanche bulletin" …) with the source for the area in view chosen automatically and an expander for
   manual choice; an "Active layers" strip at the top with opacity and ×; about 8 sections.
 - [ ] **Live GPS position / breadcrumb**: built, then removed in `4d62b2f`. Decide whether it comes back.
-- [ ] **`scripts/fetch-ski-ch.mjs`, `scripts/fetch-osm-alpine.mjs`**: nothing in `src` reads their output
-  (`public/data/routes/ch-ski/`, `public/data/osm-alpine/` do not exist). Wire them in or delete them.
-- [ ] **Optional Camptocamp sets** (`c2c-snowshoe`, `-mountain`, `-rock`, `-ice` in
-  `src/layers/routeSources.ts`): no data fetched and no menu row; a link with `rs=` can still switch them on.
 - [ ] **Playground** is a loose block above Settings: no counter, not covered by the menu search.
 - [ ] **Meteo overlay model, hour and opacity** are not saved in the address (the variable now is).
 - [ ] **README feature list** covers the newer features only by a one-paragraph pointer.

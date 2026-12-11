@@ -5,10 +5,12 @@ import { SLOT } from './map';
 import { isCustomLayerFile } from './layers/customLayerFiles';
 import { idbDelete, idbGet, idbPut, isPersistent } from './storage';
 import { readTrack, type Point, type Recording, type Segments } from './trackFiles';
+import { metresBetween } from './geo';
 import { h, toast } from './ui/dom';
+import { KEYS } from './util/store';
 
 
-const STORAGE_KEY = 'terrain-viewer.tracks';
+const STORAGE_KEY = KEYS.tracks;
 const START_COLOUR = '#2fbf5b';
 const FINISH_ICON = 'finish-flag';
 
@@ -54,15 +56,9 @@ async function parseFile(file: File): Promise<Recording> {
 // ── map layers and list ──
 
 function lengthKm(segments: Segments): number {
-  const RAD = Math.PI / 180;
   let metres = 0;
   for (const segment of segments) {
-    for (let i = 1; i < segment.length; i++) {
-      const [lng1, lat1] = segment[i - 1];
-      const [lng2, lat2] = segment[i];
-      const a = Math.sin(((lat2 - lat1) * RAD) / 2) ** 2 + Math.cos(lat1 * RAD) * Math.cos(lat2 * RAD) * Math.sin(((lng2 - lng1) * RAD) / 2) ** 2;
-      metres += 2 * 6371008 * Math.asin(Math.sqrt(a));
-    }
+    for (let i = 1; i < segment.length; i++) metres += metresBetween(segment[i - 1], segment[i]);
   }
   return metres / 1000;
 }

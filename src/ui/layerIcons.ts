@@ -46,9 +46,12 @@ export const LAYER_ICON_SVG = {
 
   // ── Snow & computed terrain ──
   estSnow:
+    // A peak under snow: white cover over blue-shaded rock.
     `<svg viewBox="0 0 24 24" aria-hidden="true">` +
-    `<path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" stroke="#38bdf8" stroke-width="1.9" stroke-linecap="round"/>` +
-    `<path d="M9.5 5.2L12 7.2l2.5-2M9.5 18.8L12 16.8l2.5 2M5.5 11.2L7.7 9.6l-.5-2.7M18.5 12.8l-2.2 1.6.5 2.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>` +
+    `<path d="M1.5 20.5L9 7.5l3.2 5 2.8-4 7.5 12z" fill="#64748b"/>` +
+    `<path d="M9 7.5l-3.6 6.3 1.9-.9 1.6 1.4 1.7-1.6 1.8 1.4 1.1-1.1z" fill="#f8fafc" stroke="#38bdf8" stroke-width="0.9" stroke-linejoin="round"/>` +
+    `<path d="M15 8.5l-2.1 3 1.3-.4 1.1 1 1-.9 1.2.6z" fill="#f8fafc" stroke="#38bdf8" stroke-width="0.9" stroke-linejoin="round"/>` +
+    `<path d="M18.5 2.5v5M16.3 3.75l4.4 2.5M20.7 3.75l-4.4 2.5" stroke="#38bdf8" stroke-width="1.3" stroke-linecap="round"/>` +
     `</svg>`,
   snowDepth:
     `<svg viewBox="0 0 24 24" aria-hidden="true">` +
@@ -86,20 +89,29 @@ export const LAYER_ICON_SVG = {
 
   // ── Slope, aspect & avalanche ──
   slope:
+    // A protractor fan in the layer's own bands: steeper angles, hotter colours.
     `<svg viewBox="0 0 24 24" aria-hidden="true">` +
-    `<path d="M3 19L19 5v14H3z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>` +
-    `<path d="M10.5 19a6.5 6.5 0 0 0-2-4.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>` +
-    `<rect x="14.5" y="13.5" width="3.2" height="3.2" rx="0.5" fill="#ff9800"/>` +
-    `<rect x="11" y="15" width="2.8" height="2" rx="0.4" fill="#ffe14d"/>` +
+    `<path d="M3 20.5L21 20.5A18 18 0 0 0 19.9 14.3Z" fill="currentColor" fill-opacity="0.14"/>` +
+    `<path d="M3 20.5L19.9 14.3A18 18 0 0 0 18.3 11.1Z" fill="#ffe14d"/>` +
+    `<path d="M3 20.5L18.3 11.1A18 18 0 0 0 16.2 8.2Z" fill="#ff9800"/>` +
+    `<path d="M3 20.5L16.2 8.2A18 18 0 0 0 13.5 5.8Z" fill="#f44336"/>` +
+    `<path d="M3 20.5L13.5 5.8A18 18 0 0 0 10.3 4.1Z" fill="#c2185b"/>` +
+    `<path d="M3 20.5L10.3 4.1A18 18 0 0 0 6.9 2.9Z" fill="#8e24aa"/>` +
+    `<path d="M3 20.5L6.9 2.9A18 18 0 0 0 3.3 2.5Z" fill="#311b92"/>` +
+    `<path d="M2.5 20.5H21.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-opacity="0.7"/>` +
     `</svg>`,
   aspect:
+    // The layer's eight-colour aspect wheel, north at the top.
     `<svg viewBox="0 0 24 24" aria-hidden="true">` +
-    `<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.5"/>` +
-    `<path d="M12 3.5A8.5 8.5 0 0 1 20.5 12L12 12Z" fill="#06b6d4"/>` +
-    `<path d="M20.5 12A8.5 8.5 0 0 1 12 20.5L12 12Z" fill="#f97316"/>` +
-    `<path d="M12 20.5A8.5 8.5 0 0 1 3.5 12L12 12Z" fill="#d946ef"/>` +
-    `<path d="M3.5 12A8.5 8.5 0 0 1 12 3.5L12 12Z" fill="#2563eb"/>` +
-    `<circle cx="12" cy="12" r="2.6" fill="var(--bg, #fff)" stroke="currentColor" stroke-width="1.2"/>` +
+    `<path d="M8.36 3.22A9.5 9.5 0 0 1 15.64 3.22L13.22 9.04A3.2 3.2 0 0 0 10.78 9.04Z" fill="#2563eb"/>` +
+    `<path d="M15.64 3.22A9.5 9.5 0 0 1 20.78 8.36L14.96 10.78A3.2 3.2 0 0 0 13.22 9.04Z" fill="#06b6d4"/>` +
+    `<path d="M20.78 8.36A9.5 9.5 0 0 1 20.78 15.64L14.96 13.22A3.2 3.2 0 0 0 14.96 10.78Z" fill="#22c55e"/>` +
+    `<path d="M20.78 15.64A9.5 9.5 0 0 1 15.64 20.78L13.22 14.96A3.2 3.2 0 0 0 14.96 13.22Z" fill="#eab308"/>` +
+    `<path d="M15.64 20.78A9.5 9.5 0 0 1 8.36 20.78L10.78 14.96A3.2 3.2 0 0 0 13.22 14.96Z" fill="#f97316"/>` +
+    `<path d="M8.36 20.78A9.5 9.5 0 0 1 3.22 15.64L9.04 13.22A3.2 3.2 0 0 0 10.78 14.96Z" fill="#ef4444"/>` +
+    `<path d="M3.22 15.64A9.5 9.5 0 0 1 3.22 8.36L9.04 10.78A3.2 3.2 0 0 0 9.04 13.22Z" fill="#d946ef"/>` +
+    `<path d="M3.22 8.36A9.5 9.5 0 0 1 8.36 3.22L10.78 9.04A3.2 3.2 0 0 0 9.04 10.78Z" fill="#6366f1"/>` +
+    `<path d="M12 0.8l1.6 2.6h-3.2z" fill="currentColor"/>` +
     `</svg>`,
   avalancheZone:
     `<svg viewBox="0 0 24 24" aria-hidden="true">` +
@@ -245,10 +257,11 @@ export const LAYER_ICON_SVG = {
     `<path d="M10.5 6L8.2 10l2.3-1 2.2 1z" fill="currentColor"/>` +
     `</svg>`,
   contours:
+    // A summit's contour rings in map brown, the index line bolder.
     `<svg viewBox="0 0 24 24" aria-hidden="true">` +
-    `<path d="M3.5 17.5C6 12 10 11 12 12.5s5.5 2 8.5-4.5" fill="none" stroke="#8a623c" stroke-width="1.7" stroke-linecap="round"/>` +
-    `<path d="M3.5 13C6.2 8.2 9.8 7.5 12.2 9s5 1.8 8.3-3.2" fill="none" stroke="#5c3b1e" stroke-width="2" stroke-linecap="round"/>` +
-    `<path d="M5.5 20C8.5 16 11 15.5 13.2 16.5s4.5 1 7.3-3.5" fill="none" stroke="#8a623c" stroke-width="1.4" stroke-linecap="round"/>` +
+    `<path d="M3.2 13.5C2.6 8 7 3.6 12.6 3.5c5.4-.1 8.6 3.6 8.2 8.4-.4 5.3-4.7 8.8-9.6 8.6-4.3-.2-7.5-2.7-8-7z" fill="#a16207" fill-opacity="0.12" stroke="#8a623c" stroke-width="1.4"/>` +
+    `<path d="M6.6 13c-.3-3.6 2.5-6.2 6-6.1 3.3.1 5.2 2.3 4.9 5.2-.3 3.2-2.9 5.1-5.8 5-2.7-.1-4.9-1.5-5.1-4.1z" fill="none" stroke="#5c3b1e" stroke-width="1.9"/>` +
+    `<path d="M10 12.4c0-1.5 1.2-2.5 2.6-2.4 1.3.1 2 1 1.9 2.1-.1 1.3-1.2 2-2.3 2-1.2 0-2.2-.6-2.2-1.7z" fill="#8a623c"/>` +
     `</svg>`,
   lidar:
     `<svg viewBox="0 0 24 24" aria-hidden="true">` +

@@ -1,3 +1,4 @@
+import { glassEnabled, setGlass } from './glass';
 import type * as maplibregl from 'maplibre-gl';
 import type { AutoBaseMode } from '../layers/autoBase';
 import { CATALOG, KEY_PROVIDERS, byId, defaultParam, type KeyProvider, type LayerDef } from '../layers/catalog';
@@ -2763,10 +2764,12 @@ export class Panel {
       'Clear offline',
     );
     const unofficialBox = h('input', { type: 'checkbox', checked: unofficial.enabled, onchange: () => this.setUnofficial(unofficialBox.checked) });
+    const glassBox = h('input', { type: 'checkbox', checked: glassEnabled(), onchange: () => setGlass(glassBox.checked) });
     return (this.settingsSection = section(
       '⚙️ Settings',
       false,
       h('label', { class: 'row' }, unofficialBox, h('span', {}, 'Show unofficial third-party data'), info('SAC route portal lines and Skitourenguru risk ratings. This is their content, fetched live from their servers; no licence has been granted for showing it here. Off unless you switch it on in this browser.')),
+      h('label', { class: 'row' }, glassBox, h('span', {}, 'Glass effect'), info('Panels and map buttons blur the map behind them. The blur is redrawn while the map moves; switch it off if panning feels slow.')),
       ...keys,
       h('div', { class: 'group-title' }, 'Offline backcountry PWA'),
       h(

@@ -1,6 +1,7 @@
 import { enableHelp } from './ui/help';
 import { enablePhoneControls } from './ui/phoneControls';
 import { initViewportMode } from './ui/viewportMode';
+import { initGlass } from './ui/glass';
 import { viewPadding } from './ui/layout';
 import { status } from './ui/status';
 import { ESC, onEscape } from './clickRouter';
@@ -71,6 +72,8 @@ import { ASPECT_LEGEND, CONTOURS_LEGEND, registerTopoProtocol, SLOPE_LEGEND } fr
 import { formatGeologyHtml, geologyAt, GeologyAgeLayer, geologyLegend } from './layers/geology';
 import { decodeFilter, encodeFilter, type SacColourMode } from './layers/routeFilter';
 import { SAC_DISCIPLINES, SacRoutes, type SacDiscipline } from './layers/sac';
+
+initGlass();
 
 // Stray promise failures: log them, never spam the UI.
 window.addEventListener('unhandledrejection', (event) => {

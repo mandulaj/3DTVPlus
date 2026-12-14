@@ -12,6 +12,8 @@ export const KEYS = {
   apiKeyPrefix: 'terrain-viewer.apiKey.',
   sections: 'terrain-viewer.sections',
   helpSeen: 'terrain-viewer.helpSeen',
+  /** '0': the frosted-glass look is off. */
+  glass: 'terrain-viewer.glass',
   panel: 'terrain-viewer.panel',
   plannerSpeeds: 'terrain-viewer.planner.speeds',
   plannerPrefs: 'terrain-viewer.planner.prefs',

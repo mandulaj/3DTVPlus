@@ -2910,3 +2910,131 @@ body:not(.coarse) .plan-whole {
     right: 14px;
   }
 }
+
+
+/* ══ Look: map buttons in the panels' style, and frosted glass ══ */
+:root {
+  --surface-radius: 10px;
+  --surface-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --glass: rgba(250, 251, 252, 0.72);
+  --hover: rgba(28, 35, 48, 0.07);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glass: rgba(24, 28, 36, 0.7);
+    --hover: rgba(230, 233, 239, 0.09);
+  }
+}
+
+/* MapLibre's white boxes with a thin ring become rounded cards like the panel, with hairline separators. */
+.maplibregl-ctrl.maplibregl-ctrl-group {
+  background: var(--bg);
+  border-radius: var(--surface-radius);
+  box-shadow: var(--surface-shadow);
+}
+.maplibregl-ctrl-group button {
+  background-color: transparent;
+  color: var(--fg);
+  transition: background-color 0.12s;
+}
+.maplibregl-ctrl-group button + button,
+.quick-layer-item + .quick-layer-item > .quick-layer-btn {
+  border-top: 1px solid var(--line);
+}
+.maplibregl-ctrl-group > button:first-child,
+.quick-layer-item:first-child > .quick-layer-btn {
+  border-radius: var(--surface-radius) var(--surface-radius) 0 0;
+}
+.maplibregl-ctrl-group > button:last-child,
+.quick-layer-item:last-child > .quick-layer-btn {
+  border-radius: 0 0 var(--surface-radius) var(--surface-radius);
+}
+.maplibregl-ctrl-group > button:only-child,
+.quick-layer-item:only-child > .quick-layer-btn {
+  border-radius: var(--surface-radius);
+}
+@media (hover: hover) {
+  .maplibregl-ctrl-group button:not(:disabled):hover {
+    background-color: var(--hover);
+  }
+}
+.quick-layer-btn,
+.phone-ctrl button {
+  color: var(--fg);
+}
+/* A tool that is on: tinted with an accent ring, so its own colours stay readable. */
+.quick-layers-ctrl .quick-layer-btn.on {
+  background-image: linear-gradient(color-mix(in srgb, var(--accent) 24%, transparent), color-mix(in srgb, var(--accent) 24%, transparent));
+  background-color: var(--bg) !important;
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: 8px !important;
+  color: var(--fg) !important;
+}
+.quick-layer-btn.on svg {
+  filter: none;
+}
+.look-mode.on {
+  background-color: var(--accent) !important;
+  color: #fff !important;
+}
+.quick-layers-ctrl .quick-layer-touch-tab {
+  border-radius: 7px 0 0 7px !important;
+  box-shadow: var(--surface-shadow);
+}
+/* MapLibre's own icons are dark pictures: lighten them on a dark theme. */
+@media (prefers-color-scheme: dark) {
+  .maplibregl-ctrl-group .maplibregl-ctrl-icon {
+    filter: invert(1) hue-rotate(180deg);
+  }
+}
+.panel-toggle {
+  border-radius: var(--surface-radius);
+  box-shadow: var(--surface-shadow);
+}
+
+/* Frosted glass: more see-through, with the map blurred behind. Settings → "Glass effect" turns it off. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  /* A blurring box hides the map from blurs inside it, so the quick-tools group leaves the blur to
+     its buttons, tabs and settings boxes. */
+  body:not(.no-glass) .quick-layers-ctrl {
+    background: transparent !important;
+  }
+  body:not(.no-glass) :is(
+      .maplibregl-ctrl.maplibregl-ctrl-group:not(.quick-layers-ctrl),
+      .quick-layers-ctrl .quick-layer-btn,
+      .panel-card,
+      .panel-toggle,
+      #sunbar,
+      #planner,
+      .weather-days,
+      .weather-card,
+      .cloud-slice-card,
+      .section-card,
+      .phone-menu,
+      .quick-layer-flyout,
+      .quick-layers-ctrl .quick-layer-touch-tab,
+      .search
+    ) {
+    background-color: var(--glass) !important;
+    -webkit-backdrop-filter: blur(14px) saturate(1.6);
+    backdrop-filter: blur(14px) saturate(1.6);
+  }
+  /* The phone sheet is one surface: its inner card goes clear. */
+  body.phone:not(.no-glass) #panel {
+    background: var(--glass) !important;
+    -webkit-backdrop-filter: blur(14px) saturate(1.6);
+    backdrop-filter: blur(14px) saturate(1.6);
+  }
+  body.phone:not(.no-glass) #panel .panel-card {
+    background: transparent !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  body :is(.maplibregl-ctrl-group, .panel-card, .panel-toggle, #panel, #sunbar, #planner, .weather-days, .weather-card, .cloud-slice-card, .section-card, .phone-menu, .quick-layer-flyout, .search) {
+    background: var(--bg) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}

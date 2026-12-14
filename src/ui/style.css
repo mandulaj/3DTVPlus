@@ -3429,19 +3429,21 @@ body.phone #sunbar .sun-toggle {
 }
 .measure-tick > i {
   position: absolute;
-  left: -5px;
-  top: -1px;
-  width: 10px;
-  height: 2px;
+  left: -4px;
+  top: -0.75px;
+  width: 8px;
+  height: 1.5px;
   border-radius: 1px;
   background: #b45309;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+  opacity: 0.5; /* minor: a gentle hint */
 }
 .measure-tick.major > i {
   left: -9px;
   top: -1.5px;
   width: 18px;
   height: 3px;
+  opacity: 1;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
 }
 .measure-km {
   color: #7c2d12;

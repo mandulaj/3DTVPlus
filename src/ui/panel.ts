@@ -35,6 +35,7 @@ const AUTO_BASES: { id: AutoBaseMode; name: string }[] = [
   { id: 'aerial', name: 'Aerial Auto' },
 ];
 import { KEYS, readJson, writeJson } from '../util/store';
+import { isPhone, onViewportModeChange } from './viewportMode';
 
 export interface SlfState {
   snow: SnowProduct | '';
@@ -389,7 +390,14 @@ export class Panel {
     });
     // On a phone the map comes first: the layer panel opens on demand.
     // (On a wide screen it stays the way it was left.)
-    if (window.matchMedia('(max-width: 700px)').matches || Panel.storedLayout().collapsed) this.root.classList.add('collapsed');
+    if (isPhone() || Panel.storedLayout().collapsed) this.root.classList.add('collapsed');
+    // Turned or resized across the phone width: the phone starts closed, a wide screen as it was left.
+    let phone = isPhone();
+    onViewportModeChange(() => {
+      if (phone === isPhone()) return;
+      phone = isPhone();
+      this.root.classList.toggle('collapsed', phone || Boolean(Panel.storedLayout().collapsed));
+    });
   }
 
   // ── Search, theme pills & viewport region filter ──

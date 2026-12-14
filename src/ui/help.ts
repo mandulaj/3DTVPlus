@@ -6,6 +6,7 @@ import { ESC, onEscape } from '../clickRouter';
 import { isTyping } from '../interaction';
 import { h, toast } from './dom';
 import { KEYS, writeText } from '../util/store';
+import { isCoarse } from './viewportMode';
 
 
 /** [what you do, what happens]; exported for the README-style listing in tests. */
@@ -122,7 +123,7 @@ export function enableHelp(map: maplibregl.Map): void {
   }
   if (!seen) {
     window.setTimeout(() => {
-      const touch = window.matchMedia('(pointer: coarse)').matches;
+      const touch = isCoarse();
       toast(`${touch ? 'Long-press' : 'Right-click'} the map for height, snow and weather at a spot.`, 'info', { label: 'All controls', run: openHelp });
       writeText(KEYS.helpSeen, '1');
     }, 4000);

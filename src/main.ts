@@ -1,4 +1,6 @@
 import { enableHelp } from './ui/help';
+import { enablePhoneControls } from './ui/phoneControls';
+import { initViewportMode } from './ui/viewportMode';
 import { viewPadding } from './ui/layout';
 import { status } from './ui/status';
 import { ESC, onEscape } from './clickRouter';
@@ -95,6 +97,7 @@ let sharedError = '';
   }
 }
 
+initViewportMode();
 const map = createMap('map');
 registerTopoProtocol();
 watchVectorSource(map);
@@ -528,6 +531,7 @@ map.once('load', async () => {
   );
   enableSearch(map);
   enableHelp(map);
+  enablePhoneControls(map);
   if (import.meta.env.DEV) Object.assign(window, { planner });
   panel.onImport = () => tracks.chooseFiles();
   panel.addTo('snow', new TerrainCheck(map, slf, () => planner.line).element);

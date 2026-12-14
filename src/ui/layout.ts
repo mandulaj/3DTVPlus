@@ -1,6 +1,7 @@
 // How much of the map is covered by the panel and the bottom widgets right now: the room to leave
 // when fitting a track or a layer into view. (Fixed numbers for a desktop layout used to be wider
 // than a phone's whole screen.)
+import { isPhone } from './viewportMode';
 
 export interface Padding {
   top: number;
@@ -9,12 +10,21 @@ export interface Padding {
   right: number;
 }
 
+interface Page {
+  width: number;
+  height: number;
+  /** The phone layout; by default from the width. */
+  phone?: boolean;
+  panelOpen: boolean;
+  plannerHeight: number;
+}
+
 /** Sizes are passed in for tests; by default they are read from the page. */
 export function viewPadding(
   bottomExtra = 0,
-  page: { width: number; height: number; panelOpen: boolean; plannerHeight: number } = measure(),
+  page: Page = measure(),
 ): Padding {
-  const narrow = page.width <= 700;
+  const narrow = page.phone ?? page.width <= 700;
   const padding: Padding = {
     top: narrow ? 60 : 80,
     right: narrow ? 56 : 80, // the map buttons
@@ -35,11 +45,12 @@ export function viewPadding(
   return padding;
 }
 
-function measure(): { width: number; height: number; panelOpen: boolean; plannerHeight: number } {
+function measure(): Page {
   const panel = document.getElementById('panel');
   const planner = document.getElementById('planner');
   return {
     width: window.innerWidth,
+    phone: isPhone(),
     height: window.innerHeight,
     panelOpen: Boolean(panel && !panel.classList.contains('collapsed')),
     plannerHeight: planner?.classList.contains('open') ? planner.offsetHeight : 0,

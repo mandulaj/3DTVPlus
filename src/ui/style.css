@@ -42,9 +42,9 @@ input {
 /* ── layer panel ── */
 #panel {
   position: absolute;
-  top: 10px;
-  left: 10px;
-  bottom: 40px;
+  top: calc(10px + env(safe-area-inset-top));
+  left: calc(10px + env(safe-area-inset-left));
+  bottom: calc(40px + env(safe-area-inset-bottom));
   width: 300px;
   display: flex;
   flex-direction: column;
@@ -566,6 +566,7 @@ input[type='range'] {
   color: #1c2330;
   border-radius: 8px;
   max-height: 42vh;
+  max-height: 42dvh;
   overflow-y: auto;
   font-size: 12.5px;
 }
@@ -1373,8 +1374,8 @@ body.planner-open #panel {
 /* ── phones ── */
 @media (max-width: 700px) {
   #panel {
-    top: 6px;
-    left: 6px;
+    top: calc(6px + env(safe-area-inset-top));
+    left: calc(6px + env(safe-area-inset-left));
     width: min(330px, calc(100vw - 60px));
   }
   #planner {
@@ -1435,38 +1436,6 @@ body.planner-open #panel {
   }
 }
 
-/* ── fingers need bigger targets ── */
-@media (pointer: coarse) {
-  .plan-point {
-    width: 20px;
-    height: 20px;
-  }
-  .plan-point.finish {
-    width: 22px;
-    height: 22px;
-    background-size: 11px 11px;
-  }
-  .plan-select-handle {
-    width: 30px;
-    margin-left: -15px;
-  }
-  .plan-select-handle::after {
-    left: 11px;
-  }
-  .plan-bar button,
-  .plan-bar select,
-  .segmented button,
-  .track-row button {
-    min-height: 34px;
-  }
-  .row {
-    padding: 5px 0;
-  }
-  input[type='checkbox'] {
-    width: 18px;
-    height: 18px;
-  }
-}
 
 /* ── values under the cursor, above the profile ── */
 .plan-readout-row {
@@ -1525,6 +1494,7 @@ body.planner-open #panel {
 }
 .search-results {
   max-height: min(50vh, 380px);
+  max-height: min(50dvh, 380px);
   overflow-y: auto;
 }
 .search-results:not(:empty) {
@@ -1805,8 +1775,8 @@ body.weather-on .search {
 .weather-card .popup { padding: 0; max-width: none; }
 .weather-card .popup h3 { font-size: 14px; margin: 0 0 6px; }
 .weather-spot.open { outline: 2px solid #1f6feb; outline-offset: 1px; }
-@media (max-width: 760px) {
-  .weather-card { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-width: none; max-height: 70vh; border-radius: 12px 12px 0 0; }
+@media (max-width: 700px) {
+  .weather-card { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-width: none; max-height: 70vh; max-height: 70dvh; padding-bottom: env(safe-area-inset-bottom); border-radius: 12px 12px 0 0; }
 }
 
 /* Webcam markers and the preview in their popup. */
@@ -1818,7 +1788,7 @@ body.weather-on .search {
 .report-verdict-inline i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.9); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35); box-sizing: border-box; }
 .report-verdict-inline { display: inline-flex; align-items: center; gap: 4px; }
 .report-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; border: 1px solid rgba(128, 128, 128, 0.45); box-sizing: border-box; }
-.popup.reports { max-height: 50vh; overflow-y: auto; }
+.popup.reports { max-height: 50vh; max-height: 50dvh; overflow-y: auto; }
 .popup.reports .report + .report { border-top: 1px solid rgba(128, 128, 128, 0.35); margin-top: 8px; padding-top: 8px; }
 .report-text { margin: 6px 0; font-size: 12.5px; line-height: 1.35; }
 .webcam-preview { display: block; width: 100%; max-width: 320px; border-radius: 6px; margin: 6px 0 2px; }
@@ -1961,36 +1931,6 @@ body.planner-open #sunbar.active ~ #status {
   }
 }
 
-/* Touch: everything tappable is at least about 36px. */
-@media (pointer: coarse) {
-  .maplibregl-ctrl-group button {
-    width: 38px;
-    height: 38px;
-  }
-  .maplibregl-popup-close-button {
-    width: 36px;
-    height: 36px;
-    font-size: 22px;
-  }
-  #sunbar button,
-  #sunbar input[type='date'],
-  .weather-days button,
-  .weather-card button,
-  .track-row button,
-  .plan-bar button,
-  .plan-bar select {
-    min-height: 36px;
-    min-width: 36px;
-  }
-  .plan-point {
-    width: 26px;
-    height: 26px;
-  }
-  .info {
-    padding: 8px;
-    margin: -8px -4px;
-  }
-}
 
 /* ── Help: all controls ── */
 .help {
@@ -2092,7 +2032,7 @@ body.planner-open #sunbar.active ~ #status {
 }
 
 /* Geological cross-section: the atlas plate in a wide card along the bottom of the map. */
-.section-card { position: fixed; left: calc(50% + var(--panel-right, 0px) / 2); bottom: 12px; transform: translateX(-50%); z-index: 32; width: min(1180px, calc(100vw - var(--panel-right, 0px) - 24px)); height: min(56vh, 620px); display: flex; flex-direction: column; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 26px rgba(0, 0, 0, 0.4); font-size: 13px; overflow: hidden; resize: vertical; }
+.section-card { position: fixed; left: calc(50% + var(--panel-right, 0px) / 2); bottom: 12px; transform: translateX(-50%); z-index: 32; width: min(1180px, calc(100vw - var(--panel-right, 0px) - 24px)); height: min(56vh, 620px); height: min(56dvh, 620px); display: flex; flex-direction: column; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 26px rgba(0, 0, 0, 0.4); font-size: 13px; overflow: hidden; resize: vertical; }
 .section-card[hidden] { display: none; }
 .section-card > header { display: flex; align-items: center; gap: 12px; padding: 7px 10px 7px 14px; border-bottom: 1px solid rgba(128, 128, 128, 0.25); }
 .section-card > header > div { flex: 1; min-width: 0; }
@@ -2100,7 +2040,7 @@ body.planner-open #sunbar.active ~ #status {
 .section-card-plate { flex: 1; width: 100%; border: 0; background: #fff; }
 .section-card-warn { margin-left: 6px; color: #d97706; border-color: currentColor; }
 @media (max-width: 700px) {
-  .section-card { left: 50%; width: calc(100vw - 12px); bottom: 6px; height: 62vh; }
+  .section-card { left: 50%; width: calc(100vw - 12px); bottom: calc(6px + env(safe-area-inset-bottom)); height: 62vh; height: 62dvh; }
   .section-card-links { flex-direction: column; gap: 2px; }
 }
 
@@ -2255,7 +2195,8 @@ body.planner-open #sunbar.active ~ #status {
 .quick-layer-btn.on svg {
   filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.35));
 }
-.quick-layer-touch-tab {
+/* Beats MapLibre's `.maplibregl-ctrl-group button { display: block }`: only fingers get the tab. */
+.quick-layers-ctrl .quick-layer-touch-tab {
   display: none;
   position: absolute;
   top: 50%;
@@ -2273,13 +2214,6 @@ body.planner-open #sunbar.active ~ #status {
   font-weight: 700;
   line-height: 1;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-}
-@media (pointer: coarse) {
-  .quick-layer-item.active .quick-layer-touch-tab {
-    display: flex !important;
-    align-items: center;
-    justify-content: center;
-  }
 }
 .quick-layer-flyout {
   display: none;
@@ -2307,7 +2241,7 @@ body.planner-open #sunbar.active ~ #status {
   right: -12px;
   width: 14px;
 }
-.quick-layer-item.active.flyout-open .quick-layer-flyout {
+.quick-layer-item.flyout-open .quick-layer-flyout {
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -2359,16 +2293,6 @@ body.planner-open #sunbar.active ~ #status {
   display: flex;
   justify-content: center;
   padding-top: 2px;
-}
-@media (pointer: coarse) {
-  .snow-presets button,
-  .snow-advanced > summary {
-    min-height: 30px;
-  }
-  .snow-sim-extra input[type='range'],
-  .quick-layer-flyout input[type='range'] {
-    height: 26px;
-  }
 }
 
 /* ── Unified layer icons & Auto Base Map switcher ── */
@@ -2479,4 +2403,296 @@ body.planner-open #sunbar.active ~ #status {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ── Notches and rounded corners (viewport-fit=cover): all zero on a desktop ── */
+.maplibregl-ctrl-top-left,
+.maplibregl-ctrl-top-right {
+  padding-top: env(safe-area-inset-top);
+}
+.maplibregl-ctrl-top-right,
+.maplibregl-ctrl-bottom-right {
+  padding-right: env(safe-area-inset-right);
+}
+.maplibregl-ctrl-bottom-left,
+.maplibregl-ctrl-bottom-right {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+#sunbar,
+#planner,
+.cloud-slice-card {
+  margin-bottom: env(safe-area-inset-bottom);
+}
+
+/* ── Phone map buttons (phoneControls.ts): ⋯ menu and the terrain tools as a list ── */
+.phone-ctrl,
+.phone-menu {
+  display: none;
+}
+body.phone .phone-ctrl {
+  display: block;
+}
+body.phone .maplibregl-ctrl-group.phone-overflow,
+body.phone .quick-layers-ctrl {
+  display: none;
+}
+.phone-ctrl button {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  color: #1c2330;
+}
+.phone-more-button {
+  font-size: 20px;
+  font-weight: 700;
+}
+.phone-ctrl button[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--accent) 22%, #fff) !important;
+}
+body.phone .phone-menu:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  top: var(--pop-top, 60px);
+  right: calc(60px + env(safe-area-inset-right));
+  z-index: 45;
+  min-width: 210px;
+  max-width: calc(100vw - 76px);
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+}
+.phone-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+.phone-menu button:active {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.phone-menu button.on::after {
+  content: '✓';
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 700;
+}
+.phone-menu-icon {
+  width: 26px;
+  text-align: center;
+  font-size: 17px;
+}
+/* The terrain tools: a list beside the column, each tool's settings opening inside it. */
+body.phone.ql-open .quick-layers-ctrl {
+  display: block;
+  position: fixed;
+  top: var(--pop-top, 60px);
+  right: calc(60px + env(safe-area-inset-right));
+  z-index: 45;
+  width: min(270px, calc(100vw - 76px));
+  max-height: calc(100vh - var(--pop-top, 60px) - 12px);
+  max-height: calc(100dvh - var(--pop-top, 60px) - 12px);
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+}
+body.phone .quick-layer-item + .quick-layer-item {
+  border-top: 1px solid var(--line);
+}
+body.phone .quick-layers-ctrl .quick-layer-btn {
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100% !important;
+  height: 46px !important;
+  padding: 0 48px 0 12px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 14px;
+}
+body.phone .quick-layers-ctrl .quick-layer-btn::after {
+  content: attr(aria-label);
+  white-space: nowrap;
+}
+body.phone .quick-layer-btn > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+body.phone .quick-layer-auto-badge {
+  right: auto;
+  left: 26px;
+  bottom: 8px;
+}
+body.phone .quick-layers-ctrl .quick-layer-touch-tab {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  top: 5px;
+  right: 6px;
+  transform: none;
+  width: 36px !important;
+  height: 36px !important;
+  margin: 0;
+  border-radius: 8px !important;
+  box-shadow: none;
+  font-size: 18px;
+  rotate: -90deg;
+}
+body.phone .quick-layer-item.flyout-open .quick-layer-touch-tab {
+  rotate: 90deg;
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg)) !important;
+}
+body.phone .quick-layer-flyout {
+  position: static;
+  transform: none;
+  width: auto;
+  padding: 4px 12px 12px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font-size: 13px;
+}
+body.phone .quick-layer-flyout::after {
+  content: none;
+}
+
+/* ── Phones: the top row stays clear of ☰ on the left and the map buttons on the right ── */
+body.phone .search {
+  top: calc(8px + env(safe-area-inset-top));
+  left: calc(8px + env(safe-area-inset-left));
+  right: calc(8px + env(safe-area-inset-right));
+  width: auto;
+  transform: none;
+}
+body.phone .weather-days,
+body.phone #toast {
+  top: calc(10px + env(safe-area-inset-top));
+  max-width: calc(100vw - 124px - env(safe-area-inset-left) - env(safe-area-inset-right));
+}
+body.phone.weather-on #toast {
+  top: calc(56px + env(safe-area-inset-top));
+}
+/* Nothing smaller than 11px on a phone screen. */
+body.phone .plan-tick,
+body.phone .plan-extreme,
+body.phone .plan-grades,
+body.phone .plan-grades i,
+body.phone .weather-card-days th,
+body.phone .meteogram-legend,
+body.phone .ql-swatch,
+body.phone .ql-base-resolved,
+body.phone .ql-label,
+body.phone .ql-base-opt,
+body.phone .section > summary::after,
+body.phone .route-options-toggle,
+body.phone .route-filter-toggle,
+body.phone .base-auto-status {
+  font-size: 11px;
+}
+
+/* ── Fingers: everything tappable is at least about 40px; inputs at 16px stop iOS zooming in on focus ── */
+@media (pointer: coarse) {
+  .maplibregl-ctrl-group button {
+    width: 40px;
+    height: 40px;
+  }
+  .maplibregl-popup-close-button {
+    width: 40px;
+    height: 40px;
+    font-size: 22px;
+  }
+  .panel-toggle {
+    width: 44px;
+    height: 44px;
+    font-size: 20px;
+  }
+  .weather-card-close,
+  .help-close {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  #sunbar button,
+  #sunbar input[type='date'],
+  .weather-days button,
+  .weather-card button,
+  .track-row button,
+  .plan-bar button,
+  .plan-bar select {
+    min-height: 36px;
+    min-width: 36px;
+  }
+  .segmented button {
+    min-height: 34px;
+  }
+  .plan-point {
+    width: 26px;
+    height: 26px;
+  }
+  .plan-point.finish {
+    width: 22px;
+    height: 22px;
+    background-size: 11px 11px;
+  }
+  .plan-select-handle {
+    width: 30px;
+    margin-left: -15px;
+  }
+  .plan-select-handle::after {
+    left: 11px;
+  }
+  /* (The slider headings in the snow controls keep their own tight spacing.) */
+  .row:not(.snow-slider-head) {
+    padding: 5px 0;
+  }
+  label.row:not(.snow-slider-head):not(.snow-inline-ctrl) {
+    min-height: 40px;
+    box-sizing: border-box;
+  }
+  input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+  }
+  .info {
+    padding: 8px;
+    margin: -8px -4px;
+  }
+  input[type='text'],
+  input[type='search'],
+  input[type='number'],
+  input:not([type]),
+  select,
+  textarea,
+  .search input,
+  .menu-search-input {
+    font-size: 16px;
+  }
+  .quick-layers-ctrl .quick-layer-touch-tab {
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+  }
+  .snow-presets button,
+  .snow-advanced > summary {
+    min-height: 30px;
+  }
+  .snow-sim-extra input[type='range'],
+  .quick-layer-flyout input[type='range'] {
+    height: 26px;
+  }
 }

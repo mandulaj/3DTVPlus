@@ -1,7 +1,8 @@
 // Right-side map quick-tools ("hot tools") for Base Map (Auto Aerial/Topo/Winter/Relief),
 // Slope Angle, Slope Aspect, and Estimated Snow.
 // Click toggles the layer (or flips Aerial Auto <-> Topo Auto); hovering opens a floating flyout
-// to the left of the button (with touch-friendly side handle on coarse pointers).
+// to the left of the button (with touch-friendly side handle on coarse pointers). On a phone the
+// group is a list opened from one button (phoneControls.ts) and the flyouts open inside it.
 import type * as maplibregl from 'maplibre-gl';
 import { isAerialBase, type AutoBaseMode } from '../layers/autoBase';
 import { byId } from '../layers/catalog';
@@ -109,7 +110,7 @@ export class QuickLayersControl {
         'aria-label': `${ariaLabel} options`,
         onclick: (e: Event) => {
           e.stopPropagation();
-          if (!options.alwaysOpenFlyout && !isActive()) return;
+          // Settings of a tool that is off are reachable too: set them before switching it on.
           const opening = !wrap.classList.contains('flyout-open');
           this.closeAll(wrap);
           wrap.classList.toggle('flyout-open', opening);
@@ -217,7 +218,7 @@ export class QuickLayersControl {
     this.slopeOpacityVal = h('span', { class: 'value' }, '60%');
     this.slopeOpacitySlider = slider(0.6, 0.1, 1, 0.05, (v) => {
       this.slopeOpacityVal.textContent = `${Math.round(v * 100)}%`;
-      this.layers.setOverlayOpacity('topo-slope', v);
+      this.setOpacity('topo-slope', v);
       this.hooks.onOverlayOpacity('topo-slope');
     }, 'Slope angle intensity');
     this.slopeOpacitySlider.classList.add('wide');
@@ -237,7 +238,7 @@ export class QuickLayersControl {
       () => this.layers.overlays.has('topo-slope'),
       () => {
         const on = !this.layers.overlays.has('topo-slope');
-        void this.layers.setOverlay('topo-slope', on).then(() => {
+        void this.layers.setOverlay('topo-slope', on, this.pendingState('topo-slope', on)).then(() => {
           this.hooks.onOverlayToggled('topo-slope');
           this.sync();
         });
@@ -256,7 +257,7 @@ export class QuickLayersControl {
     this.aspectOpacityVal = h('span', { class: 'value' }, '55%');
     this.aspectOpacitySlider = slider(0.55, 0.1, 1, 0.05, (v) => {
       this.aspectOpacityVal.textContent = `${Math.round(v * 100)}%`;
-      this.layers.setOverlayOpacity('topo-aspect', v);
+      this.setOpacity('topo-aspect', v);
       this.hooks.onOverlayOpacity('topo-aspect');
     }, 'Slope aspect intensity');
     this.aspectOpacitySlider.classList.add('wide');
@@ -271,7 +272,7 @@ export class QuickLayersControl {
       () => this.layers.overlays.has('topo-aspect'),
       () => {
         const on = !this.layers.overlays.has('topo-aspect');
-        void this.layers.setOverlay('topo-aspect', on).then(() => {
+        void this.layers.setOverlay('topo-aspect', on, this.pendingState('topo-aspect', on)).then(() => {
           this.hooks.onOverlayToggled('topo-aspect');
           this.sync();
         });
@@ -290,7 +291,7 @@ export class QuickLayersControl {
     this.contoursOpacityVal = h('span', { class: 'value' }, '85%');
     this.contoursOpacitySlider = slider(0.85, 0.2, 1, 0.05, (v) => {
       this.contoursOpacityVal.textContent = `${Math.round(v * 100)}%`;
-      this.layers.setOverlayOpacity('topo-contours', v);
+      this.setOpacity('topo-contours', v);
       this.hooks.onOverlayOpacity('topo-contours');
     }, 'Contour lines intensity');
     this.contoursOpacitySlider.classList.add('wide');
@@ -302,7 +303,7 @@ export class QuickLayersControl {
       () => this.layers.overlays.has('topo-contours'),
       () => {
         const on = !this.layers.overlays.has('topo-contours');
-        void this.layers.setOverlay('topo-contours', on).then(() => {
+        void this.layers.setOverlay('topo-contours', on, this.pendingState('topo-contours', on)).then(() => {
           this.hooks.onOverlayToggled('topo-contours');
           this.sync();
         });
@@ -372,6 +373,28 @@ export class QuickLayersControl {
     this.snowBtn = btn;
   }
 
+  /** Opacity picked while the overlay was off, used when it is switched on. */
+  private pendingOpacity = new Map<string, number>();
+
+  private setOpacity(id: string, v: number): void {
+    if (this.layers.overlays.has(id)) this.layers.setOverlayOpacity(id, v);
+    else this.pendingOpacity.set(id, v);
+  }
+
+  private pendingState(id: string, on: boolean): { opacity: number } | undefined {
+    const opacity = this.pendingOpacity.get(id);
+    this.pendingOpacity.delete(id);
+    return on && opacity !== undefined ? { opacity } : undefined;
+  }
+
+  /** A tool's on state; its flyout closes when the tool is switched off (one opened while off stays). */
+  private setActive(btn: HTMLButtonElement, on: boolean): void {
+    const item = btn.parentElement;
+    if (item && !on && item.classList.contains('active')) item.classList.remove('flyout-open');
+    btn.classList.toggle('on', on);
+    item?.classList.toggle('active', on);
+  }
+
   /** Sync button states and flyout sliders from LayerManager & SnowController. */
   sync(): void {
     // Base map button
@@ -389,44 +412,31 @@ export class QuickLayersControl {
 
     // Slope angle
     const slope = this.layers.overlays.get('topo-slope');
-    this.slopeBtn.classList.toggle('on', Boolean(slope));
-    this.slopeBtn.parentElement?.classList.toggle('active', Boolean(slope));
+    this.setActive(this.slopeBtn, Boolean(slope));
     if (slope) {
       this.slopeOpacitySlider.value = String(slope.opacity);
       this.slopeOpacityVal.textContent = `${Math.round(slope.opacity * 100)}%`;
-    } else {
-      this.slopeBtn.parentElement?.classList.remove('flyout-open');
     }
 
     // Slope aspect
     const aspect = this.layers.overlays.get('topo-aspect');
-    this.aspectBtn.classList.toggle('on', Boolean(aspect));
-    this.aspectBtn.parentElement?.classList.toggle('active', Boolean(aspect));
+    this.setActive(this.aspectBtn, Boolean(aspect));
     if (aspect) {
       this.aspectOpacitySlider.value = String(aspect.opacity);
       this.aspectOpacityVal.textContent = `${Math.round(aspect.opacity * 100)}%`;
-    } else {
-      this.aspectBtn.parentElement?.classList.remove('flyout-open');
     }
 
     // Contour lines
     const contours = this.layers.overlays.get('topo-contours');
-    this.contoursBtn.classList.toggle('on', Boolean(contours));
-    this.contoursBtn.parentElement?.classList.toggle('active', Boolean(contours));
+    this.setActive(this.contoursBtn, Boolean(contours));
     if (contours) {
       this.contoursOpacitySlider.value = String(contours.opacity);
       this.contoursOpacityVal.textContent = `${Math.round(contours.opacity * 100)}%`;
-    } else {
-      this.contoursBtn.parentElement?.classList.remove('flyout-open');
     }
 
     // Estimated snow
     const st = this.snow.state;
-    this.snowBtn.classList.toggle('on', st.enabled);
-    this.snowBtn.parentElement?.classList.toggle('active', st.enabled);
-    if (!st.enabled) {
-      this.snowBtn.parentElement?.classList.remove('flyout-open');
-    }
+    this.setActive(this.snowBtn, st.enabled);
     this.snowModeManual.classList.toggle('on', st.mode === 'manual');
     this.snowModeLive.classList.toggle('on', st.mode === 'live');
     if (st.mode === 'live') {

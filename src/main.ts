@@ -293,7 +293,11 @@ map.once('load', async () => {
   // On a phone the Sunlight switch sits in the layer sheet's bar; the sun bar itself only shows while on.
   {
     const sunbar = document.getElementById('sunbar')!;
-    const chip = h('button', { type: 'button', class: 'sheet-chip', title: 'Sunlight and terrain shadows', 'aria-label': 'Sunlight', onclick: () => sunbar.querySelector<HTMLButtonElement>('.sun-toggle')?.click() }, '☀');
+    const chip = h('button', { type: 'button', class: 'sheet-chip', title: 'Sunlight and terrain shadows', 'aria-label': 'Sunlight', onclick: () => sunbar.querySelector<HTMLButtonElement>('.sun-toggle')?.click() });
+    // A sun drawn like the quick tools' icons, so the button sits among them as one of them.
+    chip.innerHTML =
+      '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="4.6" fill="#fbbf24"/>' +
+      '<path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" stroke="#f59e0b" stroke-width="1.8" stroke-linecap="round"/></svg>';
     const mark = () => chip.classList.toggle('on', sunbar.classList.contains('active'));
     new MutationObserver(mark).observe(sunbar, { attributes: true, attributeFilter: ['class'] });
     mark();
@@ -486,7 +490,7 @@ map.once('load', async () => {
     const country = homeCountry();
     const [west, south, east, north] = countryBounds(country);
     const preset = PRESETS.find((p) => p.id === seasonPreset(new Date(), south < 0));
-    map.fitBounds([[west, south], [east, north]], { padding: viewPadding(), pitch: 0, bearing: 0, duration: 1800 });
+    map.fitBounds([[west, south], [east, north]], { padding: viewPadding(), pitch: 0, bearing: 0, duration: 700 });
     // The preset picks its base map by where the map is (Swiss maps in Switzerland): apply it there.
     if (preset) map.once('moveend', () => void panel.applyPreset(preset));
   };

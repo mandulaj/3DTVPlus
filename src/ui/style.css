@@ -3601,12 +3601,28 @@ body.phone #panel .sheet-extra .quick-layer-flyout {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
+/* ☀ in the bar looks and behaves like the quick tools beside it: same tile, same 'on' tint and bar. */
 body.phone .sheet-chip {
-  width: 37px;
-  min-height: 40px;
-  padding: 0;
-  font-size: 18px;
+  display: grid;
+  place-items: center;
   flex: none;
+  width: 37px;
+  height: 40px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background-color: var(--bg);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  body.phone:not(.no-glass) .sheet-chip {
+    background-color: var(--glass);
+  }
+}
+body.phone .sheet-chip.on {
+  background-image: linear-gradient(color-mix(in srgb, var(--accent) 30%, transparent), color-mix(in srgb, var(--accent) 30%, transparent));
+  box-shadow: inset 0 -3px 0 var(--accent);
+  border-color: transparent;
 }
 .plan-speed-wrap {
   display: inline-flex;

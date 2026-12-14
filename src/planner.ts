@@ -127,8 +127,10 @@ export interface PlannerOptions {
 /** How each activity shows in its picker: its icon and theme colour (as the menu's theme buttons). */
 const MODE_LOOKS: Record<Mode, { icon: string; scale: string }> = {
   hiking: { icon: '🥾', scale: 'linear-gradient(90deg, #237100, #7cc45c)' },
-  running: { icon: '🏃', scale: 'linear-gradient(90deg, #e67e00, #fbbf6a)' },
+  running: { icon: '🏃', scale: 'linear-gradient(90deg, #db2777, #f9a8d4)' },
   skitouring: { icon: '⛷️', scale: 'linear-gradient(90deg, #0033ff, #7c9cff)' },
+  mountaineering: { icon: '🧗', scale: 'linear-gradient(90deg, #9b40de, #c99bf0)' },
+  biking: { icon: '🚲', scale: 'linear-gradient(90deg, #e67e00, #fbbf6a)' },
 };
 
 /** The ways of colouring the route: an icon for what the colour shows, and its colour scale. */
@@ -208,7 +210,7 @@ export class Planner {
   private previewToken = 0;
   private dragging = false;
   private mode: Mode = 'hiking';
-  private speeds: Record<Mode, number> = { hiking: MODES.hiking.flat, running: MODES.running.flat, skitouring: MODES.skitouring.flat };
+  private speeds = Object.fromEntries(Object.entries(MODES).map(([id, mode]) => [id, mode.flat])) as Record<Mode, number>;
   private history: Snapshot[] = [];
   private future: Snapshot[] = [];
   private colourBy: ColourBy = 'auto';

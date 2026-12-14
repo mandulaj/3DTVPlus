@@ -39,6 +39,29 @@ export const MODES = {
       return steepness < 0.35 ? 1 + 12 * steepness : Math.max(2, 5.2 - 8 * (steepness - 0.35));
     },
   },
+  mountaineering: {
+    name: 'Mountaineering',
+    flat: 3.5,
+    // Rough alpine ground with a pack: as hiking, but no more than about 300 m of climb per hour (at
+    // 3.5 km/h flat speed), and descents slow down as they steepen instead of speeding up.
+    factor: (slope: number) => {
+      if (slope >= 0) return Math.min(Math.exp(-3.5 * slope), slope > 0 ? 0.086 / slope : Infinity);
+      const steepness = -slope;
+      return steepness < 0.1 ? 1 + 2 * steepness : Math.max(0.35, 1.2 - 1.6 * (steepness - 0.1));
+    },
+  },
+  biking: {
+    name: 'Biking',
+    flat: 18,
+    // Climbing: about constant effort, so speed falls with the gradient (a 10 % climb at about 45 %
+    // of the flat speed); steep ramps end in pushing. Descending: faster, up to 1.8 times on a steady
+    // downhill, then braking on very steep ones.
+    factor: (slope: number) => {
+      if (slope >= 0) return Math.max(0.22, 1 / (1 + 12 * slope));
+      const steepness = -slope;
+      return steepness < 0.2 ? 1 + 4 * steepness : Math.max(0.6, 1.8 - 4 * (steepness - 0.2));
+    },
+  },
 } as const;
 export type Mode = keyof typeof MODES;
 

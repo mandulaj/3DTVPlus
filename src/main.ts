@@ -146,7 +146,10 @@ const sunTime = hash.get('sun') ? new Date(hash.get('sun')!) : null;
 if (sunTime && !Number.isNaN(sunTime.getTime())) sun.time = sunTime;
 
 let saveStateTimer: number | undefined;
+/** Set once the quick tools exist: keeps their buttons in step with changes made elsewhere (presets, the panel). */
+let syncQuickTools = (): void => {};
 function saveState(): void {
+  syncQuickTools();
   clearTimeout(saveStateTimer);
   saveStateTimer = window.setTimeout(() => {
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -372,6 +375,7 @@ map.once('load', async () => {
   panel.onEaws = (on) => {
     void eaws.setEnabled(on);
     writeHash({ eaws: on ? '1' : null });
+    syncQuickTools();
   };
   if (hash.get('eaws')) {
     panel.eawsBox.checked = true;
@@ -503,6 +507,7 @@ map.once('load', async () => {
       panel.syncSlf();
       saveState();
     },
+    weatherBoxes: () => ({ weather: panel.weatherBox, webcams: panel.webcamBox, radar: panel.radarBox }),
     bulletinsOn: () => ({ ch: slfState.bulletin, eaws: panel.eawsBox.checked }),
     onBulletin: (which, on) => {
       if (which === 'ch') {
@@ -516,6 +521,7 @@ map.once('load', async () => {
       }
     },
   });
+  syncQuickTools = () => quickLayers.sync();
   snow.onChange = () => {
     panel.syncEstSnow(snow.state, snow.liveSummary, snow.liveBusy);
     quickLayers.sync();

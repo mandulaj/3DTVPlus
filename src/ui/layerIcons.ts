@@ -114,6 +114,13 @@ export const LAYER_ICON_SVG = {
     `<path d="M12 0.8l1.6 2.6h-3.2z" fill="currentColor"/>` +
     `</svg>`,
   // The bulletin: a warning triangle banded in the danger-scale colours, 1 at the foot to 4 at the top.
+  // Weather: a sun behind a cloud.
+  weatherQuick:
+    `<svg viewBox="0 0 24 24" aria-hidden="true">` +
+    `<circle cx="15.5" cy="8.5" r="4.6" fill="#fbbf24"/>` +
+    `<path d="M15.5 1.6v1.6M21.9 8.5h-1.6M20.3 3.7l-1.1 1.1M10.7 3.7l1.1 1.1" stroke="#f59e0b" stroke-width="1.4" stroke-linecap="round"/>` +
+    `<path d="M6.5 20.5h10.2a3.8 3.8 0 0 0 .4-7.6 5.2 5.2 0 0 0-10-.3 4 4 0 0 0-.6 7.9z" fill="#f8fafc" stroke="#64748b" stroke-width="1.3" stroke-linejoin="round"/>` +
+    `</svg>`,
   avalancheBulletin:
     `<svg viewBox="0 0 24 24" aria-hidden="true">` +
     `<defs><clipPath id="avb-clip"><path d="M12 2.8L22.2 20.6H1.8z"/></clipPath></defs>` +
@@ -424,6 +431,7 @@ const BASE_GLYPH_BY_ICON: Record<LayerIconKey, string> = {
   permafrost: '❄',
   slope: '◢',
   aspect: '🧭',
+  weatherQuick: '☀',
   avalancheBulletin: '⚠',
   avalancheZone: '⚠',
   avalancheEvent: '⚠',

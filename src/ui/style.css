@@ -3141,3 +3141,8 @@ body:not(.coarse) .plan-whole {
     min-height: 40px;
   }
 }
+.ql-check-first {
+  margin-top: 0;
+  padding-top: 2px;
+  border-top: 0;
+}

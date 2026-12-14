@@ -124,6 +124,22 @@ export interface PlannerOptions {
   meteoModel?: () => MeteoModel;
 }
 
+/** The ways of colouring the route: an icon for what the colour shows, and its colour scale. */
+const COLOUR_MODES: { value: ColourBy; label: string; icon: string; scale: string }[] = [
+  { value: 'auto', label: 'Automatic', icon: '✨', scale: 'linear-gradient(90deg, #94a3b8, #cbd5e1)' },
+  { value: 'gradient', label: 'Gradient', icon: '📈', scale: 'linear-gradient(90deg, #2563c9, #a9c8f5, #3fbf5a, #f7a58f, #d32f2f)' },
+  { value: 'snow', label: 'Snow map', icon: '❄️', scale: 'linear-gradient(90deg, #e0f2fe, #7dd3fc, #2563eb, #4c1d95)' },
+  { value: 'angle', label: 'Slope angle', icon: '📐', scale: 'linear-gradient(90deg, #ffe14d, #ff9800, #f44336, #c2185b, #8e24aa, #311b92)' },
+  { value: 'aspect', label: 'Slope aspect', icon: '🧭', scale: 'linear-gradient(90deg, #2563eb, #06b6d4, #22c55e, #eab308, #f97316, #ef4444, #d946ef, #6366f1)' },
+  { value: 'danger', label: 'Avalanche danger', icon: '⚠️', scale: 'linear-gradient(90deg, #ccff66, #ffff00, #ff9900, #ff0000)' },
+  { value: 'sun', label: 'Sun / shadow (now)', icon: '☀️', scale: 'linear-gradient(90deg, #fde047, #f59e0b, #475569, #1e293b)' },
+  { value: 'sun-day', label: 'Daily sun hours', icon: '🌤️', scale: 'linear-gradient(90deg, #334155, #94a3b8, #fde68a, #f59e0b)' },
+  { value: 'temp', label: 'Temperature', icon: '🌡️', scale: 'linear-gradient(90deg, #3b82f6, #a5f3fc, #fde047, #f97316, #dc2626)' },
+  { value: 'wind', label: 'Wind', icon: '💨', scale: 'linear-gradient(90deg, #d1fae5, #34d399, #8b5cf6, #6d28d9)' },
+  { value: 'precip', label: 'Precipitation', icon: '🌧️', scale: 'linear-gradient(90deg, #e0f2fe, #60a5fa, #1d4ed8, #312e81)' },
+  { value: 'speed', label: 'Recorded speed', icon: '⏱️', scale: 'linear-gradient(90deg, #22c55e, #eab308, #ef4444)' },
+];
+
 export class Planner {
   private root = h('div', { id: 'planner' });
   private points: Waypoint[] = [];
@@ -190,6 +206,9 @@ export class Planner {
   private future: Snapshot[] = [];
   private colourBy: ColourBy = 'auto';
   private colourSelect!: HTMLSelectElement;
+  /** The colour picker shown in place of the <select> (which keeps the state): each mode with its icon and colours. */
+  private colourButton!: HTMLButtonElement;
+  private colourMenu!: HTMLElement;
 
   constructor(
     private map: maplibregl.Map,
@@ -239,6 +258,7 @@ export class Planner {
     });
     for (const [id, mode] of Object.entries(MODES)) modeSelect.append(h('option', { value: id, selected: id === this.mode }, mode.name));
     this.colourSelect = h('select', {
+      class: 'colour-native', // the state behind the picker below; not shown
       title: 'Colour',
       'aria-label': 'Colour',
       onchange: () => {
@@ -251,9 +271,10 @@ export class Planner {
         this.render();
       },
     });
-    for (const [value, label] of [['auto', 'Automatic'], ['gradient', 'Gradient'], ['snow', 'Snow map'], ['angle', 'Slope angle'], ['aspect', 'Slope aspect'], ['danger', 'Avalanche danger'], ['sun', 'Sun / shadow (now)'], ['sun-day', 'Daily sun hours'], ['temp', 'Temperature'], ['wind', 'Wind'], ['precip', 'Precipitation'], ['speed', 'Recorded speed']]) {
+    for (const { value, label } of COLOUR_MODES) {
       this.colourSelect.append(h('option', { value, selected: value === this.colourBy }, label));
     }
+    this.buildColourPicker();
     const startTimeBox = h('input', {
       type: 'checkbox',
       onchange: () => {
@@ -352,7 +373,7 @@ export class Planner {
           h('label', { class: 'plan-snap edit', title: 'Snap legs to paths and SAC routes' }, snapBox, 'Follow paths'),
           h('label', { class: 'plan-snap' }, modeSelect, speedInput, 'km/h'),
           h('label', { class: 'plan-snap', title: 'Evaluate weather at arrival times' }, startTimeBox, 'Start', this.startTimeInput),
-          h('label', { class: 'plan-snap' }, 'Colour', this.colourSelect),
+          h('div', { class: 'plan-snap' }, 'Colour', this.colourSelect, this.colourButton),
           h('label', { class: 'plan-snap recorded-only', title: 'Use device heights, not terrain' }, this.recordedHeights, 'Recorded heights'),
         ),
         button('✓ Done', 'Finish adding points (Enter)', () => this.finish(), 'drawing-only plan-done'),
@@ -1611,7 +1632,75 @@ export class Planner {
     window.addEventListener('pointercancel', up);
   }
 
+  /** A menu in place of the colour <select>: each mode tinted with its own colour scale and an icon for what it shows. */
+  private buildColourPicker(): void {
+    this.colourMenu = h('div', { class: 'colour-menu', role: 'menu', hidden: true });
+    const close = (): boolean => {
+      if (this.colourMenu.hidden) return false;
+      this.colourMenu.hidden = true;
+      this.colourButton.setAttribute('aria-expanded', 'false');
+      return true;
+    };
+    this.colourButton = h('button', {
+      type: 'button',
+      class: 'colour-pick',
+      title: 'Colour the route by…',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+      onclick: (event: Event) => {
+        event.stopPropagation();
+        if (close()) return;
+        this.colourMenu.replaceChildren(
+          ...COLOUR_MODES.map((mode) => {
+            const option = [...this.colourSelect.options].find((o) => o.value === mode.value);
+            const item = h(
+              'button',
+              {
+                type: 'button',
+                role: 'menuitemradio',
+                class: `colour-item${mode.value === this.colourBy ? ' on' : ''}`,
+                'aria-checked': String(mode.value === this.colourBy),
+                disabled: option?.disabled ?? false,
+                title: option?.disabled ? 'Only for a recorded track with times' : '',
+                onclick: () => {
+                  close();
+                  this.colourSelect.value = mode.value;
+                  this.colourSelect.dispatchEvent(new Event('change'));
+                },
+              },
+              h('span', { class: 'colour-icon', 'aria-hidden': 'true' }, mode.icon),
+              h('span', {}, mode.label),
+            );
+            item.style.setProperty('--scale', mode.scale);
+            return item;
+          }),
+        );
+        this.colourMenu.hidden = false;
+        this.colourButton.setAttribute('aria-expanded', 'true');
+        // Fixed, so the scrolling bar does not clip it; above the button when there is no room below.
+        const r = this.colourButton.getBoundingClientRect();
+        const below = r.bottom + 4;
+        this.colourMenu.style.left = `${Math.round(Math.max(8, Math.min(r.left, window.innerWidth - this.colourMenu.offsetWidth - 8)))}px`;
+        this.colourMenu.style.top = `${Math.round(below + this.colourMenu.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - this.colourMenu.offsetHeight - 4) : below)}px`;
+      },
+    });
+    document.addEventListener('pointerdown', (event) => {
+      const t = event.target as Node;
+      if (!this.colourMenu.hidden && !this.colourMenu.contains(t) && !this.colourButton.contains(t)) close();
+    });
+    onEscape(ESC.bubble, close);
+    document.body.append(this.colourMenu);
+    this.syncColourPicker();
+  }
+
+  private syncColourPicker(): void {
+    const mode = COLOUR_MODES.find((m) => m.value === this.colourBy) ?? COLOUR_MODES[0];
+    this.colourButton?.replaceChildren(h('span', { class: 'colour-icon', 'aria-hidden': 'true' }, mode.icon), h('span', {}, mode.label), h('span', { class: 'colour-caret', 'aria-hidden': 'true' }, '▾'));
+    this.colourButton?.style.setProperty('--scale', mode.scale);
+  }
+
   private render(): void {
+    this.syncColourPicker();
     const p = this.profile;
     this.wholeBtn.hidden = !this.zoom || !p;
     if (!p) {

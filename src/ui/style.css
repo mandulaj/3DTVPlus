@@ -3452,3 +3452,90 @@ body.phone #sunbar .sun-toggle {
   box-shadow: inset 0 0 0 1.5px var(--rise);
   font-weight: 700;
 }
+
+/* Route colour picker (planner.ts): each mode on a soft wash of its own colour scale, with an icon
+   for what it shows. The native <select> behind it holds the state and stays hidden. */
+.colour-native {
+  display: none;
+}
+.colour-pick,
+.colour-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg);
+  cursor: pointer;
+  white-space: nowrap;
+  isolation: isolate;
+}
+.colour-pick::before,
+.colour-item::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--scale);
+  opacity: 0.28;
+}
+.colour-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+.colour-caret {
+  margin-left: 2px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.colour-menu {
+  position: fixed;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 210px;
+  max-height: min(70vh, 520px);
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.3);
+}
+.colour-menu[hidden] {
+  display: none;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  body:not(.no-glass) .colour-menu {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(14px) saturate(1.6);
+    backdrop-filter: blur(14px) saturate(1.6);
+  }
+}
+.colour-item {
+  width: 100%;
+  padding: 7px 10px;
+  border-color: transparent;
+  text-align: left;
+}
+.colour-item:hover::before,
+.colour-item:focus-visible::before {
+  opacity: 0.45;
+}
+.colour-item.on {
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.colour-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+@media (pointer: coarse) {
+  .colour-item {
+    min-height: 40px;
+  }
+}

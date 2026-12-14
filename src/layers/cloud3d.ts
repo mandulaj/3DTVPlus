@@ -297,11 +297,23 @@ void main() {
   float edge = min(min(v_uv.x, 1.0 - v_uv.x), min(v_uv.y, 1.0 - v_uv.y));
   float edgeFade = smoothstep(0.0, 0.14, edge);
 
-  // Organic procedural cloud structure, finer at higher altitudes.
-  float scale = mix(7.5, 13.0, u_levelFrac);
+  // Cloud cover is the share of the sky with cloud in it, so it is drawn as that share of the area
+  // covered by cloud patches (where the noise lies below the cover), with clear gaps between them,
+  // not as a veil over everything. The three sub-slices of a level share the same patches (one seed
+  // per level), thinner towards the deck's top and bottom, so the patches read as puffy bodies.
+  float scale = mix(6.0, 11.0, u_levelFrac);
   float n = fbm(v_uv * scale + vec2(u_seed * 3.7, u_seed * 2.3));
-  float wisps = smoothstep(0.10, 0.72, cover * 1.25 + (n - 0.45) * 0.48);
-  float a = clamp(wisps * pow(cover, 0.75) * edgeFade * u_sliceWeight * u_opacity, 0.0, 0.92);
+  // fbm bunches around 0.5 (spread about 0.12): this spreads it to about evenly 0..1, so a cover of
+  // 30 % gives about 30 % of the area in cloud.
+  float nn = smoothstep(0.27, 0.76, n);
+  float body = 1.0 - abs(u_subShade * 2.0 - 1.0);  // 1 in the middle slice, 0 at top and bottom
+  float c = cover * mix(0.78, 1.0, body);
+  float clump = smoothstep(nn - 0.10, nn + 0.10, c); // ('patch' is a reserved word in GLSL)
+  // Opacity is how dense the cloud bodies are: at full the patches are solid white (the peaks show
+  // in the gaps and above the deck), lower makes them misty.
+  // High cirrus stays thin even at full: it veils the view rather than hiding it.
+  float dense = mix(0.12, 0.9, u_opacity) * mix(1.0, 0.45, smoothstep(0.6, 1.0, u_levelFrac));
+  float a = clamp(clump * edgeFade * dense, 0.0, 0.97);
   if (a < 0.008) discard;
 
   // Physically-inspired vertical shading: crisp white sunlit tops, distinct cool slate undersides so clouds read clearly over snow.
@@ -766,7 +778,7 @@ export class Cloud3DLayer {
                 gl.uniform1f(prog.uLevelFrac, slice.levelIdx / Math.max(1, CLOUD_LEVELS.length - 1));
                 gl.uniform1f(prog.uSubShade, slice.subIdx / Math.max(1, SUB_OFFSETS.length - 1));
                 gl.uniform1f(prog.uSliceWeight, sliceWeight);
-                gl.uniform1f(prog.uSeed, slice.levelIdx * 1.7 + slice.subIdx * 0.31);
+                gl.uniform1f(prog.uSeed, slice.levelIdx * 1.7); // one set of patches per level (all its sub-slices)
                 gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
               }
             }

@@ -311,6 +311,7 @@ map.once('load', async () => {
     });
   };
   const meteo = new MeteoOverlay(map);
+  if (import.meta.env.DEV) Object.assign(window, { meteo });
   meteo.onError = toast;
   meteo.onLegend = (key, legend) => panel.setLegend(key, legend);
   meteo.onHint = (hint) => {

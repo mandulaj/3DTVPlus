@@ -2,7 +2,7 @@
 import type { SacDiscipline } from './sac';
 import type { SnowProduct, StationType } from './slf';
 import type { AutoBaseMode } from './autoBase';
-import type { MenuTheme } from './regions';
+import { THEME_COLOURS, type MenuTheme } from './regions';
 import type { ReportTheme } from './gipfelbuch';
 import type { EstimatedSnowState } from '../snow/snowModel';
 
@@ -132,3 +132,18 @@ export const THEME_PRESETS: Record<MenuTheme, { swiss: string; elsewhere?: strin
 
 /** The kind of tour whose condition reports a theme button switches on with it. */
 export const THEME_REPORTS: Partial<Record<MenuTheme, ReportTheme>> = { ski: 'snow', hiking: 'hiking', mountaineering: 'climbing' };
+
+/** Presets whose colour is not simply their first theme's. */
+const PRESET_COLOURS: Record<string, string> = {
+  'winter-aerial': '#38bdf8',
+  'snowshoe-ch': '#008a79', // the SAC snowshoe colour
+  'avalanche-terrain-ch': '#e11d48',
+  'snow-conditions-ch': '#0891b2',
+  'aerial-ch': '#4d7c0f',
+  'historic-photos-ch': '#a16207',
+};
+
+/** The colour a preset is shown in: its activity's colour in the menu. */
+export function presetColour(preset: Preset): string {
+  return PRESET_COLOURS[preset.id] ?? (preset.themes?.[0] ? THEME_COLOURS[preset.themes[0]] : '#64748b');
+}

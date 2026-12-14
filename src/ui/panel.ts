@@ -6,7 +6,7 @@ import { layerMeta } from '../layers/layerInfo';
 import type { LayerManager } from '../layers/manager';
 import { SAC_DISCIPLINES, type SacDiscipline, type SacRoutes } from '../layers/sac';
 import type { Skitourenguru } from '../layers/skitourenguru';
-import { PRESETS, THEME_PRESETS, THEME_REPORTS, THEME_ROUTES, type Preset } from '../layers/presets';
+import { PRESETS, THEME_PRESETS, THEME_REPORTS, THEME_ROUTES, type Preset, presetColour } from '../layers/presets';
 import { SNOW_PRODUCTS, STATION_TYPES, type Legend, type SlfLayers, type SnowProduct, type StationType } from '../layers/slf';
 import { SNOWGRID_PRODUCTS, type SnowgridProduct } from '../layers/snowgrid';
 import { WATER_LAYERS } from '../map';
@@ -2101,18 +2101,64 @@ export class Panel {
   // ── Presets ──
 
   private buildPresets(): HTMLElement {
-    const select = h('select', {
-      class: 'wide preset',
-      title: 'Replace the current layers with a ready-made combination',
-      onchange: () => {
-        const preset = PRESETS.find((p) => p.id === select.value);
-        select.value = ''; // acts as a menu: the layers below show what is active
-        this.themePreset = false; // chosen by hand: not the theme buttons' to take away
-        if (preset) void this.applyPreset(preset);
+    // A menu rather than a <select>: each preset in its activity's colour, also on phones (whose
+    // native pickers ignore option colours).
+    const list = h('div', { class: 'preset-menu', role: 'menu', hidden: true });
+    const toggle = h(
+      'button',
+      {
+        type: 'button',
+        class: 'preset-toggle wide',
+        title: 'Replace the current layers with a ready-made combination',
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
+        onclick: (event: Event) => {
+          event.stopPropagation();
+          setOpen(Boolean(list.hidden));
+        },
       },
+      h('span', {}, 'Apply preset…'),
+      h('span', { class: 'preset-caret', 'aria-hidden': 'true' }, '▾'),
+    );
+    const setOpen = (open: boolean) => {
+      list.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+      if (open) (list.firstElementChild as HTMLElement | null)?.focus();
+    };
+    for (const preset of PRESETS) {
+      const item = h(
+        'button',
+        {
+          type: 'button',
+          role: 'menuitem',
+          class: 'preset-item',
+          onclick: () => {
+            setOpen(false);
+            this.themePreset = false; // chosen by hand: not the theme buttons' to take away
+            void this.applyPreset(preset);
+          },
+        },
+        preset.name,
+      );
+      item.style.setProperty('--preset-colour', presetColour(preset));
+      list.append(item);
+    }
+    list.addEventListener('keydown', (event) => {
+      const items = [...list.children] as HTMLElement[];
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+      } else if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+        toggle.focus();
+      }
     });
-    select.append(h('option', { value: '' }, 'Apply preset…'));
-    for (const preset of PRESETS) select.append(h('option', { value: preset.id }, preset.name));
+    document.addEventListener('pointerdown', (event) => {
+      if (list.hidden !== true && !list.contains(event.target as Node) && !toggle.contains(event.target as Node)) setOpen(false);
+    });
+    const select = h('div', { class: 'preset-picker' }, toggle, list);
     const plan = h('button', { type: 'button', class: 'plan-button', title: 'Plan a route', onclick: () => this.onPlan() }, '✎ Plan');
     const open = h('button', { type: 'button', class: 'plan-button', title: 'Import GPX, TCX or FIT tracks', onclick: () => this.onImport() }, '⇪ Import');
     return h('div', { class: 'section-body preset-box' }, select, h('div', { class: 'plan-row' }, plan, open));

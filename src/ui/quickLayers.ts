@@ -39,15 +39,12 @@ export class QuickLayersControl {
   private bulletinChBox!: HTMLInputElement;
   private bulletinEawsBox!: HTMLInputElement;
   private aspectBtn!: HTMLButtonElement;
-  private contoursBtn!: HTMLButtonElement;
   private snowBtn!: HTMLButtonElement;
 
   private slopeOpacitySlider!: HTMLInputElement;
   private slopeOpacityVal!: HTMLElement;
   private aspectOpacitySlider!: HTMLInputElement;
   private aspectOpacityVal!: HTMLElement;
-  private contoursOpacitySlider!: HTMLInputElement;
-  private contoursOpacityVal!: HTMLElement;
 
   private snowModeManual!: HTMLButtonElement;
   private snowModeLive!: HTMLButtonElement;
@@ -73,7 +70,6 @@ export class QuickLayersControl {
     this.buildBaseTool();
     this.buildSlopeTool();
     this.buildAspectTool();
-    this.buildContoursTool();
     this.buildSnowTool();
     this.buildBulletinTool();
 
@@ -301,36 +297,6 @@ export class QuickLayersControl {
     this.aspectBtn = btn;
   }
 
-  private buildContoursTool(): void {
-    this.contoursOpacityVal = h('span', { class: 'value' }, '85%');
-    this.contoursOpacitySlider = slider(0.85, 0.2, 1, 0.05, (v) => {
-      this.contoursOpacityVal.textContent = `${Math.round(v * 100)}%`;
-      this.setOpacity('topo-contours', v);
-      this.hooks.onOverlayOpacity('topo-contours');
-    }, 'Contour lines intensity');
-    this.contoursOpacitySlider.classList.add('wide');
-
-    const { btn } = this.makeTool(
-      LAYER_ICON_SVG.contours,
-      'Contour lines (hover: intensity)',
-      'Contour lines',
-      () => this.layers.overlays.has('topo-contours'),
-      () => {
-        const on = !this.layers.overlays.has('topo-contours');
-        void this.layers.setOverlay('topo-contours', on, this.pendingState('topo-contours', on)).then(() => {
-          this.hooks.onOverlayToggled('topo-contours');
-          this.sync();
-        });
-      },
-      [
-        h('div', { class: 'ql-head' }, h('strong', {}, 'Contour lines'), this.contoursOpacityVal),
-        h('div', { class: 'ql-label muted' }, 'Intensity'),
-        this.contoursOpacitySlider,
-      ],
-    );
-    this.contoursBtn = btn;
-  }
-
   private buildSnowTool(): void {
     this.snowModeManual = h('button', { type: 'button', onclick: () => this.hooks.onSnowPatch({ mode: 'manual' }) }, 'Manual');
     this.snowModeLive = h('button', { type: 'button', onclick: () => this.hooks.onSnowPatch({ mode: 'live' }) }, 'Live model');
@@ -491,14 +457,6 @@ export class QuickLayersControl {
     if (aspect) {
       this.aspectOpacitySlider.value = String(aspect.opacity);
       this.aspectOpacityVal.textContent = `${Math.round(aspect.opacity * 100)}%`;
-    }
-
-    // Contour lines
-    const contours = this.layers.overlays.get('topo-contours');
-    this.setActive(this.contoursBtn, Boolean(contours));
-    if (contours) {
-      this.contoursOpacitySlider.value = String(contours.opacity);
-      this.contoursOpacityVal.textContent = `${Math.round(contours.opacity * 100)}%`;
     }
 
     // Estimated snow

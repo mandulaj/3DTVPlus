@@ -3321,3 +3321,7 @@ body.phone #sunbar .sun-toggle {
 .maplibregl-popup {
   max-width: calc(100vw - 16px) !important;
 }
+/* Above the map buttons, which would otherwise cut into a bubble near the edge. */
+.maplibregl-popup {
+  z-index: 6;
+}

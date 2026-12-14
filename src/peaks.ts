@@ -1,11 +1,10 @@
 // Peak labels: WebGL symbol markers over each summit in view with name, altitude and distance
-// from the camera. Click one for a bubble with its height, distance and "View from the summit".
+// from the camera. Click one for the spot's bubble (weather, view from here, …) for that summit.
 import * as maplibregl from 'maplibre-gl';
 import { vectorLayers } from './map';
 import { ensurePeakSprite, SymbolPointLayer, type SymbolPointItem } from './layers/symbolLayer';
 import type { LookAround } from './lookAround';
 import { metresBetween, RAD } from './geo';
-import { h } from './ui/dom';
 
 const SOURCE = 'water'; // OpenFreeMap vector tiles (map.ts): they also carry OpenStreetMap peaks
 const PROBE = 'peaks-probe'; // invisible layer: keeps the peak data loaded
@@ -13,7 +12,6 @@ const MAX_LABELS = 48;
 // Room a weather pill and a peak label take around their common anchor, in px: no label nearer than this to a pill.
 const CLEAR_X = 170;
 const CLEAR_Y = 42;
-const SUMMIT_EYE_HEIGHT = 25; // metres above the summit: clear of the terrain mesh
 
 interface Peak {
   key: string;
@@ -31,6 +29,8 @@ export class PeakLabels {
   private cachedDistances = new Map<string, string>();
   private lastCamera: { lng: number; lat: number; alt: number } | null = null;
   private timer: number | undefined;
+  /** Set by the app: a peak label was clicked (opens the same bubble as a long press, for the summit). */
+  onPick: (at: [number, number], summit: { name: string; ele: number }) => void = () => {};
   /** Set by the app: places on the map (weather pills) whose labels the peak names keep clear of. */
   avoid: () => [number, number][] = () => [];
 
@@ -43,7 +43,7 @@ export class PeakLabels {
       anchor: 'bottom',
       allowOverlap: false,
       padding: 4,
-      onClick: (peak) => this.openBubble(peak),
+      onClick: (peak) => this.onPick(peak.lngLat, { name: peak.name, ele: peak.ele }),
     });
     map.on('moveend', () => this.schedule(250, true));
     map.on('sourcedata', (event) => {
@@ -64,36 +64,6 @@ export class PeakLabels {
     } else {
       this.clear();
     }
-  }
-
-  private bubble: maplibregl.Popup | null = null;
-
-  /** A bubble over the summit: name, height, distance, and a button to stand on it and look around. */
-  private openBubble(peak: Peak): void {
-    this.bubble?.remove();
-    const camera = this.look.position()?.lngLat;
-    const km = camera ? metresBetween([camera.lng, camera.lat], peak.lngLat) / 1000 : null;
-    const view = h(
-      'button',
-      {
-        type: 'button',
-        class: 'primary',
-        onclick: () => {
-          this.bubble?.remove();
-          const exaggeration = this.map.getTerrain()?.exaggeration ?? 1;
-          this.look.flyTo(peak.lngLat, peak.ele * exaggeration + SUMMIT_EYE_HEIGHT, 82);
-        },
-      },
-      '👁 View from the summit',
-    );
-    const content = h(
-      'div',
-      { class: 'popup peak-popup' },
-      h('h3', {}, peak.name),
-      h('div', { class: 'muted' }, `${Math.round(peak.ele).toLocaleString()} m${km === null ? '' : ` · ${km < 10 ? km.toFixed(1) : Math.round(km)} km away`}`),
-      h('div', { class: 'popup-links' }, view),
-    );
-    this.bubble = new maplibregl.Popup({ offset: 30, maxWidth: '260px', focusAfterOpen: false }).setLngLat(peak.lngLat).setDOMContent(content).addTo(this.map);
   }
 
   /** What is to be kept clear of has changed. */

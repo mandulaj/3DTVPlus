@@ -569,7 +569,7 @@ map.once('load', async () => {
     snow.syncSun(sun.enabled, sun.time);
     planner.refresh();
   };
-  enableContextMenu(
+  const contextMenu = enableContextMenu(
     map,
     slf.popup,
     planner,
@@ -585,6 +585,8 @@ map.once('load', async () => {
     },
     (lng, lat) => snow.estimateAt(lng, lat),
   );
+  peaks.onPick = (at, summit) => contextMenu.openAt(at, summit);
+  if (import.meta.env.DEV) Object.assign(window, { peaks, contextMenu });
   enableSearch(map);
   enableHelp(map);
   enablePhoneControls(map);

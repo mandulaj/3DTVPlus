@@ -1,6 +1,6 @@
 // Right-click on the map: what is here (coordinates, height, place) and what to do from here.
 import { supersede } from './clickRouter';
-import type * as maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import { googleEarthUrl, googleMapsDirectionsUrl } from './cameraMath';
 import { conditionLinksFor } from './layers/conditionLinks';
 import { elevations } from './elevation';
@@ -14,6 +14,7 @@ import { symbol as weatherSymbol } from './weather';
 import type { SnowPointEstimate } from './snow/snowController';
 import { openMeteoFetch, withTimeout } from './net';
 import { groundPin } from './ui/popupFit';
+import { escapeHtml } from './util/html';
 
 const RAD = Math.PI / 180;
 export function enableContextMenu(
@@ -25,8 +26,8 @@ export function enableContextMenu(
   bulletinSummaryAt: (lng: number, lat: number) => Promise<string | null> = async () => null,
   geologyHtmlAt: (lng: number, lat: number, signal: AbortSignal) => Promise<string | null> = async () => null,
   estimatedSnowAt: (lng: number, lat: number) => Promise<SnowPointEstimate | null> = async () => null,
-): void {
-  let here: { lng: number; lat: number; height: number | null } | null = null;
+): { openAt: (lngLat: maplibregl.LngLatLike, summit?: { name: string; ele: number }) => void } {
+  let here: { lng: number; lat: number; height: number | null; summit?: boolean } | null = null;
   let pin: maplibregl.Marker | null = null;
   let request = 0;
   let weatherAbort: AbortController | null = null;
@@ -88,11 +89,12 @@ export function enableContextMenu(
   });
   canvas.addEventListener('touchcancel', cancel);
 
-  function open(lngLat: maplibregl.LngLat): void {
+  /** Opens the bubble for a spot; for a summit (a peak label) its name and height are known already. */
+  function open(lngLat: maplibregl.LngLat, summit?: { name: string; ele: number }): void {
     supersede(); // answers still on their way for an earlier click must not replace this
     const token = ++request;
     const { lng, lat } = lngLat;
-    here = { lng, lat, height: null };
+    here = summit ? { lng, lat, height: summit.ele, summit: true } : { lng, lat, height: null };
     const [east, north] = toLv95(lng, lat);
     const inSwitzerland = east > 2480000 && east < 2840000 && north > 1070000 && north < 1300000;
     const swiss = inSwitzerland ? `<tr><td class="muted">LV95</td><td>${Math.round(east).toLocaleString('de-CH')} / ${Math.round(north).toLocaleString('de-CH')}</td></tr>` : '';
@@ -114,9 +116,9 @@ export function enableContextMenu(
     popup
       .setLngLat(lngLat)
       .setHTML(
-        `<div class="popup context"><div class="context-head"><h3 data-field="place">Location</h3>` +
+        `<div class="popup context"><div class="context-head"><h3 data-field="place">${summit ? escapeHtml(summit.name) : 'Location'}</h3>` +
           `<button type="button" class="context-weather-pill" data-context="weather" data-field="weather-pill" title="Open full meteo forecast">🌤️ Forecast ↗</button></div>` +
-          `<table><tr><td class="muted">Height</td><td data-field="height">…</td></tr>` +
+          `<table><tr><td class="muted">${summit ? 'Summit' : 'Height'}</td><td data-field="height">${summit ? `${Math.round(summit.ele)} m` : '…'}</td></tr>` +
           `<tr data-field="snow-row" hidden><td class="muted">Snow</td><td data-field="snow"></td></tr>` +
           `<tr data-field="est-snow-row" hidden><td class="muted">Est. snow</td><td data-field="est-snow"></td></tr>` +
           `<tr><td class="muted">WGS84</td><td>${lat.toFixed(5)}, ${lng.toFixed(5)}</td></tr>${swiss}` +
@@ -228,7 +230,8 @@ export function enableContextMenu(
         /* geology unavailable here */
       });
 
-    void elevations([[lng, lat]])
+    if (summit) renderCondLinks(summit.name);
+    if (!summit) void elevations([[lng, lat]])
       .then(([height]) => {
         if (token !== request || !here) return;
         here.height = height;
@@ -239,7 +242,7 @@ export function enableContextMenu(
         const cell = field('height');
         if (token === request && cell) cell.textContent = 'unknown';
       });
-    void placeName([lng, lat]).then((name) => {
+    if (!summit) void placeName([lng, lat]).then((name) => {
       const title = field('place');
       if (token === request && name && title) {
         title.textContent = name;
@@ -248,7 +251,7 @@ export function enableContextMenu(
     });
 
     // Nearest named summit, if the peak data happens to be loaded.
-    try {
+    if (!summit) try {
       let best: { name: string; ele: number; distance: number } | null = null;
       for (const feature of map.querySourceFeatures('water', { sourceLayer: vectorLayers.peak })) {
         if (feature.geometry.type !== 'Point') continue;
@@ -281,8 +284,9 @@ export function enableContextMenu(
         popup.remove();
         const height = here.height ?? (await elevations([[lng, lat]]).catch(() => [0]))[0];
         const exaggeration = map.getTerrain()?.exaggeration ?? 1;
-        // Eye height: a little above the ground, so the terrain right underfoot does not fill the view.
-        look.standAt([lng, lat], height * exaggeration + 3, map.getBearing(), 80);
+        // Eye height: a little above the ground, so the terrain right underfoot does not fill the view
+        // (on a summit higher: clear of the terrain mesh around the top).
+        look.standAt([lng, lat], height * exaggeration + (here.summit ? 25 : 3), map.getBearing(), 80);
         break;
       }
       case 'weather': {
@@ -321,4 +325,5 @@ export function enableContextMenu(
       }
     }
   });
+  return { openAt: (lngLat, summit) => open(maplibregl.LngLat.convert(lngLat), summit) };
 }

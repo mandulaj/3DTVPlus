@@ -13,6 +13,7 @@ import type { Planner } from './planner';
 import { symbol as weatherSymbol } from './weather';
 import type { SnowPointEstimate } from './snow/snowController';
 import { openMeteoFetch, withTimeout } from './net';
+import { groundPin } from './ui/popupFit';
 
 const RAD = Math.PI / 180;
 export function enableContextMenu(
@@ -26,6 +27,7 @@ export function enableContextMenu(
   estimatedSnowAt: (lng: number, lat: number) => Promise<SnowPointEstimate | null> = async () => null,
 ): void {
   let here: { lng: number; lat: number; height: number | null } | null = null;
+  let pin: maplibregl.Marker | null = null;
   let request = 0;
   let weatherAbort: AbortController | null = null;
   let geoAbort: AbortController | null = null;
@@ -130,6 +132,14 @@ export function enableContextMenu(
           `<div data-field="cond-links" hidden></div></div>`,
       )
       .addTo(map);
+    // A pin on the ground where the bubble belongs (it may sit shifted to stay on screen). Set after
+    // addTo, which closes the popup's previous use first.
+    pin?.remove();
+    const thisPin = (pin = groundPin(map, lngLat));
+    popup.once('close', () => {
+      thisPin.remove();
+      if (pin === thisPin) pin = null;
+    });
     const field = (name: string) => popup.getElement()?.querySelector<HTMLElement>(`[data-field="${name}"]`) ?? null;
     renderCondLinks();
 

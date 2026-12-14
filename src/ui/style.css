@@ -3276,3 +3276,48 @@ body.phone #sunbar:not(.active) {
 body.phone #sunbar .sun-toggle {
   display: none;
 }
+
+/* A pin standing on the ground where the long-press / right-click bubble belongs (popupFit.ts). */
+.ground-pin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+.ground-pin-head {
+  width: 16px;
+  height: 16px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+.ground-pin-stem {
+  width: 2px;
+  height: 26px;
+  background: linear-gradient(#fff, var(--accent));
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
+}
+.ground-pin-foot {
+  width: 14px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
+  animation: ground-pin-pulse 1.6s ease-out infinite;
+}
+@keyframes ground-pin-pulse {
+  to {
+    box-shadow: 0 0 0 12px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ground-pin-foot {
+    animation: none;
+  }
+}
+/* Never wider than the screen, whatever maxWidth the code asks for. */
+.maplibregl-popup {
+  max-width: calc(100vw - 16px) !important;
+}

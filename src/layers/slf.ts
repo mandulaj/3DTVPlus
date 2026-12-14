@@ -226,6 +226,7 @@ export class SlfLayers {
 
   /** Shared by everything that shows details for a clicked map feature, so only one is open at a time. */
   readonly popup = new maplibregl.Popup({ maxWidth: '360px', closeButton: true });
+  // (kept on screen by main.ts: keepPopupOnScreen)
   private snowToken = 0;
   private snowUrl: string | null = null;
   private stationUnit = '';

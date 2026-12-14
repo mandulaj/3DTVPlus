@@ -109,7 +109,7 @@ const look = enableLookAround(map);
 enableKeys(map, look);
 const layers = new LayerManager(map);
 const slf = new SlfLayers(map);
-keepPopupOnScreen(slf.popup);
+keepPopupOnScreen(slf.popup, map);
 const guru = new Skitourenguru(map, slf.popup);
 guru.onError = toast;
 enableRouteInfo(map, layers, slf.popup);

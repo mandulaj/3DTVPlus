@@ -3327,9 +3327,9 @@ body.phone #sunbar .sun-toggle {
     animation: none;
   }
 }
-/* Never wider than the screen, whatever maxWidth the code asks for. */
+/* Compact, and never wider than the screen (this replaces the maxWidth the code passes). */
 .maplibregl-popup {
-  max-width: calc(100vw - 16px) !important;
+  max-width: min(330px, calc(100vw - 16px)) !important;
 }
 /* Above the map buttons, which would otherwise cut into a bubble near the edge. */
 .maplibregl-popup {

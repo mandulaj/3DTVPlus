@@ -1,8 +1,7 @@
 // Right-side map quick-tools ("hot tools") for Base Map (Auto Aerial/Topo/Winter/Relief),
 // Slope Angle, Slope Aspect, and Estimated Snow.
 // Click toggles the layer (or flips Aerial Auto <-> Topo Auto); hovering opens a floating flyout
-// to the left of the button (with touch-friendly side handle on coarse pointers). On a phone the
-// group is a list opened from one button (phoneControls.ts) and the flyouts open inside it.
+// to the left of the button (with touch-friendly side handle on coarse pointers).
 import type * as maplibregl from 'maplibre-gl';
 import { isAerialBase, type AutoBaseMode } from '../layers/autoBase';
 import { byId } from '../layers/catalog';

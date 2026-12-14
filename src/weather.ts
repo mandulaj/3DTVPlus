@@ -355,6 +355,7 @@ export class Weather {
       ...sample.days.map((date, i) => {
         const day = new Date(`${date}T12:00:00`);
         const label = i === 0 ? 'Today' : day.toLocaleDateString(undefined, { weekday: 'long' });
+        const short = i === 0 ? 'Today' : day.toLocaleDateString(undefined, { weekday: 'short' });
         const lines = [day.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })];
         const extras: HTMLElement[] = [];
         const weather = typicalWeather(this.shown.map((f) => f.code[f.days.indexOf(date)]));
@@ -384,10 +385,13 @@ export class Weather {
               void this.update();
             },
           },
-          label,
+          h('span', { class: 'day-long' }, label),
+          h('span', { class: 'day-short' }, short),
           ...extras,
         );
       }),
     );
+    // On a narrow screen the row scrolls: keep the picked day in sight.
+    (this.bar.children[this.day] as HTMLElement | undefined)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 }

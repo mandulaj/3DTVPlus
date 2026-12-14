@@ -84,7 +84,6 @@ export class MeasureTape {
   private label: maplibregl.Marker | null = null;
   private pending: maplibregl.Marker | null = null;
   private ticks: maplibregl.Marker[] = [];
-  private arrows: maplibregl.Marker[] = [];
   /** Upright "1 km", "2 km", … beside the major ticks (on the ground they would be squashed flat). */
   private numbers: maplibregl.Marker[] = [];
   private token = 0;
@@ -164,8 +163,6 @@ export class MeasureTape {
     this.label = null;
     for (const tick of this.ticks) tick.remove();
     this.ticks = [];
-    for (const arrow of this.arrows) arrow.remove();
-    this.arrows = [];
     for (const number of this.numbers) number.remove();
     this.numbers = [];
     this.pivot = null;
@@ -194,7 +191,9 @@ export class MeasureTape {
     else {
       this.map.addSource(SOURCE, { type: 'geojson', data });
       const tape = ['==', ['get', 'kind'], 'tape'] as maplibregl.FilterSpecification;
-      this.map.addLayer({ id: `${SOURCE}-radius`, type: 'line', source: SOURCE, filter: ['==', ['get', 'kind'], 'radius'], paint: { 'line-color': '#f59e0b', 'line-width': 2, 'line-opacity': 0.85, 'line-dasharray': [1, 2] } }, SLOT.plan);
+      const radius = ['==', ['get', 'kind'], 'radius'] as maplibregl.FilterSpecification;
+      this.map.addLayer({ id: `${SOURCE}-radius-casing`, type: 'line', source: SOURCE, filter: radius, paint: { 'line-color': '#fff', 'line-width': 5, 'line-opacity': 0.8 } }, SLOT.plan);
+      this.map.addLayer({ id: `${SOURCE}-radius`, type: 'line', source: SOURCE, filter: radius, paint: { 'line-color': '#d97706', 'line-width': 2.5, 'line-dasharray': [2, 1.5] } }, SLOT.plan);
       this.map.addLayer({ id: `${SOURCE}-casing`, type: 'line', source: SOURCE, filter: tape, paint: { 'line-color': '#fff', 'line-width': 6, 'line-opacity': 0.9 }, layout: { 'line-cap': 'round' } }, SLOT.plan);
       this.map.addLayer({ id: SOURCE, type: 'line', source: SOURCE, filter: tape, paint: { 'line-color': '#f59e0b', 'line-width': 3, 'line-dasharray': [2, 1.2] }, layout: { 'line-cap': 'round' } }, SLOT.plan);
     }
@@ -202,8 +201,7 @@ export class MeasureTape {
     this.drawTicks(ends, flat);
   }
 
-  /** Tick marks lying on the ground across the tape (minor small, major longer and numbered in km),
-   *  and arrows between them pointing from A to B: the way the rise is measured. */
+  /** Tick marks lying on the ground across the tape: minor small, major longer and numbered in km. */
   private drawTicks(ends: [Point, Point], flat: number): void {
     const { major, minor } = tickSteps(flat);
     const at = (t: number): Point => [ends[0][0] + (ends[1][0] - ends[0][0]) * t, ends[0][1] + (ends[1][1] - ends[0][1]) * t];
@@ -227,14 +225,6 @@ export class MeasureTape {
       number.setLngLat(at(majors[i].d / flat));
       number.getElement().textContent = `${majors[i].d / 1000} km`;
     });
-    // A few arrows, halfway between ticks, spread along the tape.
-    const marks = [0, ...wanted.map((w) => w.d / flat), 1];
-    const halves = marks.slice(1).map((t, i) => (t + marks[i]) / 2);
-    const every = Math.max(1, Math.ceil(halves.length / 5));
-    const mids = halves.filter((_, i) => i % every === Math.floor(every / 2));
-    while (this.arrows.length > mids.length) this.arrows.pop()!.remove();
-    while (this.arrows.length < mids.length) this.arrows.push(new maplibregl.Marker({ element: h('div', { class: 'measure-arrow' }), anchor: 'center', pitchAlignment: 'map', rotationAlignment: 'map' }).setLngLat(ends[0]).addTo(this.map));
-    this.arrows.forEach((arrow, i) => arrow.setLngLat(at(mids[i])).setRotation(bearing));
   }
 
   /** Works the figures out again; while one lookup is running, only the latest position waits for the next. */

@@ -709,7 +709,7 @@ export class Planner {
           : this.drawing
             ? ['Drawing', `The dotted line shows what the next click adds. ${follow}`]
             : this.readonly
-              ? ['Viewing track', 'Drag across the profile to measure a part of it. "Edit" lets you change the track; "Save" adds it to your tracks.']
+              ? ['Viewing track', 'Drag across the profile to measure a part of it (on a touch screen: hold, then drag; a plain drag slides a zoomed profile). "Edit" lets you change the track; "Save" adds it to your tracks.']
               : this.points.length
                 ? [
                     this.trackId ? 'Editing saved track' : 'Editing',
@@ -1514,11 +1514,15 @@ export class Planner {
   }
 
   /** Drag across the chart to select; drag a handle to adjust; a plain click clears. */
-  private onChartDown(event: MouseEvent): void {
+  private onChartDown(event: PointerEvent): void {
     const p = this.profile;
     const svg = this.chart.querySelector('svg');
     if (event.button !== 0 || this.drawing || !p?.distance.length || !svg) return;
     event.preventDefault();
+    if (event.pointerType === 'touch' && (event.target as HTMLElement).dataset?.handle === undefined) {
+      this.onChartTouch(event, svg);
+      return;
+    }
     const box = svg.getBoundingClientRect();
     const at = (e: MouseEvent) => this.distanceAt(e, box);
     const handle = (event.target as HTMLElement).dataset?.handle;
@@ -1544,6 +1548,62 @@ export class Planner {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up, { once: true });
     window.addEventListener('pointercancel', up, { once: true });
+  }
+
+  /**
+   * One finger on the chart: dragging slides a zoomed-in profile along the route (or just reads the
+   * profile when all of it is in view); holding still for a moment first starts a selection instead.
+   * A tap clears the selection. The selection's handles are dragged straight away (onChartDown).
+   */
+  private onChartTouch(event: PointerEvent, svg: SVGElement): void {
+    const p = this.profile!;
+    const box = svg.getBoundingClientRect();
+    const at = (e: PointerEvent) => this.distanceAt(e, box);
+    const total = p.distance[p.distance.length - 1];
+    const start = { x: event.clientX, y: event.clientY, zoom: this.zoom };
+    const before = this.selection;
+    let mode: 'wait' | 'slide' | 'select' = 'wait';
+    let fixed = 0;
+    const hold = window.setTimeout(() => {
+      if (mode !== 'wait' || this.pinch) return;
+      mode = 'select';
+      fixed = at(event);
+      navigator.vibrate?.(12);
+      this.chart.classList.add('plan-selecting');
+    }, 400);
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== event.pointerId || this.pinch) return; // a second finger: zooming
+      if (mode === 'wait') {
+        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 8) return;
+        clearTimeout(hold);
+        mode = 'slide';
+      }
+      if (mode === 'select') {
+        const other = at(e);
+        this.select({ from: Math.min(fixed, other), to: Math.max(fixed, other) });
+      } else if (start.zoom) {
+        // The route follows the finger: dragging left shows what lies further along.
+        const span = start.zoom.to - start.zoom.from;
+        const from = Math.min(total - span, Math.max(0, start.zoom.from - ((e.clientX - start.x) / box.width) * span));
+        this.zoom = { from, to: from + span };
+        this.render();
+        this.onChartHover(e);
+      }
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== event.pointerId) return;
+      clearTimeout(hold);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      this.chart.classList.remove('plan-selecting');
+      if (this.pinch || this.pinched) this.select(before); // it became a pinch
+      else if (mode === 'wait' && e.type === 'pointerup') this.select(null); // a tap
+      this.pinched = false;
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
   private render(): void {

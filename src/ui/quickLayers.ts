@@ -1,7 +1,7 @@
 // Right-side map quick-tools ("hot tools") for Base Map (Auto Aerial/Topo/Winter/Relief),
 // Slope Angle, Slope Aspect, and Estimated Snow.
 // Click toggles the layer (or flips Aerial Auto <-> Topo Auto); hovering opens a floating flyout
-// to the left of the button (with touch-friendly side handle on coarse pointers).
+// to the left of the button; on a touch screen holding the button opens it.
 import type * as maplibregl from 'maplibre-gl';
 import { isAerialBase, type AutoBaseMode } from '../layers/autoBase';
 import { byId } from '../layers/catalog';
@@ -100,24 +100,7 @@ export class QuickLayersControl {
     btn.innerHTML = iconSvg;
 
     const flyout = h('div', { class: 'quick-layer-flyout', role: 'region', 'aria-label': `${ariaLabel} settings` }, ...flyoutContent);
-    const touchHandle = h(
-      'button',
-      {
-        type: 'button',
-        class: 'quick-layer-touch-tab',
-        title: `${ariaLabel} options`,
-        'aria-label': `${ariaLabel} options`,
-        onclick: (e: Event) => {
-          e.stopPropagation();
-          // Settings of a tool that is off are reachable too: set them before switching it on.
-          const opening = !wrap.classList.contains('flyout-open');
-          this.closeAll(wrap);
-          wrap.classList.toggle('flyout-open', opening);
-        },
-      },
-      '‹',
-    );
-    const wrap = h('div', { class: 'quick-layer-item' }, btn, touchHandle, flyout);
+    const wrap = h('div', { class: 'quick-layer-item' }, btn, flyout);
     const entry: { el: HTMLElement; flyout: HTMLElement; isActive: () => boolean; closeTimer?: number } = { el: wrap, flyout, isActive };
     this.items.push(entry);
 
@@ -138,8 +121,28 @@ export class QuickLayersControl {
     wrap.addEventListener('pointerleave', (e) => {
       if (e.pointerType !== 'touch') scheduleClose();
     });
+    // Touch: holding the button opens its settings (also while the tool is off) without toggling it.
+    let held = false;
+    let holdTimer: number | undefined;
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return;
+      held = false;
+      clearTimeout(holdTimer);
+      holdTimer = window.setTimeout(() => {
+        held = true;
+        navigator.vibrate?.(12);
+        this.closeAll(wrap);
+        wrap.classList.add('flyout-open');
+      }, 450);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave'] as const) btn.addEventListener(type, () => clearTimeout(holdTimer));
+    btn.addEventListener('contextmenu', (e) => e.preventDefault()); // the hold is ours, not the browser's menu
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (held) {
+        held = false; // the hold opened the settings: no toggle
+        return;
+      }
       const wasActive = isActive();
       onToggle();
       if (options.alwaysOpenFlyout || !wasActive) {

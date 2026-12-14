@@ -20,8 +20,8 @@ export interface QuickLayersHooks {
   /** The SLF measured snow-depth map (Switzerland): whether it is on, and switching it. */
   slfSnowOn: () => boolean;
   onSlfSnow: (on: boolean) => void;
-  /** The panel's own switches for summit weather, webcams and the rain radar. */
-  weatherBoxes: () => { weather: HTMLInputElement; webcams: HTMLInputElement; radar: HTMLInputElement };
+  /** The weather tool's switches, first one being what its button toggles (summit weather). */
+  weatherItems: () => { label: string; on: () => boolean; set: (on: boolean) => void }[];
   /** Avalanche bulletins: Switzerland (SLF) and Austria / Italy (EAWS). */
   bulletinsOn: () => { ch: boolean; eaws: boolean };
   onBulletin: (which: 'ch' | 'eaws', on: boolean) => void;
@@ -39,7 +39,7 @@ export class QuickLayersControl {
   private slfSnowBox!: HTMLInputElement;
   private bulletinBtn!: HTMLButtonElement;
   private weatherBtn!: HTMLButtonElement;
-  private weatherChecks: { key: 'weather' | 'webcams' | 'radar'; box: HTMLInputElement }[] = [];
+  private weatherChecks: { item: { label: string; on: () => boolean }; box: HTMLInputElement }[] = [];
   private bulletinChBox!: HTMLInputElement;
   private bulletinEawsBox!: HTMLInputElement;
   private aspectBtn!: HTMLButtonElement;
@@ -360,33 +360,26 @@ export class QuickLayersControl {
   }
 
   private buildWeatherTool(): void {
-    // Mirrors of the panel's switches: flipping one flips the panel's and lets its handler run.
-    const flip = (key: 'weather' | 'webcams' | 'radar', on: boolean) => {
-      const box = this.hooks.weatherBoxes()[key];
-      if (box.checked === on) return;
-      box.checked = on;
-      box.dispatchEvent(new Event('change', { bubbles: true }));
-    };
-    const labels = { weather: 'Summit & town weather', webcams: 'Webcams', radar: 'Rain radar' } as const;
-    this.weatherChecks = (['weather', 'webcams', 'radar'] as const).map((key) => {
+    const items = this.hooks.weatherItems();
+    this.weatherChecks = items.map((item) => {
       const box = h('input', { type: 'checkbox', onchange: () => {
-        flip(key, box.checked);
+        if (item.on() !== box.checked) item.set(box.checked);
         this.sync();
       } });
-      return { key, box };
+      return { item, box };
     });
     const { btn, wrap } = this.makeTool(
       LAYER_ICON_SVG.weatherQuick,
+      'Weather and reports',
       'Weather',
-      'Weather',
-      () => this.hooks.weatherBoxes().weather.checked,
+      () => items[0].on(),
       () => {
-        flip('weather', !this.hooks.weatherBoxes().weather.checked);
+        items[0].set(!items[0].on());
         this.sync();
       },
       [
-        h('div', { class: 'ql-head' }, h('strong', {}, 'Weather')),
-        ...this.weatherChecks.map(({ key, box }, i) => h('label', { class: i ? 'ql-check ql-check-plain' : 'ql-check ql-check-first' }, box, h('span', {}, labels[key]))),
+        h('div', { class: 'ql-head' }, h('strong', {}, 'Weather & reports')),
+        ...this.weatherChecks.map(({ item, box }, i) => h('label', { class: i ? 'ql-check ql-check-plain' : 'ql-check ql-check-first' }, box, h('span', {}, item.label))),
       ],
     );
     this.weatherBtn = btn;
@@ -468,9 +461,8 @@ export class QuickLayersControl {
   sync(): void {
     if (this.slfSnowBox) this.slfSnowBox.checked = this.hooks.slfSnowOn();
     if (this.weatherBtn) {
-      const boxes = this.hooks.weatherBoxes();
-      for (const { key, box } of this.weatherChecks) box.checked = boxes[key].checked;
-      this.setActive(this.weatherBtn, boxes.weather.checked);
+      for (const { item, box } of this.weatherChecks) box.checked = item.on();
+      this.setActive(this.weatherBtn, this.weatherChecks[0].box.checked);
     }
     if (this.bulletinBtn) {
       const b = this.hooks.bulletinsOn();

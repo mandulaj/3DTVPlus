@@ -507,7 +507,24 @@ map.once('load', async () => {
       panel.syncSlf();
       saveState();
     },
-    weatherBoxes: () => ({ weather: panel.weatherBox, webcams: panel.webcamBox, radar: panel.radarBox }),
+    weatherItems: () => {
+      // The panel's checkboxes: flipping one lets the panel's own handler do the work.
+      const box = (label: string, el: HTMLInputElement) => ({
+        label,
+        on: () => el.checked,
+        set: (on: boolean) => {
+          el.checked = on;
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+        },
+      });
+      return [
+        box('Summit & town weather', panel.weatherBox),
+        box('Webcams', panel.webcamBox),
+        box('Rain radar', panel.radarBox),
+        { label: 'Gipfelbuch reports (CH)', on: () => panel.gipfelbuchOn, set: (on: boolean) => panel.setGipfelbuch(on) },
+        { label: 'Skitour.fr outings (FR)', on: () => panel.skitourOn(), set: (on: boolean) => panel.setSkitour(on) },
+      ];
+    },
     bulletinsOn: () => ({ ch: slfState.bulletin, eaws: panel.eawsBox.checked }),
     onBulletin: (which, on) => {
       if (which === 'ch') {

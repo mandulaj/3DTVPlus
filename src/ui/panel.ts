@@ -198,6 +198,9 @@ export class Panel {
   /** Switches the Skitour.fr reports on with these settings (from a link). */
   showSkitour: (days: number, steepOnly: boolean) => void = () => {};
   hideSkitour: () => void = () => {};
+  /** Skitour.fr outings (French Alps and Pyrenees): on, and switching them with the panel's own settings. */
+  skitourOn: () => boolean = () => false;
+  setSkitour: (on: boolean) => void = () => {};
   fieldObsBox = h('input', { type: 'checkbox', onchange: () => this.onFieldObs(this.fieldObsBox.checked) });
   alpineStationsBox = h('input', { type: 'checkbox', onchange: () => this.onAlpineStations(this.alpineStationsBox.checked) });
   onNzDoc: (on: boolean) => void = () => {};
@@ -1091,6 +1094,11 @@ export class Panel {
       skBox.checked = false;
       applySkitour();
     };
+    this.skitourOn = () => skBox.checked;
+    this.setSkitour = (on) => {
+      if (on) this.showSkitour(Number(skDays.value) || 14, skSteep.checked);
+      else this.hideSkitour();
+    };
     skBox.onchange = applySkitour;
     skDays.onchange = applySkitour;
     skSteep.onchange = applySkitour;
@@ -1785,6 +1793,16 @@ export class Panel {
 
   private get reportsOn(): boolean {
     return Boolean(this.reportBoxes[0]?.checked);
+  }
+
+  /** gipfelbuch.ch condition reports, for the quick tools. */
+  get gipfelbuchOn(): boolean {
+    return this.reportsOn;
+  }
+
+  setGipfelbuch(on: boolean): void {
+    this.themeOwned.delete('p:reports'); // set by hand: no longer the theme buttons' to switch off
+    this.setReports(on, Number(this.reportSpans[0]?.value) || 7, (this.reportActivities[0]?.value ?? '') as ReportTheme | '');
   }
 
   showReports(on: boolean, days?: number, activity?: ReportTheme | ''): void {

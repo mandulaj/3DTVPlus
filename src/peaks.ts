@@ -1,10 +1,11 @@
 // Peak labels: WebGL symbol markers over each summit in view with name, altitude and distance
-// from the camera. Click one to stand on that summit and look around (Shift+drag).
+// from the camera. Click one for a bubble with its height, distance and "View from the summit".
 import * as maplibregl from 'maplibre-gl';
 import { vectorLayers } from './map';
 import { ensurePeakSprite, SymbolPointLayer, type SymbolPointItem } from './layers/symbolLayer';
 import type { LookAround } from './lookAround';
 import { metresBetween, RAD } from './geo';
+import { h } from './ui/dom';
 
 const SOURCE = 'water'; // OpenFreeMap vector tiles (map.ts): they also carry OpenStreetMap peaks
 const PROBE = 'peaks-probe'; // invisible layer: keeps the peak data loaded
@@ -42,10 +43,7 @@ export class PeakLabels {
       anchor: 'bottom',
       allowOverlap: false,
       padding: 4,
-      onClick: (peak) => {
-        const exaggeration = this.map.getTerrain()?.exaggeration ?? 1;
-        this.look.flyTo(peak.lngLat, peak.ele * exaggeration + SUMMIT_EYE_HEIGHT, 82);
-      },
+      onClick: (peak) => this.openBubble(peak),
     });
     map.on('moveend', () => this.schedule(250, true));
     map.on('sourcedata', (event) => {
@@ -66,6 +64,36 @@ export class PeakLabels {
     } else {
       this.clear();
     }
+  }
+
+  private bubble: maplibregl.Popup | null = null;
+
+  /** A bubble over the summit: name, height, distance, and a button to stand on it and look around. */
+  private openBubble(peak: Peak): void {
+    this.bubble?.remove();
+    const camera = this.look.position()?.lngLat;
+    const km = camera ? metresBetween([camera.lng, camera.lat], peak.lngLat) / 1000 : null;
+    const view = h(
+      'button',
+      {
+        type: 'button',
+        class: 'primary',
+        onclick: () => {
+          this.bubble?.remove();
+          const exaggeration = this.map.getTerrain()?.exaggeration ?? 1;
+          this.look.flyTo(peak.lngLat, peak.ele * exaggeration + SUMMIT_EYE_HEIGHT, 82);
+        },
+      },
+      '👁 View from the summit',
+    );
+    const content = h(
+      'div',
+      { class: 'popup peak-popup' },
+      h('h3', {}, peak.name),
+      h('div', { class: 'muted' }, `${Math.round(peak.ele).toLocaleString()} m${km === null ? '' : ` · ${km < 10 ? km.toFixed(1) : Math.round(km)} km away`}`),
+      h('div', { class: 'popup-links' }, view),
+    );
+    this.bubble = new maplibregl.Popup({ offset: 30, maxWidth: '260px', focusAfterOpen: false }).setLngLat(peak.lngLat).setDOMContent(content).addTo(this.map);
   }
 
   /** What is to be kept clear of has changed. */

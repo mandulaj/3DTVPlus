@@ -285,6 +285,15 @@ map.once('load', async () => {
       saveState();
     },
   });
+  // On a phone the Sunlight switch sits in the layer sheet's bar; the sun bar itself only shows while on.
+  {
+    const sunbar = document.getElementById('sunbar')!;
+    const chip = h('button', { type: 'button', class: 'sheet-chip', title: 'Sunlight and terrain shadows', onclick: () => sunbar.querySelector<HTMLButtonElement>('.sun-toggle')?.click() }, '☀ Sunlight');
+    const mark = () => chip.classList.toggle('on', sunbar.classList.contains('active'));
+    new MutationObserver(mark).observe(sunbar, { attributes: true, attributeFilter: ['class'] });
+    mark();
+    panel.sheetExtra.append(chip);
+  }
 
   const tracks = enableTrackDrop(map, panel.tracksContainer);
   tracks.onCustomLayer = (file) => {

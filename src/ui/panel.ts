@@ -362,7 +362,10 @@ export class Panel {
       h('i', { class: 'sheet-grabber', 'aria-hidden': 'true' }),
       h('span', { class: 'sheet-burger', 'aria-hidden': 'true' }, '☰'),
       this.sheetTitle,
+      this.sheetExtra,
     );
+    // Buttons in the bar's free space act on their own: no fold, no drag.
+    for (const type of ['pointerdown', 'pointerup', 'click', 'keydown'] as const) this.sheetExtra.addEventListener(type, (event) => event.stopPropagation());
     const body = h(
       'div',
       { class: 'panel-body' },
@@ -859,6 +862,8 @@ export class Panel {
   }
 
   private sheetTitle = h('span', { class: 'sheet-title' }, 'Layers');
+  /** The free space at the right of the phone sheet's bar, for quick switches (the app fills it). */
+  readonly sheetExtra = h('span', { class: 'sheet-extra' });
   private snap: Snap = Panel.storedLayout().snap === 'full' ? 'full' : 'half';
 
   private setCollapsed(collapsed: boolean, store = true): void {

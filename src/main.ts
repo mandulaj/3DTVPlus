@@ -478,6 +478,7 @@ map.once('load', async () => {
   void openSharedTrack(planner).then(() => planner.restoreDraft());
   tracks.onEdit = (id, name, coords) => planner.load(name, coords, id);
   routePreview.open = (name, line, asked) => planner.showRoute(name, line, asked);
+  planner.onViewedLineClick = () => slf.popup.remove();
   routePreview.popup = () => (slf.popup.isOpen() ? slf.popup.getElement() ?? null : null);
   routePreview.refuse = (message) => toast(message, 'info');
   onEscape(ESC.popup, () => {

@@ -764,7 +764,19 @@ export class Planner {
     void this.suggestName();
   }
 
+  /** Set by the app: a click on the track being viewed (it only dismisses the map bubble). */
+  onViewedLineClick: () => void = () => {};
+
   private onClick(event: maplibregl.MapMouseEvent): void {
+    if (this.opened && this.readonly && this.map.getLayer(LINE)) {
+      // A track being viewed: a click on it is taken here, so the route lying under it does not open
+      // its bubble (and replace the track) again; it just puts away a bubble still open.
+      const { x, y } = event.point;
+      if (this.map.queryRenderedFeatures([[x - 7, y - 7], [x + 7, y + 7]], { layers: [`${LINE}-casing`] }).length) {
+        offer(event, RANK.tool, () => this.onViewedLineClick());
+      }
+      return;
+    }
     if (!this.opened || this.readonly) return;
     const now = performance.now();
     const repeat = now - this.lastClick.time < 350 && Math.hypot(event.point.x - this.lastClick.x, event.point.y - this.lastClick.y) < 6;

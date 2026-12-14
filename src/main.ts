@@ -490,7 +490,7 @@ map.once('load', async () => {
     const country = homeCountry();
     const [west, south, east, north] = countryBounds(country);
     const preset = PRESETS.find((p) => p.id === seasonPreset(new Date(), south < 0));
-    map.fitBounds([[west, south], [east, north]], { padding: viewPadding(), pitch: 0, bearing: 0, duration: 700 });
+    map.fitBounds([[west, south], [east, north]], { padding: viewPadding(), pitch: 0, bearing: 0, duration: 300 });
     // The preset picks its base map by where the map is (Swiss maps in Switzerland): apply it there.
     if (preset) map.once('moveend', () => void panel.applyPreset(preset));
   };

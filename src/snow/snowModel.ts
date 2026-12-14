@@ -38,7 +38,7 @@ export interface EstimatedSnowState {
 
 export const DEFAULT_SNOW_STATE: EstimatedSnowState = {
   enabled: false,
-  mode: 'manual',
+  mode: 'live',
   amount: 55,
   snowlineM: 1500,
   source: 'auto',

@@ -3337,23 +3337,47 @@ body.phone #sunbar .sun-toggle {
 }
 
 /* Tape measure (measure.ts): draggable ends and a label at the middle. */
+/* A (start) white with an orange ring, B (finish) orange: the rise is measured from A to B. */
 .measure-end {
-  width: 16px;
-  height: 16px;
-  border: 3px solid #fff;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  border: 3px solid #f59e0b;
   border-radius: 50%;
-  background: #f59e0b;
+  background: #fff;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 800;
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
   cursor: grab;
   touch-action: none;
 }
+.measure-end.finish {
+  border-color: #fff;
+  background: #f59e0b;
+  color: #fff;
+}
 @media (pointer: coarse) {
   .measure-end {
-    width: 22px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
+    font-size: 13px;
   }
 }
+/* An arrow lying on the ground along the tape, pointing from A to B (rotated by the code). */
+.measure-arrow {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 9px solid #b45309;
+  filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1px #fff);
+  pointer-events: none;
+}
 .measure-label {
+  z-index: 2; /* over the ticks and arrows */
   /* (MapLibre positions the marker absolutely: that is also what the × is placed against) */
   padding: 6px 26px 6px 10px;
   border-radius: 10px;
@@ -3395,4 +3419,36 @@ body.phone #sunbar .sun-toggle {
 .measure-close:hover {
   background: var(--hover);
   color: var(--fg);
+}
+/* Tick marks lying across the tape (measure.ts): small minor ones, longer numbered majors (km). The
+   marker is turned to the tape's direction, so the bar (horizontal here) lies across it. */
+.measure-tick {
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.measure-tick > i {
+  position: absolute;
+  left: -5px;
+  top: -1px;
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: #b45309;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+}
+.measure-tick.major > i {
+  left: -9px;
+  top: -1.5px;
+  width: 18px;
+  height: 3px;
+}
+.measure-km {
+  color: #7c2d12;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 14px;
+  text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff;
+  white-space: nowrap;
+  pointer-events: none;
 }

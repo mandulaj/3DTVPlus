@@ -29,3 +29,14 @@ describe('tape measure', () => {
     expect(bump.ground).toBeGreaterThan(flat);
   });
 });
+
+describe('tape ticks', () => {
+  it('numbers whole kilometres only, with minor ticks between', async () => {
+    const { tickSteps } = await import('../src/measure');
+    expect(tickSteps(800)).toEqual({ major: null, minor: 100 });
+    expect(tickSteps(4470)).toEqual({ major: 1000, minor: 100 });
+    expect(tickSteps(9000)).toEqual({ major: 1000, minor: 200 });
+    expect(tickSteps(42000)).toEqual({ major: 5000, minor: 1000 });
+    expect(tickSteps(95000)).toEqual({ major: 10000, minor: 2000 });
+  });
+});

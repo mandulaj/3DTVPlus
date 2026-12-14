@@ -55,7 +55,8 @@ export const PRESETS: Preset[] = [
     id: 'ski-touring-ch', reports: 'snow', weather: true, themes: ['ski'],
     name: '⛷️ Ski touring',
     base: 'ch-map-winter',
-    overlays: [{ id: 'ch-slope30', opacity: 0.25 }, { id: 'ch-wildlife' }, { id: 'ch-skitouren' }],
+    // No swisstopo >30° picture: the computed slope angle is one tap away on the quick tools.
+    overlays: [{ id: 'ch-wildlife' }, { id: 'ch-skitouren' }],
     sac: ['ski_tour'],
     routes: ['stg-ch', 'stg-at', 'stg-fr', 'c2c'],
     huts: true,

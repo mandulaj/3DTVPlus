@@ -26,6 +26,7 @@ export function enableContextMenu(
   bulletinSummaryAt: (lng: number, lat: number) => Promise<string | null> = async () => null,
   geologyHtmlAt: (lng: number, lat: number, signal: AbortSignal) => Promise<string | null> = async () => null,
   estimatedSnowAt: (lng: number, lat: number) => Promise<SnowPointEstimate | null> = async () => null,
+  measureFrom: (at: [number, number]) => void = () => {},
 ): { openAt: (lngLat: maplibregl.LngLatLike, summit?: { name: string; ele: number }) => void } {
   let here: { lng: number; lat: number; height: number | null; summit?: boolean } | null = null;
   let pin: { remove: () => void } | null = null;
@@ -128,6 +129,7 @@ export function enableContextMenu(
           `<div class="popup-links">` +
           `<button type="button" data-context="route">${planner.isOpen && planner.hasRoute ? '➕ Add to route' : '📍 Plan a route from here'}</button>` +
           `<button type="button" data-context="view">👁️ View from here</button>` +
+          `<button type="button" data-context="measure" title="Then click a second point (on a touch screen: hold two fingers on the map)">📏 Measure from here</button>` +
           `<a class="button" href="${googleMapsDirectionsUrl(lat, lng)}" target="_blank" rel="noopener">🧭 Directions</a>` +
           `<button type="button" data-context="earth">🌍 Google Earth</button>` +
           `<button type="button" data-context="copy">📋 Copy coords</button></div>` +
@@ -279,6 +281,10 @@ export function enableContextMenu(
       case 'route':
         popup.remove();
         planner.startAt([lng, lat]);
+        break;
+      case 'measure':
+        popup.remove();
+        measureFrom([lng, lat]);
         break;
       case 'view': {
         popup.remove();

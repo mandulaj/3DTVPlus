@@ -3,6 +3,7 @@ import { enablePhoneControls } from './ui/phoneControls';
 import { initViewportMode } from './ui/viewportMode';
 import { initGlass } from './ui/glass';
 import { keepPopupOnScreen } from './ui/popupFit';
+import { MeasureTape } from './measure';
 import { viewPadding } from './ui/layout';
 import { status } from './ui/status';
 import { ESC, onEscape } from './clickRouter';
@@ -569,6 +570,7 @@ map.once('load', async () => {
     snow.syncSun(sun.enabled, sun.time);
     planner.refresh();
   };
+  const measure = new MeasureTape(map);
   const contextMenu = enableContextMenu(
     map,
     slf.popup,
@@ -584,6 +586,7 @@ map.once('load', async () => {
       return info ? formatGeologyHtml(info) : null;
     },
     (lng, lat) => snow.estimateAt(lng, lat),
+    (at) => measure.startAt(at),
   );
   peaks.onPick = (at, summit) => contextMenu.openAt(at, summit);
   if (import.meta.env.DEV) Object.assign(window, { peaks, contextMenu });

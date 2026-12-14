@@ -3335,3 +3335,64 @@ body.phone #sunbar .sun-toggle {
 .maplibregl-popup {
   z-index: 6;
 }
+
+/* Tape measure (measure.ts): draggable ends and a label at the middle. */
+.measure-end {
+  width: 16px;
+  height: 16px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+  touch-action: none;
+}
+@media (pointer: coarse) {
+  .measure-end {
+    width: 22px;
+    height: 22px;
+  }
+}
+.measure-label {
+  /* (MapLibre positions the marker absolutely: that is also what the × is placed against) */
+  padding: 6px 26px 6px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: var(--surface-shadow);
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  body:not(.no-glass) .measure-label {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(14px) saturate(1.6);
+    backdrop-filter: blur(14px) saturate(1.6);
+  }
+}
+.measure-main b {
+  font-size: 14px;
+}
+.measure-more {
+  color: var(--muted);
+}
+.measure-close {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.measure-close:hover {
+  background: var(--hover);
+  color: var(--fg);
+}

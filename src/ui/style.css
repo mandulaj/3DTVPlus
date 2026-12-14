@@ -3605,3 +3605,8 @@ body.phone .sheet-chip {
   font-size: 18px;
   flex: none;
 }
+.plan-speed-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

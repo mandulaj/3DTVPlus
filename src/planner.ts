@@ -124,6 +124,13 @@ export interface PlannerOptions {
   meteoModel?: () => MeteoModel;
 }
 
+/** How each activity shows in its picker: its icon and theme colour (as the menu's theme buttons). */
+const MODE_LOOKS: Record<Mode, { icon: string; scale: string }> = {
+  hiking: { icon: '🥾', scale: 'linear-gradient(90deg, #237100, #7cc45c)' },
+  running: { icon: '🏃', scale: 'linear-gradient(90deg, #e67e00, #fbbf6a)' },
+  skitouring: { icon: '⛷️', scale: 'linear-gradient(90deg, #0033ff, #7c9cff)' },
+};
+
 /** The ways of colouring the route: an icon for what the colour shows, and its colour scale. */
 const COLOUR_MODES: { value: ColourBy; label: string; icon: string; scale: string }[] = [
   { value: 'auto', label: 'Automatic', icon: '✨', scale: 'linear-gradient(90deg, #94a3b8, #cbd5e1)' },
@@ -206,9 +213,6 @@ export class Planner {
   private future: Snapshot[] = [];
   private colourBy: ColourBy = 'auto';
   private colourSelect!: HTMLSelectElement;
-  /** The colour picker shown in place of the <select> (which keeps the state): each mode with its icon and colours. */
-  private colourButton!: HTMLButtonElement;
-  private colourMenu!: HTMLElement;
 
   constructor(
     private map: maplibregl.Map,
@@ -257,8 +261,12 @@ export class Planner {
       },
     });
     for (const [id, mode] of Object.entries(MODES)) modeSelect.append(h('option', { value: id, selected: id === this.mode }, mode.name));
+    const modePicker = this.themedPicker(
+      modeSelect,
+      Object.entries(MODES).map(([value, mode]) => ({ value, label: mode.name, ...MODE_LOOKS[value as Mode] })),
+      'Activity for the time estimate',
+    );
     this.colourSelect = h('select', {
-      class: 'colour-native', // the state behind the picker below; not shown
       title: 'Colour',
       'aria-label': 'Colour',
       onchange: () => {
@@ -274,7 +282,11 @@ export class Planner {
     for (const { value, label } of COLOUR_MODES) {
       this.colourSelect.append(h('option', { value, selected: value === this.colourBy }, label));
     }
-    this.buildColourPicker();
+    const colourPicker = this.themedPicker(this.colourSelect, COLOUR_MODES, 'Colour the route by…');
+    this.syncColourPicker = () => {
+      this.colourSelect.value = this.colourBy;
+      colourPicker.sync();
+    };
     const startTimeBox = h('input', {
       type: 'checkbox',
       onchange: () => {
@@ -371,9 +383,9 @@ export class Planner {
           'div',
           { class: 'plan-settings' },
           h('label', { class: 'plan-snap edit', title: 'Snap legs to paths and SAC routes' }, snapBox, 'Follow paths'),
-          h('label', { class: 'plan-snap' }, modeSelect, speedInput, 'km/h'),
+          h('div', { class: 'plan-snap' }, 'Colour', this.colourSelect, colourPicker.button),
+          h('div', { class: 'plan-snap' }, modeSelect, modePicker.button, h('label', { class: 'plan-speed-wrap' }, speedInput, 'km/h')),
           h('label', { class: 'plan-snap', title: 'Evaluate weather at arrival times' }, startTimeBox, 'Start', this.startTimeInput),
-          h('div', { class: 'plan-snap' }, 'Colour', this.colourSelect, this.colourButton),
           h('label', { class: 'plan-snap recorded-only', title: 'Use device heights, not terrain' }, this.recordedHeights, 'Recorded heights'),
         ),
         button('✓ Done', 'Finish adding points (Enter)', () => this.finish(), 'drawing-only plan-done'),
@@ -1644,72 +1656,81 @@ export class Planner {
     window.addEventListener('pointercancel', up);
   }
 
-  /** A menu in place of the colour <select>: each mode tinted with its own colour scale and an icon for what it shows. */
-  private buildColourPicker(): void {
-    this.colourMenu = h('div', { class: 'colour-menu', role: 'menu', hidden: true });
+  /**
+   * A menu shown in place of a <select> (which keeps the state and fires its change as before): each
+   * entry on a wash of its own colours, with an icon. Returns the button and a function that shows
+   * the current choice on it (call it when the value is set from code).
+   */
+  private themedPicker(select: HTMLSelectElement, entries: { value: string; label: string; icon: string; scale: string }[], title: string): { button: HTMLButtonElement; sync: () => void } {
+    select.classList.add('colour-native');
+    const menu = h('div', { class: 'colour-menu', role: 'menu', hidden: true });
     const close = (): boolean => {
-      if (this.colourMenu.hidden) return false;
-      this.colourMenu.hidden = true;
-      this.colourButton.setAttribute('aria-expanded', 'false');
+      if (menu.hidden) return false;
+      menu.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
       return true;
     };
-    this.colourButton = h('button', {
+    const button = h('button', {
       type: 'button',
       class: 'colour-pick',
-      title: 'Colour the route by…',
+      title,
       'aria-haspopup': 'menu',
       'aria-expanded': 'false',
       onclick: (event: Event) => {
         event.stopPropagation();
         if (close()) return;
-        this.colourMenu.replaceChildren(
-          ...COLOUR_MODES.map((mode) => {
-            const option = [...this.colourSelect.options].find((o) => o.value === mode.value);
+        menu.replaceChildren(
+          ...entries.map((entry) => {
+            const option = [...select.options].find((o) => o.value === entry.value);
+            const on = entry.value === select.value;
             const item = h(
               'button',
               {
                 type: 'button',
                 role: 'menuitemradio',
-                class: `colour-item${mode.value === this.colourBy ? ' on' : ''}`,
-                'aria-checked': String(mode.value === this.colourBy),
+                class: `colour-item${on ? ' on' : ''}`,
+                'aria-checked': String(on),
                 disabled: option?.disabled ?? false,
                 title: option?.disabled ? 'Only for a recorded track with times' : '',
                 onclick: () => {
                   close();
-                  this.colourSelect.value = mode.value;
-                  this.colourSelect.dispatchEvent(new Event('change'));
+                  select.value = entry.value;
+                  select.dispatchEvent(new Event('change'));
+                  sync();
                 },
               },
-              h('span', { class: 'colour-icon', 'aria-hidden': 'true' }, mode.icon),
-              h('span', {}, mode.label),
+              h('span', { class: 'colour-icon', 'aria-hidden': 'true' }, entry.icon),
+              h('span', {}, entry.label),
             );
-            item.style.setProperty('--scale', mode.scale);
+            item.style.setProperty('--scale', entry.scale);
             return item;
           }),
         );
-        this.colourMenu.hidden = false;
-        this.colourButton.setAttribute('aria-expanded', 'true');
+        menu.hidden = false;
+        button.setAttribute('aria-expanded', 'true');
         // Fixed, so the scrolling bar does not clip it; above the button when there is no room below.
-        const r = this.colourButton.getBoundingClientRect();
+        const r = button.getBoundingClientRect();
         const below = r.bottom + 4;
-        this.colourMenu.style.left = `${Math.round(Math.max(8, Math.min(r.left, window.innerWidth - this.colourMenu.offsetWidth - 8)))}px`;
-        this.colourMenu.style.top = `${Math.round(below + this.colourMenu.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - this.colourMenu.offsetHeight - 4) : below)}px`;
+        menu.style.left = `${Math.round(Math.max(8, Math.min(r.left, window.innerWidth - menu.offsetWidth - 8)))}px`;
+        menu.style.top = `${Math.round(below + menu.offsetHeight > window.innerHeight - 8 ? Math.max(8, r.top - menu.offsetHeight - 4) : below)}px`;
       },
     });
+    const sync = () => {
+      const entry = entries.find((e) => e.value === select.value) ?? entries[0];
+      button.replaceChildren(h('span', { class: 'colour-icon', 'aria-hidden': 'true' }, entry.icon), h('span', {}, entry.label), h('span', { class: 'colour-caret', 'aria-hidden': 'true' }, '▾'));
+      button.style.setProperty('--scale', entry.scale);
+    };
     document.addEventListener('pointerdown', (event) => {
       const t = event.target as Node;
-      if (!this.colourMenu.hidden && !this.colourMenu.contains(t) && !this.colourButton.contains(t)) close();
+      if (!menu.hidden && !menu.contains(t) && !button.contains(t)) close();
     });
     onEscape(ESC.bubble, close);
-    document.body.append(this.colourMenu);
-    this.syncColourPicker();
+    document.body.append(menu);
+    sync();
+    return { button, sync };
   }
 
-  private syncColourPicker(): void {
-    const mode = COLOUR_MODES.find((m) => m.value === this.colourBy) ?? COLOUR_MODES[0];
-    this.colourButton?.replaceChildren(h('span', { class: 'colour-icon', 'aria-hidden': 'true' }, mode.icon), h('span', {}, mode.label), h('span', { class: 'colour-caret', 'aria-hidden': 'true' }, '▾'));
-    this.colourButton?.style.setProperty('--scale', mode.scale);
-  }
+  private syncColourPicker: () => void = () => {};
 
   private render(): void {
     this.syncColourPicker();

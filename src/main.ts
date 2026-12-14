@@ -496,6 +496,25 @@ map.once('load', async () => {
     onOverlayToggled: (id) => panel.syncOverlay(id),
     onOverlayOpacity: (id) => panel.syncOverlay(id),
     onSnowPatch: (patch) => snow.setState(patch),
+    slfSnowOn: () => Boolean(slfState.snow),
+    onSlfSnow: (on) => {
+      slfState.snow = on ? 'hs' : '';
+      void slf.setSnowMap(slfState.snow || null, on ? slfState.snowDate || undefined : undefined, slfState.snowOpacity);
+      panel.syncSlf();
+      saveState();
+    },
+    bulletinsOn: () => ({ ch: slfState.bulletin, eaws: panel.eawsBox.checked }),
+    onBulletin: (which, on) => {
+      if (which === 'ch') {
+        slfState.bulletin = on;
+        void slf.setBulletin(on, slfState.bulletinOpacity);
+        panel.syncSlf();
+        saveState();
+      } else if (panel.eawsBox.checked !== on) {
+        panel.eawsBox.checked = on;
+        panel.onEaws(on);
+      }
+    },
   });
   snow.onChange = () => {
     panel.syncEstSnow(snow.state, snow.liveSummary, snow.liveBusy);

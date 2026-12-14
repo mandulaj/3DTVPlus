@@ -113,6 +113,18 @@ export const LAYER_ICON_SVG = {
     `<path d="M3.22 8.36A9.5 9.5 0 0 1 8.36 3.22L10.78 9.04A3.2 3.2 0 0 0 9.04 10.78Z" fill="#6366f1"/>` +
     `<path d="M12 0.8l1.6 2.6h-3.2z" fill="currentColor"/>` +
     `</svg>`,
+  // The bulletin: a warning triangle banded in the danger-scale colours, 1 at the foot to 4 at the top.
+  avalancheBulletin:
+    `<svg viewBox="0 0 24 24" aria-hidden="true">` +
+    `<defs><clipPath id="avb-clip"><path d="M12 2.8L22.2 20.6H1.8z"/></clipPath></defs>` +
+    `<g clip-path="url(#avb-clip)">` +
+    `<rect x="0" y="16.2" width="24" height="5" fill="#ccff66"/>` +
+    `<rect x="0" y="11.8" width="24" height="4.4" fill="#ffff00"/>` +
+    `<rect x="0" y="7.4" width="24" height="4.4" fill="#ff9900"/>` +
+    `<rect x="0" y="2" width="24" height="5.4" fill="#ff0000"/>` +
+    `</g>` +
+    `<path d="M12 2.8L22.2 20.6H1.8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-opacity="0.75"/>` +
+    `</svg>`,
   avalancheZone:
     `<svg viewBox="0 0 24 24" aria-hidden="true">` +
     `<path d="M12 3.5L21 19.5H3z" fill="#f59e0b" fill-opacity="0.28" stroke="#d97706" stroke-width="1.8" stroke-linejoin="round"/>` +
@@ -412,6 +424,7 @@ const BASE_GLYPH_BY_ICON: Record<LayerIconKey, string> = {
   permafrost: '❄',
   slope: '◢',
   aspect: '🧭',
+  avalancheBulletin: '⚠',
   avalancheZone: '⚠',
   avalancheEvent: '⚠',
   forest: '🌲',

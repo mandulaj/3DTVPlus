@@ -17,6 +17,12 @@ export interface QuickLayersHooks {
   onOverlayToggled: (id: string) => void;
   onOverlayOpacity: (id: string) => void;
   onSnowPatch: (patch: Partial<EstimatedSnowState>) => void;
+  /** The SLF measured snow-depth map (Switzerland): whether it is on, and switching it. */
+  slfSnowOn: () => boolean;
+  onSlfSnow: (on: boolean) => void;
+  /** Avalanche bulletins: Switzerland (SLF) and Austria / Italy (EAWS). */
+  bulletinsOn: () => { ch: boolean; eaws: boolean };
+  onBulletin: (which: 'ch' | 'eaws', on: boolean) => void;
 }
 
 export class QuickLayersControl {
@@ -28,6 +34,10 @@ export class QuickLayersControl {
   private baseModeBtns = new Map<AutoBaseMode | 'relief', HTMLButtonElement>();
 
   private slopeBtn!: HTMLButtonElement;
+  private slfSnowBox!: HTMLInputElement;
+  private bulletinBtn!: HTMLButtonElement;
+  private bulletinChBox!: HTMLInputElement;
+  private bulletinEawsBox!: HTMLInputElement;
   private aspectBtn!: HTMLButtonElement;
   private contoursBtn!: HTMLButtonElement;
   private snowBtn!: HTMLButtonElement;
@@ -65,6 +75,7 @@ export class QuickLayersControl {
     this.buildAspectTool();
     this.buildContoursTool();
     this.buildSnowTool();
+    this.buildBulletinTool();
 
     map.addControl({ onAdd: () => this.group, onRemove: () => this.group.remove() }, 'top-right');
 
@@ -161,10 +172,10 @@ export class QuickLayersControl {
   private buildBaseTool(): void {
     this.baseResolvedLabel = h('div', { class: 'muted ql-base-resolved' }, '');
     const modes: { id: AutoBaseMode | 'relief'; label: string; icon: keyof typeof LAYER_ICON_SVG; title: string }[] = [
-      { id: 'topo', label: 'Topo Auto', icon: 'baseTopo', title: 'Best regional topographic map automatically' },
-      { id: 'winter', label: 'Winter Auto', icon: 'baseWinter', title: 'Best winter map (swisstopo winter / Mapy winter / topo)' },
-      { id: 'aerial', label: 'Aerial Auto', icon: 'baseAerial', title: 'Best regional aerial imagery (10–30 cm / Esri)' },
-      { id: 'relief', label: 'Relief', icon: 'baseRelief', title: 'Pure 3D elevation relief with no raster base map' },
+      { id: 'topo', label: 'Topo', icon: 'baseTopo', title: 'Topo Auto: the best regional topographic map' },
+      { id: 'winter', label: 'Winter', icon: 'baseWinter', title: 'Winter Auto: the best winter map (swisstopo winter / Mapy winter / topo)' },
+      { id: 'aerial', label: 'Aerial', icon: 'baseAerial', title: 'Aerial Auto: the best regional aerial imagery (10–30 cm / Esri)' },
+      { id: 'relief', label: 'Relief', icon: 'baseRelief', title: 'Just the 3D relief, no base map' },
     ];
     const grid = h(
       'div',
@@ -176,7 +187,7 @@ export class QuickLayersControl {
           'button',
           {
             type: 'button',
-            class: 'ql-base-opt',
+            class: `ql-base-opt ql-base-${m.id}`,
             title: m.title,
             onclick: (e: Event) => {
               e.stopPropagation();
@@ -185,7 +196,8 @@ export class QuickLayersControl {
             },
           },
           icon,
-          h('span', {}, m.label),
+          h('span', { class: 'ql-base-name' }, m.label),
+          m.id === 'relief' ? null : h('small', {}, 'auto'),
         );
         this.baseModeBtns.set(m.id, b);
         return b;
@@ -352,7 +364,9 @@ export class QuickLayersControl {
     }, 'Snow intensity');
     this.snowOpacitySlider.classList.add('wide');
 
-    const { btn } = this.makeTool(
+    this.slfSnowBox = h('input', { type: 'checkbox', onchange: () => this.hooks.onSlfSnow(this.slfSnowBox.checked) });
+
+    const { btn, wrap } = this.makeTool(
       LAYER_ICON_SVG.estSnow,
       'Estimated snow (hover: controls)',
       'Estimated snow',
@@ -370,9 +384,53 @@ export class QuickLayersControl {
         this.snowLineSlider,
         h('div', { class: 'ql-row' }, h('span', {}, 'Intensity'), h('span', { class: 'muted' }, '')),
         this.snowOpacitySlider,
+        h('label', { class: 'ql-check', title: 'Measured snow depth from SLF (Switzerland)' }, this.slfSnowBox, h('span', {}, 'SLF snow map (CH)')),
       ],
     );
     this.snowBtn = btn;
+    // The panel can switch the SLF map too: read its state whenever the settings show.
+    wrap.addEventListener('pointerenter', () => (this.slfSnowBox.checked = this.hooks.slfSnowOn()));
+    wrap.addEventListener('pointerdown', () => (this.slfSnowBox.checked = this.hooks.slfSnowOn()));
+  }
+
+  private buildBulletinTool(): void {
+    const changed = (which: 'ch' | 'eaws', box: HTMLInputElement) => {
+      this.hooks.onBulletin(which, box.checked);
+      this.sync();
+    };
+    this.bulletinChBox = h('input', { type: 'checkbox', onchange: () => changed('ch', this.bulletinChBox) });
+    this.bulletinEawsBox = h('input', { type: 'checkbox', onchange: () => changed('eaws', this.bulletinEawsBox) });
+    const scale = h(
+      'div',
+      { class: 'ql-danger-scale' },
+      ...['#ccff66', '#ffff00', '#ff9900', '#ff0000', '#1a1a1a'].map((colour, i) => {
+        const chip = h('span', { title: ['Low', 'Moderate', 'Considerable', 'High', 'Very high'][i] }, String(i + 1));
+        chip.style.background = colour;
+        if (i === 4) chip.style.color = '#fff';
+        return chip;
+      }),
+    );
+    const { btn, wrap } = this.makeTool(
+      LAYER_ICON_SVG.avalancheBulletin,
+      'Avalanche bulletin',
+      'Avalanche bulletin',
+      () => this.bulletinChBox.checked || this.bulletinEawsBox.checked,
+      () => {
+        const on = !(this.hooks.bulletinsOn().ch || this.hooks.bulletinsOn().eaws);
+        this.hooks.onBulletin('ch', on);
+        this.hooks.onBulletin('eaws', on);
+        this.sync();
+      },
+      [
+        h('div', { class: 'ql-head' }, h('strong', {}, 'Avalanche bulletin')),
+        scale,
+        h('label', { class: 'ql-check' }, this.bulletinChBox, h('span', {}, 'Switzerland (SLF)')),
+        h('label', { class: 'ql-check ql-check-plain' }, this.bulletinEawsBox, h('span', {}, 'Austria / Italy (EAWS)')),
+      ],
+    );
+    this.bulletinBtn = btn;
+    wrap.addEventListener('pointerenter', () => this.sync());
+    wrap.addEventListener('pointerdown', () => this.sync());
   }
 
   /** Opacity picked while the overlay was off, used when it is switched on. */
@@ -399,6 +457,13 @@ export class QuickLayersControl {
 
   /** Sync button states and flyout sliders from LayerManager & SnowController. */
   sync(): void {
+    if (this.slfSnowBox) this.slfSnowBox.checked = this.hooks.slfSnowOn();
+    if (this.bulletinBtn) {
+      const b = this.hooks.bulletinsOn();
+      this.bulletinChBox.checked = b.ch;
+      this.bulletinEawsBox.checked = b.eaws;
+      this.setActive(this.bulletinBtn, b.ch || b.eaws);
+    }
     // Base map button
     const autoMode = this.layers.autoBaseMode;
     const baseId = this.layers.baseId;

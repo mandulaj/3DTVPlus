@@ -2349,32 +2349,86 @@ body.planner-open #sunbar.active ~ #status {
 .ql-base-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px;
+  gap: 6px;
+}
+/* Each base map a small tile in its own colours: meadow topo, icy winter, forest aerial, stone relief. */
+/* Inside the MapLibre button group: undo its fixed square button size. */
+.quick-layers-ctrl .ql-base-opt {
+  display: flex !important;
+  width: auto !important;
+  height: auto !important;
+  color: var(--tile-fg, #1c2330) !important;
 }
 .ql-base-opt {
-  display: inline-flex;
+  position: relative;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 4px 6px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: transparent;
-  color: var(--fg);
-  font-size: 11px;
-  font-weight: 500;
+  justify-content: center;
+  gap: 1px;
+  min-height: 58px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--tile);
+  color: var(--tile-fg, #1c2330);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.15;
   cursor: pointer;
-  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1);
+  transition: transform 0.1s, box-shadow 0.12s;
 }
-.ql-base-opt:hover {
-  border-color: var(--accent);
+.ql-base-opt .layer-icon {
+  width: 22px;
+  height: 22px;
+  color: currentColor;
+}
+.ql-base-opt .layer-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.ql-base-opt small {
+  font-size: 10.5px;
+  font-weight: 500;
+  opacity: 0.7;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.ql-base-topo {
+  --tile: linear-gradient(145deg, #f3f7e4, #cfe3ae);
+}
+.ql-base-winter {
+  --tile: linear-gradient(145deg, #f4fbff, #c4e2f6);
+  --tile-fg: #0b3a5b;
+}
+.ql-base-aerial {
+  --tile: linear-gradient(145deg, #5b7f45, #2f4d2c);
+  --tile-fg: #f5f9ef;
+}
+.ql-base-relief {
+  --tile: linear-gradient(145deg, #eceef2, #b9bfc9);
+  --tile-fg: #2b303a;
+}
+@media (hover: hover) {
+  .ql-base-opt:hover {
+    transform: translateY(-1px);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15), 0 2px 6px rgba(0, 0, 0, 0.2);
+  }
 }
 .ql-base-opt.on {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 600;
+  box-shadow: inset 0 0 0 2.5px var(--accent), 0 0 0 1px var(--accent);
 }
-.ql-base-opt.on .layer-icon {
+.ql-base-opt.on::after {
+  content: '✓';
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 800;
+}
+.ql-base-aerial.on::after {
   color: #fff;
 }
 .ql-base-resolved {
@@ -2547,7 +2601,6 @@ body.phone .meteogram-legend,
 body.phone .ql-swatch,
 body.phone .ql-base-resolved,
 body.phone .ql-label,
-body.phone .ql-base-opt,
 body.phone .section > summary::after,
 body.phone .route-options-toggle,
 body.phone .route-filter-toggle,
@@ -2926,12 +2979,12 @@ body:not(.coarse) .plan-whole {
 .phone-ctrl button {
   color: var(--fg);
 }
-/* A tool that is on: tinted with an accent ring, so its own colours stay readable. */
+/* A tool that is on: tinted, with an accent bar on its left edge, so its own colours stay readable
+   and the column's corners and separators stay as they are. */
 .quick-layers-ctrl .quick-layer-btn.on {
-  background-image: linear-gradient(color-mix(in srgb, var(--accent) 24%, transparent), color-mix(in srgb, var(--accent) 24%, transparent));
+  background-image: linear-gradient(color-mix(in srgb, var(--accent) 30%, transparent), color-mix(in srgb, var(--accent) 30%, transparent));
   background-color: var(--bg) !important;
-  box-shadow: inset 0 0 0 2px var(--accent);
-  border-radius: 8px !important;
+  box-shadow: inset 3px 0 0 var(--accent);
   color: var(--fg) !important;
 }
 .quick-layer-btn.on svg {
@@ -3002,4 +3055,36 @@ body:not(.coarse) .plan-whole {
 .plan-selecting {
   box-shadow: inset 0 0 0 2px var(--accent);
   border-radius: 6px;
+}
+
+/* A switch inside a quick tool's settings (e.g. the SLF snow map under estimated snow). */
+.ql-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+/* Two switches in a row share one divider. */
+.ql-check-plain {
+  margin-top: 0;
+  padding-top: 2px;
+  border-top: 0;
+}
+/* The five danger levels in the bulletin's own colours. */
+.ql-danger-scale {
+  display: flex;
+  gap: 3px;
+}
+.ql-danger-scale span {
+  flex: 1;
+  padding: 2px 0;
+  border-radius: 4px;
+  color: #111;
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
 }

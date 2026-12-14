@@ -657,7 +657,7 @@ body.weather-on #toast {
   color: #e6edf5;
   font-size: 12px;
   line-height: 1.35;
-  pointer-events: none;
+  cursor: pointer; /* a tap dismisses the notes (status.ts) */
   z-index: 4;
 }
 #status .working::before {
@@ -2841,13 +2841,23 @@ body.phone.planner-open #sunbar.active ~ .cloud-slice-card {
   bottom: calc(var(--sheet-peek) + 38px + var(--sunbar-height, 44px));
 }
 
-/* Planner on a phone: ✕, ⋯ and Done stay at the right end of the sideways-scrolling bar. */
+/* Planner on a phone: one slim row that scrolls sideways; nothing in it shrinks (Edit and Save keep
+   their full width), and ✕, ⋯ and Done stay at its right end. */
+body.phone .plan-bar > *,
+body.phone .plan-settings > * {
+  flex: none;
+}
+body.phone .plan-bar > .plan-name {
+  flex: 0 0 150px;
+}
+body.phone .plan-settings {
+  display: contents;
+}
 body.phone .plan-bar .plan-done,
 body.phone .plan-bar .plan-menu-btn,
 body.phone .plan-bar .plan-close {
   position: sticky;
   z-index: 1;
-  flex: none;
   background: var(--bg);
 }
 body.phone .plan-bar .plan-close {
@@ -2859,15 +2869,24 @@ body.phone .plan-bar .plan-menu-btn {
   order: 98;
   right: 46px;
   width: 40px;
+  box-shadow: -8px 0 8px -4px var(--bg);
 }
 body.phone .plan-bar .plan-done {
   order: 97;
   right: 92px;
   background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
   box-shadow: -8px 0 8px -4px var(--bg);
 }
-body.phone .plan-bar .plan-menu-btn {
-  box-shadow: -8px 0 8px -4px var(--bg);
+/* While planning on a phone the terrain tools step aside: the planner needs the height. */
+body.phone.planner-open:not(.planner-covered) .quick-layers-ctrl {
+  display: none;
+}
+body.phone .plan-bar > .plan-done {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
 }
 .plan-body {
   position: relative;
@@ -3145,4 +3164,9 @@ body:not(.coarse) .plan-whole {
   margin-top: 0;
   padding-top: 2px;
   border-top: 0;
+}
+
+/* On a wide screen the settings group is invisible: its labels sit in the bar as before. */
+.plan-settings {
+  display: contents;
 }

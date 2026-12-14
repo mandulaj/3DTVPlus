@@ -10,7 +10,21 @@ interface Entry {
 }
 
 const entries = new Map<string, Entry>();
+/** Notes tapped away: each stays hidden until its text changes or it is cleared and comes back. */
+const dismissed = new Map<string, string>();
 let element: HTMLElement | null = null;
+
+/** A tap or click on the line hides the standing notes in it (work in progress stays). */
+function dismiss(): void {
+  let changed = false;
+  for (const [key, entry] of entries) {
+    if (entry.busy) continue;
+    dismissed.set(key, entry.text);
+    entries.delete(key);
+    changed = true;
+  }
+  if (changed) render();
+}
 /** Work shorter than this is not announced: it would only flicker. */
 const BUSY_DELAY = 400;
 
@@ -21,6 +35,8 @@ function render(): void {
     element.id = 'status';
     element.setAttribute('role', 'status');
     element.setAttribute('aria-live', 'polite');
+    element.title = 'Tap to dismiss';
+    element.addEventListener('click', dismiss);
     document.body.append(element);
   }
   const shown = [...entries.values()].filter((entry) => entry.shown);
@@ -41,6 +57,7 @@ function render(): void {
 function set(key: string, text: string | null, busy: boolean): void {
   const old = entries.get(key);
   if (!text) {
+    dismissed.delete(key);
     if (!old) return;
     clearTimeout(old.timer);
     entries.delete(key);
@@ -48,6 +65,8 @@ function set(key: string, text: string | null, busy: boolean): void {
     return;
   }
   if (old && old.text === text && old.busy === busy) return;
+  if (!busy && dismissed.get(key) === text) return; // tapped away: not again until it changes
+  dismissed.delete(key);
   clearTimeout(old?.timer);
   const entry: Entry = { text, busy, shown: old?.shown ?? !busy };
   entries.set(key, entry);
@@ -75,4 +94,6 @@ export const status = {
   },
   /** What is shown right now (for tests). */
   lines: (): string[] => [...entries.values()].filter((entry) => entry.shown).map((entry) => entry.text),
+  /** Hides the standing notes, as a tap on the line does. */
+  dismiss,
 };

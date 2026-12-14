@@ -479,6 +479,11 @@ map.once('load', async () => {
   tracks.onEdit = (id, name, coords) => planner.load(name, coords, id);
   routePreview.open = (name, line, asked) => planner.showRoute(name, line, asked);
   planner.onViewedLineClick = () => slf.popup.remove();
+  // The activity for time estimates follows the theme buttons: ski touring, or hiking for hiking and mountaineering.
+  panel.onThemesChange = (themes) => {
+    if (themes.includes('ski')) planner.setActivity('skitouring');
+    else if (themes.includes('hiking') || themes.includes('mountaineering')) planner.setActivity('hiking');
+  };
   routePreview.popup = () => (slf.popup.isOpen() ? slf.popup.getElement() ?? null : null);
   routePreview.refuse = (message) => toast(message, 'info');
   onEscape(ESC.popup, () => {

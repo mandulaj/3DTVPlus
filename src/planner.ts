@@ -261,6 +261,14 @@ export class Planner {
       },
     });
     for (const [id, mode] of Object.entries(MODES)) modeSelect.append(h('option', { value: id, selected: id === this.mode }, mode.name));
+    this.setActivity = (mode) => {
+      if (mode === this.mode) return;
+      this.mode = mode;
+      modeSelect.value = mode;
+      speedInput.value = String(this.speeds[mode]);
+      modePicker.sync();
+      if (this.opened) this.render();
+    };
     const modePicker = this.themedPicker(
       modeSelect,
       Object.entries(MODES).map(([value, mode]) => ({ value, label: mode.name, ...MODE_LOOKS[value as Mode] })),
@@ -444,6 +452,7 @@ export class Planner {
     });
     // Pointer events cover mouse, pen and touch alike.
     this.chart.addEventListener('pointerdown', (event) => {
+      this.onViewedLineClick(); // working with the profile: a route bubble still open goes away
       if (this.trackPinch(event)) return; // second finger: zooming, not selecting
       this.onChartDown(event);
       this.onChartPan(event);
@@ -776,8 +785,10 @@ export class Planner {
     void this.suggestName();
   }
 
-  /** Set by the app: a click on the track being viewed (it only dismisses the map bubble). */
+  /** Set by the app: a click on the track being viewed or on its profile (it only dismisses the map bubble). */
   onViewedLineClick: () => void = () => {};
+  /** Switches the activity for the time estimate (the app follows the theme buttons with it). */
+  setActivity: (mode: Mode) => void = () => {};
 
   private onClick(event: maplibregl.MapMouseEvent): void {
     if (this.opened && this.readonly && this.map.getLayer(LINE)) {

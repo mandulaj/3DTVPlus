@@ -173,6 +173,9 @@ export class Panel {
   private filterItems: FilterItem[] = [];
   private searchQuery = '';
   private activeThemes = new Set<MenuTheme>();
+  private lastThemesKey = '';
+  /** The theme buttons pressed changed (by hand or by a preset). */
+  onThemesChange: (themes: MenuTheme[]) => void = () => {};
   private showAllRegions = false;
   private savedOpenState: Map<string, boolean> | null = null;
   private regionStatusEl = h('span', { class: 'muted region-count' });
@@ -544,6 +547,11 @@ export class Panel {
   }
 
   private applyFilters(): void {
+    const themesKey = [...this.activeThemes].sort().join(',');
+    if (themesKey !== this.lastThemesKey) {
+      this.lastThemesKey = themesKey;
+      this.onThemesChange([...this.activeThemes]);
+    }
     const query = this.searchQuery.trim();
     const isSearching = query.length > 0;
     const hasThemes = this.activeThemes.size > 0;

@@ -36,6 +36,11 @@ const AUTO_BASES: { id: AutoBaseMode; name: string }[] = [
 ];
 import { KEYS, readJson, writeJson } from '../util/store';
 import { isPhone, onViewportModeChange } from './viewportMode';
+import { registerSheet, sheetClosed, sheetOpened } from './sheetHost';
+
+/** The phone sheet's bar, folded (px). */
+const PEEK = 56;
+type Snap = 'half' | 'full';
 
 export interface SlfState {
   snow: SnowProduct | '';
@@ -345,7 +350,15 @@ export class Panel {
   }
 
   private build(): void {
-    const toggle = h('button', { class: 'panel-toggle', title: 'Show / hide layers', onclick: () => { this.root.classList.toggle('collapsed'); this.storeLayout(); } }, '☰');
+    const toggle = h('button', { class: 'panel-toggle', title: 'Show / hide layers', onclick: () => this.setCollapsed(!this.root.classList.contains('collapsed')) }, '☰');
+    // On a phone the panel is a sheet from the bottom; this bar folds and unfolds it.
+    const handle = h(
+      'div',
+      { class: 'sheet-handle', role: 'button', tabindex: '0', 'aria-label': 'Layers: tap to open or fold, drag to resize' },
+      h('i', { class: 'sheet-grabber', 'aria-hidden': 'true' }),
+      h('span', { class: 'sheet-burger', 'aria-hidden': 'true' }, '☰'),
+      this.sheetTitle,
+    );
     const body = h(
       'div',
       { class: 'panel-body' },
@@ -373,7 +386,8 @@ export class Panel {
     this.legendBox.hidden = true;
     const footer = h('div', { class: 'panel-footer' }, this.tracksContainer, this.legendBox);
     const card = h('div', { class: 'panel-card' }, body, footer);
-    this.root.append(toggle, card);
+    this.root.append(toggle, handle, card);
+    this.enableSheet(handle, body);
     // Each section's header shows how many things are switched on inside it.
     body.addEventListener('change', () => window.setTimeout(() => { this.countActive(); this.applyFilters(); }, 0));
     body.addEventListener('click', () => window.setTimeout(() => this.countActive(), 0));
@@ -391,12 +405,13 @@ export class Panel {
     // On a phone the map comes first: the layer panel opens on demand.
     // (On a wide screen it stays the way it was left.)
     if (isPhone() || Panel.storedLayout().collapsed) this.root.classList.add('collapsed');
-    // Turned or resized across the phone width: the phone starts closed, a wide screen as it was left.
+    else sheetOpened('panel');
+    // Turned or resized across the phone width: the phone starts folded, a wide screen as it was left.
     let phone = isPhone();
     onViewportModeChange(() => {
       if (phone === isPhone()) return;
       phone = isPhone();
-      this.root.classList.toggle('collapsed', phone || Boolean(Panel.storedLayout().collapsed));
+      this.setCollapsed(phone || Boolean(Panel.storedLayout().collapsed), false);
     });
   }
 
@@ -828,13 +843,79 @@ export class Panel {
 
   private openState: Record<string, boolean> = Panel.storedLayout().open ?? {};
 
-  private static storedLayout(): { open?: Record<string, boolean>; collapsed?: boolean } {
-    const stored = readJson<{ open?: Record<string, boolean>; collapsed?: boolean }>(KEYS.panel, {});
+  private static storedLayout(): { open?: Record<string, boolean>; collapsed?: boolean; snap?: Snap } {
+    const stored = readJson<{ open?: Record<string, boolean>; collapsed?: boolean; snap?: Snap }>(KEYS.panel, {});
     return typeof stored === 'object' ? stored : {};
   }
 
   private storeLayout(): void {
-    writeJson(KEYS.panel, { open: this.openState, collapsed: this.root.classList.contains('collapsed') }); // else kept for this visit
+    // A phone's folded sheet is not the wide screen's closed panel: there only the sheet height is kept.
+    const collapsed = isPhone() ? Panel.storedLayout().collapsed : this.root.classList.contains('collapsed');
+    writeJson(KEYS.panel, { open: this.openState, collapsed, snap: this.snap }); // else kept for this visit
+  }
+
+  private sheetTitle = h('span', { class: 'sheet-title' }, 'Layers');
+  private snap: Snap = Panel.storedLayout().snap === 'full' ? 'full' : 'half';
+
+  private setCollapsed(collapsed: boolean, store = true): void {
+    this.root.classList.toggle('collapsed', collapsed);
+    this.root.dataset.snap = this.snap;
+    if (store) this.storeLayout();
+    if (collapsed) sheetClosed('panel');
+    else sheetOpened('panel');
+  }
+
+  /** The phone sheet: tap the bar to fold or unfold, drag it to a height (folded, half, nearly full). */
+  private enableSheet(handle: HTMLElement, body: HTMLElement): void {
+    registerSheet('panel', { close: () => this.setCollapsed(true) });
+    this.root.dataset.snap = this.snap;
+    body.style.overscrollBehavior = 'contain';
+    const publish = () => document.documentElement.style.setProperty('--sheet-height', `${isPhone() ? this.root.offsetHeight : 0}px`);
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(publish).observe(this.root);
+    onViewportModeChange(publish);
+    publish();
+
+    let drag: { id: number; y: number; height: number; moved: boolean } | null = null;
+    handle.addEventListener('pointerdown', (event) => {
+      if (!isPhone() || event.button > 0) return;
+      drag = { id: event.pointerId, y: event.clientY, height: this.root.offsetHeight, moved: false };
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const dy = event.clientY - drag.y;
+      if (!drag.moved && Math.abs(dy) < 6) return;
+      drag.moved = true;
+      this.root.classList.add('dragging');
+      this.root.classList.remove('collapsed');
+      const most = window.innerHeight * 0.9;
+      this.root.style.height = `${Math.round(Math.min(most, Math.max(PEEK, drag.height - dy)))}px`;
+    });
+    const end = (event: PointerEvent) => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const { moved } = drag;
+      drag = null;
+      this.root.classList.remove('dragging');
+      if (!moved) {
+        if (event.type === 'pointerup') this.setCollapsed(!this.root.classList.contains('collapsed'));
+        return;
+      }
+      // The nearest of the three heights.
+      const height = this.root.offsetHeight;
+      this.root.style.height = '';
+      const vh = window.innerHeight;
+      const stops: [Snap | 'peek', number][] = [['peek', PEEK], ['half', vh * 0.45], ['full', vh * 0.9]];
+      const [nearest] = stops.reduce((best, stop) => (Math.abs(stop[1] - height) < Math.abs(best[1] - height) ? stop : best));
+      if (nearest !== 'peek') this.snap = nearest;
+      this.setCollapsed(nearest === 'peek');
+    };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      this.setCollapsed(!this.root.classList.contains('collapsed'));
+    });
   }
 
   private topic(id: string, title: string, open: boolean, ...children: (Node | null)[]): HTMLDetailsElement {
@@ -939,9 +1020,11 @@ export class Panel {
 
   /** How many switches are on in each section, shown beside its title, plus tri-state parent toggle sync. */
   countActive(): void {
+    let total = 0;
     for (const [id, made] of this.sections) {
       const { allBoxes, checkedBoxes, activeSegments, activeSelects } = this.sectionControls(made);
       const on = checkedBoxes.length + activeSegments.length + activeSelects.length;
+      if (made.parentElement?.classList.contains('panel-body')) total += on;
       if (on > 0) this.mutedMemory.delete(id);
       const mem = this.mutedMemory.get(id);
       const memCount = mem ? mem.boxes.length + mem.customIds.length + mem.segments.length + mem.selects.length : 0;
@@ -973,6 +1056,7 @@ export class Panel {
               : 'No active layers in this section';
       }
     }
+    this.sheetTitle.textContent = total ? `Layers · ${total} on` : 'Layers';
   }
 
   private buildRoutes(): HTMLElement {

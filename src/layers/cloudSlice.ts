@@ -6,6 +6,7 @@ import * as maplibregl from 'maplibre-gl';
 import { SLOT } from '../map';
 import { groundBounds } from '../viewport';
 import { h, info, slider } from '../ui/dom';
+import { registerSheet, sheetClosed, sheetOpened } from '../ui/sheetHost';
 import { sampleCloudVolume, type Cloud3DVolume, type CloudSliceSpec } from './cloud3d';
 import { metresBetween } from '../geo';
 
@@ -181,6 +182,7 @@ export class CloudSliceController {
       this.readoutEl,
     );
     document.body.append(this.card);
+    registerSheet('cloud-slice', { close: () => this.close() });
 
     this.bindCanvasHover();
   }
@@ -192,6 +194,7 @@ export class CloudSliceController {
   open(): void {
     this.active = true;
     this.card.hidden = false;
+    sheetOpened('cloud-slice');
     this.alignToView();
   }
 
@@ -199,6 +202,7 @@ export class CloudSliceController {
     if (!this.active) return;
     this.active = false;
     this.card.hidden = true;
+    sheetClosed('cloud-slice');
     this.removeMapOverlays();
     this.opts.setSlice(null);
     this.opts.onClose?.();
@@ -503,7 +507,8 @@ export class CloudSliceController {
     const padR = 10;
     const padT = 10;
     const padB = 20;
-    this.canvas.addEventListener('pointermove', (e) => {
+    // A finger reads where it touches and the reading stays after it lifts.
+    const read = (e: PointerEvent) => {
       const rect = this.canvas.getBoundingClientRect();
       const plotW = rect.width - padL - padR;
       const plotH = rect.height - padT - padB;
@@ -527,9 +532,12 @@ export class CloudSliceController {
         this.hoverMarker.setLngLat([lng, lat]);
       }
       this.renderAll();
-    });
+    };
+    this.canvas.addEventListener('pointerdown', read);
+    this.canvas.addEventListener('pointermove', read);
 
-    this.canvas.addEventListener('pointerleave', () => {
+    this.canvas.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'touch') return;
       this.hoverFrac = null;
       this.hoverAltM = null;
       this.hoverMarker?.remove();

@@ -81,7 +81,7 @@ input {
   min-height: 0;
   padding: 4px 0;
 }
-#panel.collapsed > :not(.panel-toggle) {
+#panel.collapsed > :not(.panel-toggle):not(.sheet-handle) {
   display: none;
 }
 .panel-footer {
@@ -2694,5 +2694,235 @@ body.phone .base-auto-status {
   .snow-sim-extra input[type='range'],
   .quick-layer-flyout input[type='range'] {
     height: 26px;
+  }
+}
+
+/* ── Phones: the layer panel is a sheet from the bottom (panel.ts enableSheet) ── */
+.sheet-handle {
+  display: none;
+}
+body.phone {
+  /* The folded sheet's bar: the other bottom widgets stand on it. */
+  --sheet-peek: calc(56px + env(safe-area-inset-bottom));
+}
+body.phone #panel,
+body.phone.planner-open #panel {
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  height: var(--sheet-peek);
+  gap: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  box-sizing: border-box;
+  z-index: 34; /* over the cards: unfolding it closes them anyway */
+  pointer-events: auto;
+  background: var(--bg);
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -2px 14px rgba(0, 0, 0, 0.3);
+  transition: height 0.2s ease;
+}
+body.phone #panel:not(.collapsed)[data-snap='half'] {
+  height: 45vh;
+  height: 45dvh;
+}
+body.phone #panel:not(.collapsed)[data-snap='full'] {
+  height: 90vh;
+  height: 90dvh;
+}
+body.phone #panel.dragging {
+  transition: none;
+}
+body.phone #panel > .panel-toggle {
+  display: none;
+}
+body.phone #panel > .sheet-handle {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 4px 18px 0;
+  box-sizing: border-box;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sheet-grabber {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 38px;
+  height: 4px;
+  margin-left: -19px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--fg) 30%, transparent);
+}
+.sheet-burger {
+  font-size: 20px;
+  font-weight: 400;
+}
+body.phone .panel-card {
+  flex: 1 1 auto;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  border-top: 1px solid var(--line);
+}
+body.phone .panel-body {
+  overscroll-behavior: contain;
+}
+
+/* Everything else along the bottom stands on the folded sheet; on a phone one card shows at a time. */
+body.phone .maplibregl-ctrl-bottom-left,
+body.phone .maplibregl-ctrl-bottom-right {
+  bottom: var(--sheet-peek);
+  padding-bottom: 0;
+}
+body.phone #sunbar,
+body.phone #planner,
+body.phone .cloud-slice-card {
+  margin-bottom: 0;
+}
+body.phone #sunbar {
+  bottom: calc(var(--sheet-peek) + 8px);
+}
+/* (open, it spans the width: above the scale) */
+body.phone #sunbar.active {
+  bottom: calc(var(--sheet-peek) + 30px);
+}
+body.phone.planner-open:not(.planner-covered) #sunbar {
+  bottom: calc(var(--sheet-peek) + var(--planner-height, 230px) + 10px);
+}
+body.phone #planner {
+  bottom: calc(var(--sheet-peek) + 4px);
+}
+body.phone #planner.covered {
+  display: none;
+}
+body.phone .mapy-logo,
+body.phone.planner-open .mapy-logo {
+  bottom: calc(var(--sheet-peek) + 26px);
+}
+body.phone #status,
+body.phone.planner-open #status {
+  bottom: calc(var(--sheet-peek) + 34px);
+}
+body.phone #sunbar.active ~ #status,
+body.phone.planner-open #sunbar.active ~ #status {
+  bottom: calc(var(--sheet-peek) + 38px + var(--sunbar-height, 44px));
+}
+body.phone .weather-card,
+body.phone.planner-open .weather-card {
+  bottom: var(--sheet-peek);
+  max-height: calc(100vh - var(--sheet-peek) - 64px);
+  max-height: min(75dvh, calc(100dvh - var(--sheet-peek) - 64px));
+  padding-bottom: 0;
+}
+body.phone .section-card {
+  bottom: calc(var(--sheet-peek) + 6px);
+  height: min(62dvh, calc(100dvh - var(--sheet-peek) - 70px));
+}
+body.phone .section-card.compact {
+  height: auto;
+}
+body.phone .cloud-slice-card,
+body.phone.planner-open .cloud-slice-card {
+  bottom: calc(var(--sheet-peek) + 8px);
+}
+body.phone #sunbar.active ~ .cloud-slice-card,
+body.phone.planner-open #sunbar.active ~ .cloud-slice-card {
+  bottom: calc(var(--sheet-peek) + 38px + var(--sunbar-height, 44px));
+}
+
+/* Planner on a phone: ✕, ⋯ and Done stay at the right end of the sideways-scrolling bar. */
+body.phone .plan-bar .plan-done,
+body.phone .plan-bar .plan-menu-btn,
+body.phone .plan-bar .plan-close {
+  position: sticky;
+  z-index: 1;
+  flex: none;
+  background: var(--bg);
+}
+body.phone .plan-bar .plan-close {
+  order: 99;
+  right: 0;
+  width: 40px;
+}
+body.phone .plan-bar .plan-menu-btn {
+  order: 98;
+  right: 46px;
+  width: 40px;
+}
+body.phone .plan-bar .plan-done {
+  order: 97;
+  right: 92px;
+  background: var(--accent);
+  box-shadow: -8px 0 8px -4px var(--bg);
+}
+body.phone .plan-bar .plan-menu-btn {
+  box-shadow: -8px 0 8px -4px var(--bg);
+}
+.plan-body {
+  position: relative;
+}
+.plan-whole {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 2;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.plan-whole[hidden],
+body:not(.coarse) .plan-whole {
+  display: none;
+}
+
+/* Section plate on a phone: a link out. */
+.section-card-open {
+  display: inline-block;
+  margin-bottom: 8px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+/* Charts read by finger: dragging along them reads, it does not scroll the page
+   (the meteogram still lets the card scroll up and down). */
+.meteogram-canvas {
+  touch-action: pan-y;
+}
+.cloud-slice-canvas {
+  touch-action: none;
+}
+
+@media (pointer: coarse) {
+  /* A thumb big enough for a finger on the time of day. */
+  .time-slider::-webkit-slider-thumb {
+    width: 28px;
+    height: 28px;
+    margin-top: -11px;
+  }
+  .time-slider::-moz-range-thumb {
+    width: 24px;
+    height: 24px;
+  }
+  .daylight,
+  .sun-marks {
+    left: 14px;
+    right: 14px;
   }
 }

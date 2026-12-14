@@ -11,6 +11,8 @@ import { ESC, RANK, offer, onEscape } from '../clickRouter';
 import { interaction } from '../interaction';
 import { SLOT } from '../map';
 import { h, info, slider } from '../ui/dom';
+import { registerSheet, sheetClosed, sheetOpened } from '../ui/sheetHost';
+import { isPhone } from '../ui/viewportMode';
 import { status } from '../ui/status';
 import { elevations } from '../elevation';
 import { joinLines, linesOf } from '../trackStats';
@@ -123,6 +125,7 @@ export class GeoProfiles {
       this.close();
       return true;
     });
+    registerSheet('section', { close: () => this.close() });
   }
 
   async setEnabled(on: boolean): Promise<void> {
@@ -211,12 +214,21 @@ export class GeoProfiles {
     this.curtain.hide();
     const all = (await this.loading?.catch(() => [])) ?? [];
     (this.map.getSource(MARKED) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: all.filter((f) => (f.properties as unknown as Profile).id === profile.id) });
-    const body = profile.pdf
-      ? // The plate is a PDF, shown by the browser's own viewer (zoom and pan inside it). Its first page is a
-        // cover sheet with the section's details; the drawing is on the second.
-        h('iframe', { class: 'section-card-plate', src: `${profile.pdf}#page=2&view=FitH&toolbar=0`, title: profileTitle(profile), loading: 'lazy' })
-      : h('div', { class: 'muted section-card-note' }, 'No plate online');
-    this.fill(profile, body, false);
+    // Phone browsers show no PDF inside a page (a blank frame or only the cover): a link there.
+    const inline = !isPhone();
+    const body = !profile.pdf
+      ? h('div', { class: 'muted section-card-note' }, 'No plate online')
+      : inline
+        ? // The plate is a PDF, shown by the browser's own viewer (zoom and pan inside it). Its first page is a
+          // cover sheet with the section's details; the drawing is on the second.
+          h('iframe', { class: 'section-card-plate', src: `${profile.pdf}#page=2&view=FitH&toolbar=0`, title: profileTitle(profile), loading: 'lazy' })
+        : h(
+            'div',
+            { class: 'section-card-note' },
+            h('a', { class: 'section-card-open', href: profile.pdf, target: '_blank', rel: 'noopener' }, 'Open plate (PDF) ↗'),
+            h('div', { class: 'muted' }, 'The drawing is on page 2. ⛰ Show in 3D stands it up in the terrain.'),
+          );
+    this.fill(profile, body, !inline && Boolean(profile.pdf));
   }
 
   /** The card: heading, links and whatever is shown under them. `compact` leaves the map free (the section stands in it). */
@@ -253,6 +265,7 @@ export class GeoProfiles {
     this.card.classList.toggle('compact', compact);
     this.card.hidden = false;
     document.body.classList.add('section-open');
+    sheetOpened('section');
   }
 
   /** The section's line as one path from end to end, with the distance in metres to each of its points. */
@@ -470,6 +483,7 @@ export class GeoProfiles {
     this.card.hidden = true;
     this.card.replaceChildren(); // lets go of the PDF
     document.body.classList.remove('section-open');
+    sheetClosed('section');
     (this.map.getSource(MARKED) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: [] });
   }
 }

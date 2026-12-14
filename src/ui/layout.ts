@@ -17,6 +17,8 @@ interface Page {
   phone?: boolean;
   panelOpen: boolean;
   plannerHeight: number;
+  /** The phone's layer sheet along the bottom (0 elsewhere). */
+  sheetHeight?: number;
 }
 
 /** Sizes are passed in for tests; by default they are read from the page. */
@@ -25,11 +27,13 @@ export function viewPadding(
   page: Page = measure(),
 ): Padding {
   const narrow = page.phone ?? page.width <= 700;
+  // On a phone the panel is a sheet along the bottom, under everything else there.
+  const sheet = narrow ? (page.sheetHeight ?? 0) : 0;
   const padding: Padding = {
     top: narrow ? 60 : 80,
     right: narrow ? 56 : 80, // the map buttons
     left: page.panelOpen && !narrow ? 340 : narrow ? 24 : 60,
-    bottom: Math.max(narrow ? 70 : 100, page.plannerHeight ? page.plannerHeight + 70 : bottomExtra),
+    bottom: sheet + Math.max(narrow ? 70 : 100, page.plannerHeight ? page.plannerHeight + 70 : bottomExtra),
   };
   // Never more than the screen can give: at least a third of each direction stays for the map.
   const squeeze = (a: 'left' | 'top', b: 'right' | 'bottom', size: number) => {
@@ -53,6 +57,7 @@ function measure(): Page {
     phone: isPhone(),
     height: window.innerHeight,
     panelOpen: Boolean(panel && !panel.classList.contains('collapsed')),
-    plannerHeight: planner?.classList.contains('open') ? planner.offsetHeight : 0,
+    plannerHeight: planner?.classList.contains('open') && !planner.classList.contains('covered') ? planner.offsetHeight : 0,
+    sheetHeight: isPhone() && panel ? panel.offsetHeight : 0,
   };
 }

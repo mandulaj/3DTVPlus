@@ -1,6 +1,7 @@
 // "Weather & conditions" for one place: opens beside the map when a forecast pill is clicked (or
 // from the right-click menu). Weather from Open-Meteo, snow depth and avalanche bulletin from SLF.
 import { ESC, onEscape } from './clickRouter';
+import { registerSheet, sheetClosed, sheetOpened } from './ui/sheetHost';
 import { CLOUD_HOURLY_FIELDS, CLOUD_LEVELS, estimateCloudBaseM, resolveCloudProfile } from './layers/cloud3d';
 import { conditionLinksFor } from './layers/conditionLinks';
 import type { SlfLayers } from './layers/slf';
@@ -58,6 +59,7 @@ export class WeatherCard {
       this.close();
       return true;
     });
+    registerSheet('weather', { close: () => this.close() });
   }
 
   close(): void {
@@ -65,6 +67,7 @@ export class WeatherCard {
     this.shown = null;
     this.request++;
     this.onChange(null);
+    sheetClosed('weather');
   }
 
   /** Shows the card for a place; `ele` (a summit's height) makes the forecast one for that height. */
@@ -119,6 +122,7 @@ export class WeatherCard {
       h('div', { class: 'weather-card-body' }, h('div', { class: 'weather-card-head' }, title, where), now.box, clouds.box, localConds?.box, snow.box, bulletin.box, past.box, next.box),
     );
     this.root.hidden = false;
+    sheetOpened('weather');
     const live = () => token === this.request;
 
     // In Switzerland the name leads to MeteoSwiss's page for the place.
@@ -511,7 +515,8 @@ function renderCloudMeteogram(hours: MeteogramHour[], elevationM: number): HTMLE
 
   draw(null);
 
-  canvas.addEventListener('pointermove', (e) => {
+  // A finger reads where it touches and the reading stays after it lifts.
+  const read = (e: PointerEvent) => {
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const t = Math.max(0, Math.min(1, (x - padL) / Math.max(1, plotW)));
@@ -529,8 +534,11 @@ function renderCloudMeteogram(hours: MeteogramHour[], elevationM: number): HTMLE
     if (hr.freezing !== null) parts.push(`0°C ${metres(hr.freezing)}`);
     if (hr.precip >= 0.05) parts.push(`${hr.precip.toFixed(1)} mm/h`);
     readout.textContent = parts.join(' · ');
-  });
-  canvas.addEventListener('pointerleave', () => {
+  };
+  canvas.addEventListener('pointerdown', read);
+  canvas.addEventListener('pointermove', read);
+  canvas.addEventListener('pointerleave', (e) => {
+    if (e.pointerType === 'touch') return;
     draw(null);
     readout.textContent = '';
   });

@@ -25,6 +25,8 @@ export class PeakLabels {
   enabled = false;
   private symbols: SymbolPointLayer<Peak>;
   private activeIcons = new Set<string>();
+  /** Sprites the previous update replaced; removed on the next one. */
+  private retiredIcons: string[] = [];
   private cachedDistances = new Map<string, string>();
   private lastCamera: { lng: number; lat: number; alt: number } | null = null;
   private timer: number | undefined;
@@ -79,10 +81,11 @@ export class PeakLabels {
 
   private clear(): void {
     this.symbols.clear();
-    for (const id of this.activeIcons) {
+    for (const id of [...this.activeIcons, ...this.retiredIcons]) {
       if (this.map.hasImage(id)) this.map.removeImage(id);
     }
     this.activeIcons.clear();
+    this.retiredIcons = [];
     this.cachedDistances.clear();
     this.lastCamera = null;
   }
@@ -149,9 +152,12 @@ export class PeakLabels {
     }
 
     this.symbols.setItems(items);
-    for (const oldId of this.activeIcons) {
+    // setData reaches the tiles a moment later and until then they still ask for the previous
+    // sprites ("could not be loaded" warnings): those go one update later.
+    for (const oldId of this.retiredIcons) {
       if (!nextIcons.has(oldId) && map.hasImage(oldId)) map.removeImage(oldId);
     }
+    this.retiredIcons = [...this.activeIcons].filter((id) => !nextIcons.has(id));
     this.activeIcons = nextIcons;
   }
 }

@@ -4,6 +4,8 @@
 import { idbDelete, idbPut } from './storage';
 import { idbGetMigrated, KEYS, LEGACY_KEYS, readJson, writeJson } from './util/store';
 import { viewPadding } from './ui/layout';
+import { registerSheet, sheetClosed, sheetOpened } from './ui/sheetHost';
+import { isPhone } from './ui/viewportMode';
 import { status } from './ui/status';
 import { ESC, RANK, offer, onEscape } from './clickRouter';
 import * as maplibregl from 'maplibre-gl';
@@ -142,6 +144,8 @@ export class Planner {
   /** Values under the cursor, on a line of their own above the profile so they cover nothing. */
   private readout = h('span', { class: 'plan-readout' });
   private readoutRow = h('div', { class: 'plan-readout-row' }, this.readout);
+  /** Fingers have no double click: the profile zoomed in, this shows the whole route again. */
+  private wholeBtn = h('button', { type: 'button', class: 'plan-whole', hidden: true, title: 'Show the whole route on the profile', onclick: () => this.wholeRoute() }, '↔ Whole route');
   private hover = new maplibregl.Marker({ element: h('div', { class: 'plan-hover' }) });
   /** Saved camera pose while temporarily peeking at an off-screen point hovered on the elevation chart. */
   private hoverSavedView: { center: maplibregl.LngLat; zoom: number; bearing: number; pitch: number } | null = null;
@@ -346,7 +350,7 @@ export class Planner {
         h('label', { class: 'plan-snap', title: 'Evaluate weather at arrival times' }, startTimeBox, 'Start', this.startTimeInput),
         h('label', { class: 'plan-snap' }, 'Colour', this.colourSelect),
         h('label', { class: 'plan-snap recorded-only', title: 'Use device heights, not terrain' }, this.recordedHeights, 'Recorded heights'),
-        button('✓ Done', 'Finish adding points (Enter)', () => this.finish(), 'drawing-only'),
+        button('✓ Done', 'Finish adding points (Enter)', () => this.finish(), 'drawing-only plan-done'),
         button('+ Extend', 'Add points from the finish', () => this.setDrawing('end'), 'edit not-drawing'),
         button('↶', 'Undo (Ctrl+Z)', () => this.undo()),
         button('↷', 'Redo (Ctrl+Y)', () => this.redo()),
@@ -357,12 +361,12 @@ export class Planner {
         this.flyStopBtn,
         this.flySpeedBtn,
         menuBtn,
-        button('✕', 'Close the planner', () => this.close(), 'always'),
+        button('✕', 'Close the planner', () => this.close(), 'always plan-close'),
       ),
       menu,
       this.hazards,
       this.readoutRow,
-      h('div', { class: 'plan-body' }, this.stats, this.chart),
+      h('div', { class: 'plan-body' }, this.stats, this.chart, this.wholeBtn),
       this.hint,
     );
 
@@ -411,10 +415,20 @@ export class Planner {
     new ResizeObserver(() => document.documentElement.style.setProperty('--planner-height', `${this.root.offsetHeight}px`)).observe(this.root);
     this.chart.addEventListener('auxclick', (event) => event.preventDefault()); // no paste / autoscroll on middle click
     this.chart.addEventListener('wheel', (event) => this.onChartWheel(event), { passive: false });
-    this.chart.addEventListener('dblclick', () => {
-      if (!this.zoom) return;
-      this.zoom = null;
-      this.render();
+    this.chart.addEventListener('dblclick', () => this.wholeRoute());
+    // On a phone one card at a time: another one hides the planner (its route stays) until it closes.
+    registerSheet('planner', {
+      close: () => this.close(),
+      cover: (covered) => {
+        this.root.classList.toggle('covered', covered);
+        document.body.classList.toggle('planner-covered', covered);
+      },
+      // The back gesture closes a track being viewed; a route being planned stays (Esc rules first).
+      back: () => {
+        if (!this.readonly) return false;
+        this.close();
+        return true;
+      },
     });
     this.chart.addEventListener('pointermove', (event) => this.onChartHover(event));
     this.chart.addEventListener('pointerleave', () => {
@@ -422,6 +436,12 @@ export class Planner {
       this.readout.textContent = '';
       this.restoreHoverView();
     });
+  }
+
+  private wholeRoute(): void {
+    if (!this.zoom) return;
+    this.zoom = null;
+    this.render();
   }
 
   /** Redraw statistics and profile (something they depend on changed outside). */
@@ -620,6 +640,7 @@ export class Planner {
     if (wasOpen) this.options.onClose();
     this.root.classList.remove('open');
     document.body.classList.remove('planner-open');
+    sheetClosed('planner');
     this.map.doubleClickZoom.enable();
     this.flyover.stop();
     this.wildlifeZones = [];
@@ -639,6 +660,7 @@ export class Planner {
     this.opened = true;
     this.root.classList.add('open');
     document.body.classList.add('planner-open');
+    sheetOpened('planner');
     this.map.doubleClickZoom.disable(); // double click ends the route instead
     if (!this.map.getSource(SOURCE)) {
       this.map.addSource(SOURCE, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -1526,6 +1548,7 @@ export class Planner {
 
   private render(): void {
     const p = this.profile;
+    this.wholeBtn.hidden = !this.zoom || !p;
     if (!p) {
       // With a line drawn but no profile yet, the heights are still being read.
       this.stats.replaceChildren(h('div', { class: 'muted' }, this.legs.some((leg) => leg.coords.length > 1) ? 'Reading heights along the route…' : 'No route yet'));
@@ -2074,7 +2097,7 @@ export class Planner {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     const panel = document.getElementById('panel');
-    const panelRight = panel && !panel.classList.contains('collapsed') ? panel.getBoundingClientRect().right : 0;
+    const panelRight = panel && !isPhone() && !panel.classList.contains('collapsed') ? panel.getBoundingClientRect().right : 0;
     const left = Math.min(width * 0.45, Math.max(margin, panelRight + margin));
     const right = Math.max(left + 40, width - margin);
     const top = margin + 16;

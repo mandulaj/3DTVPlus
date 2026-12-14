@@ -2879,10 +2879,7 @@ body.phone .plan-bar .plan-done {
   color: #fff;
   box-shadow: -8px 0 8px -4px var(--bg);
 }
-/* While planning on a phone the terrain tools step aside: the planner needs the height. */
-body.phone.planner-open:not(.planner-covered) .quick-layers-ctrl {
-  display: none;
-}
+
 body.phone .plan-bar > .plan-done {
   background: var(--accent);
   border-color: var(--accent);
@@ -3543,4 +3540,67 @@ body.phone #sunbar .sun-toggle {
   .colour-item {
     min-height: 40px;
   }
+}
+
+/* ── Phone: the quick tools in the layer sheet's bar (main.ts moves them there), beside ☰. Their settings
+   open above the bar, full width. ── */
+body.phone .sheet-title {
+  display: none;
+}
+body.phone .sheet-extra {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+  gap: 4px;
+}
+body.phone .sheet-extra .quick-layers-ctrl {
+  position: static;
+  transform: none; /* MapLibre's translate(0) would make it the settings boxes' frame (and clip them) */
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: transparent !important;
+  box-shadow: none !important;
+  border-radius: 0;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+body.phone .sheet-extra .quick-layer-item {
+  position: static; /* the settings box is placed against the sheet, not the button */
+  flex: none;
+}
+body.phone .sheet-extra .quick-layer-btn {
+  width: 40px !important;
+  height: 40px !important;
+  border-top: 0 !important;
+  border-radius: 10px !important;
+  background-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+body.phone .sheet-extra .quick-layer-btn.on {
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+body.phone #panel .sheet-extra .quick-layer-flyout {
+  position: absolute;
+  top: auto;
+  bottom: calc(100% + 8px);
+  left: 8px;
+  right: 8px;
+  width: auto;
+  max-height: 60vh;
+  max-height: 60dvh;
+  transform: none;
+  background: var(--bg) !important; /* inside the blurred sheet a blur of its own would show nothing */
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+body.phone .sheet-chip {
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  font-size: 18px;
+  flex: none;
 }

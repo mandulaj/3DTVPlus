@@ -1,6 +1,6 @@
 import { enableHelp } from './ui/help';
 import { enablePhoneControls } from './ui/phoneControls';
-import { initViewportMode } from './ui/viewportMode';
+import { initViewportMode, isPhone, onViewportModeChange } from './ui/viewportMode';
 import { initGlass } from './ui/glass';
 import { keepPopupOnScreen } from './ui/popupFit';
 import { MeasureTape } from './measure';
@@ -291,7 +291,7 @@ map.once('load', async () => {
   // On a phone the Sunlight switch sits in the layer sheet's bar; the sun bar itself only shows while on.
   {
     const sunbar = document.getElementById('sunbar')!;
-    const chip = h('button', { type: 'button', class: 'sheet-chip', title: 'Sunlight and terrain shadows', onclick: () => sunbar.querySelector<HTMLButtonElement>('.sun-toggle')?.click() }, '☀ Sunlight');
+    const chip = h('button', { type: 'button', class: 'sheet-chip', title: 'Sunlight and terrain shadows', 'aria-label': 'Sunlight', onclick: () => sunbar.querySelector<HTMLButtonElement>('.sun-toggle')?.click() }, '☀');
     const mark = () => chip.classList.toggle('on', sunbar.classList.contains('active'));
     new MutationObserver(mark).observe(sunbar, { attributes: true, attributeFilter: ['class'] });
     mark();
@@ -551,6 +551,23 @@ map.once('load', async () => {
     },
   });
   syncQuickTools = () => quickLayers.sync();
+  // On a phone the quick tools move from the button column into the layer sheet's bar, beside ☰:
+  // all the controls at the bottom, only zoom, location and ⋯ up in the corner.
+  {
+    const tools = document.querySelector<HTMLElement>('.quick-layers-ctrl');
+    if (tools) {
+      const home = { parent: tools.parentElement!, next: tools.nextSibling };
+      const place = () => {
+        if (isPhone()) {
+          if (tools.parentElement !== panel.sheetExtra) panel.sheetExtra.prepend(tools);
+        } else if (tools.parentElement !== home.parent) {
+          home.parent.insertBefore(tools, home.next && home.next.parentNode === home.parent ? home.next : null);
+        }
+      };
+      place();
+      onViewportModeChange(place);
+    }
+  }
   snow.onChange = () => {
     panel.syncEstSnow(snow.state, snow.liveSummary, snow.liveBusy);
     quickLayers.sync();

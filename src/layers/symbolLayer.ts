@@ -282,6 +282,8 @@ export interface SymbolPointLayerOptions<T> {
   pruneUnusedImages?: boolean;
   /** Click handler invoked when the user clicks a symbol (skipped while drawing). */
   onClick: (item: T, event: maplibregl.MapLayerMouseEvent) => void;
+  /** Click priority (clickRouter RANK); pins by default. */
+  rank?: number;
 }
 
 /**
@@ -386,7 +388,7 @@ export class SymbolPointLayer<T> {
         if (typeof id !== 'string') return;
         const data = this.items.get(id);
         if (data === undefined) return;
-        offer(event, RANK.pin, () => this.opts.onClick(data, event));
+        offer(event, this.opts.rank ?? RANK.pin, () => this.opts.onClick(data, event));
       });
       this.map.on('mouseenter', this.opts.id, () => interaction.setHover(this.map, this.opts.id, true));
       this.map.on('mouseleave', this.opts.id, () => interaction.setHover(this.map, this.opts.id, false));

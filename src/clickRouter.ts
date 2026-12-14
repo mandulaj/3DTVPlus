@@ -13,6 +13,8 @@ export const RANK = {
   tool: 0,
   /** Pins and other point symbols. */
   pin: 1,
+  /** Name labels (peaks): under the pins drawn over them, such as condition reports. */
+  label: 1.5,
   /** Vector route lines; live ones before stored copies of the same routes. */
   liveLine: 2,
   line: 2.1,

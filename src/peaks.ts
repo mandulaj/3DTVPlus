@@ -2,6 +2,7 @@
 // from the camera. Click one for the spot's bubble (weather, view from here, …) for that summit.
 import * as maplibregl from 'maplibre-gl';
 import { vectorLayers } from './map';
+import { RANK } from './clickRouter';
 import { ensurePeakSprite, SymbolPointLayer, type SymbolPointItem } from './layers/symbolLayer';
 import type { LookAround } from './lookAround';
 import { metresBetween, RAD } from './geo';
@@ -43,6 +44,8 @@ export class PeakLabels {
       anchor: 'bottom',
       allowOverlap: false,
       padding: 4,
+      // After any pin over the label (reports, huts, …): those are drawn on top and meant first.
+      rank: RANK.label,
       onClick: (peak) => this.onPick(peak.lngLat, { name: peak.name, ele: peak.ele }),
     });
     map.on('moveend', () => this.schedule(250, true));

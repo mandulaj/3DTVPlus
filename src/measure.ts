@@ -10,6 +10,7 @@ import { elevations } from './elevation';
 import { metresBetween, RAD, type Point } from './geo';
 import { SLOT } from './map';
 import { h } from './ui/dom';
+import { gradeColour } from './plannerExport';
 
 const SOURCE = 'measure-tape';
 const SAMPLES = 64;
@@ -263,10 +264,12 @@ export class MeasureTape {
     }
     if (token !== this.token) return;
     const m = measureLine(points, heights);
-    const sign = m.rise >= 0 ? '↑' : '↓';
+    // The rise in the route profile's slope colours: red uphill, blue downhill, green about level.
+    const rise = h('span', { class: 'measure-rise', title: 'Height difference from A to B' }, `${m.rise >= 0 ? '+' : '−'}${Math.round(Math.abs(m.rise))} m`);
+    rise.style.setProperty('--rise', gradeColour(m.flat > 0 ? m.rise / m.flat : 0));
     label.replaceChildren(
       this.close(),
-      h('div', { class: 'measure-main' }, h('b', {}, km(m.flat)), h('span', { title: 'Height difference from A to B, and the mean slope' }, ` ${sign} ${Math.round(Math.abs(m.rise))} m · ${Math.round(m.angle)}°`)),
+      h('div', { class: 'measure-main' }, h('b', {}, km(m.flat)), ' ', rise, h('span', { title: 'Mean slope between A and B' }, ` ${Math.round(m.angle)}°`)),
       h(
         'div',
         { class: 'measure-more' },

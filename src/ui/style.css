@@ -3444,3 +3444,11 @@ body.phone #sunbar .sun-toggle {
   white-space: nowrap;
   pointer-events: none;
 }
+/* The tape's height difference on its slope colour (red up, blue down, green level). */
+.measure-rise {
+  padding: 0 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--rise) 22%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--rise);
+  font-weight: 700;
+}

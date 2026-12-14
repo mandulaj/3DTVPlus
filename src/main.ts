@@ -4,6 +4,8 @@ import { initViewportMode, isPhone, onViewportModeChange } from './ui/viewportMo
 import { initGlass } from './ui/glass';
 import { keepPopupOnScreen } from './ui/popupFit';
 import { MeasureTape } from './measure';
+import { countryBounds, homeCountry, seasonPreset } from './home';
+import { PRESETS } from './layers/presets';
 import { viewPadding } from './ui/layout';
 import { status } from './ui/status';
 import { ESC, onEscape } from './clickRouter';
@@ -479,6 +481,15 @@ map.once('load', async () => {
   tracks.onEdit = (id, name, coords) => planner.load(name, coords, id);
   routePreview.open = (name, line, asked) => planner.showRoute(name, line, asked);
   planner.onViewedLineClick = () => slf.popup.remove();
+  // Home: the season's preset over the user's country (guessed from the time zone and languages).
+  panel.onHome = () => {
+    const country = homeCountry();
+    const [west, south, east, north] = countryBounds(country);
+    const preset = PRESETS.find((p) => p.id === seasonPreset(new Date(), south < 0));
+    map.fitBounds([[west, south], [east, north]], { padding: viewPadding(), pitch: 0, bearing: 0, duration: 1800 });
+    // The preset picks its base map by where the map is (Swiss maps in Switzerland): apply it there.
+    if (preset) map.once('moveend', () => void panel.applyPreset(preset));
+  };
   // The activity for time estimates follows the theme buttons (ski, mountaineering, hiking, cycling).
   panel.onThemesChange = (themes) => {
     if (themes.includes('ski')) planner.setActivity('skitouring');

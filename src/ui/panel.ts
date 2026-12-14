@@ -358,12 +358,16 @@ export class Panel {
 
   private build(): void {
     const toggle = h('button', { class: 'panel-toggle', title: 'Show / hide layers', onclick: () => this.setCollapsed(!this.root.classList.contains('collapsed')) }, '☰');
+    const homeTitle = 'Home: the map for the season (ski touring in winter, mountaineering in summer) over your country';
+    const home = h('button', { class: 'panel-toggle panel-home', title: homeTitle, 'aria-label': 'Home', onclick: () => this.onHome() }, '⌂');
+    const top = h('div', { class: 'panel-top' }, toggle, home);
     // On a phone the panel is a sheet from the bottom; this bar folds and unfolds it.
     const handle = h(
       'div',
       { class: 'sheet-handle', role: 'button', tabindex: '0', 'aria-label': 'Layers: tap to open or fold, drag to resize' },
       h('i', { class: 'sheet-grabber', 'aria-hidden': 'true' }),
       h('span', { class: 'sheet-burger', 'aria-hidden': 'true' }, '☰'),
+      this.sheetHome(homeTitle),
       this.sheetTitle,
       this.sheetExtra,
     );
@@ -396,7 +400,7 @@ export class Panel {
     this.legendBox.hidden = true;
     const footer = h('div', { class: 'panel-footer' }, this.tracksContainer, this.legendBox);
     const card = h('div', { class: 'panel-card' }, body, footer);
-    this.root.append(toggle, handle, card);
+    this.root.append(top, handle, card);
     this.enableSheet(handle, body);
     // Each section's header shows how many things are switched on inside it.
     body.addEventListener('change', () => window.setTimeout(() => { this.countActive(); this.applyFilters(); }, 0));
@@ -870,6 +874,16 @@ export class Panel {
   }
 
   private sheetTitle = h('span', { class: 'sheet-title' }, 'Layers');
+  /** Home (the season's map over the user's country): set by the app. */
+  onHome: () => void = () => {};
+
+  /** The home button in the phone sheet's bar: it acts on its own, without folding or dragging the sheet. */
+  private sheetHome(title: string): HTMLElement {
+    const button = h('button', { type: 'button', class: 'sheet-home', title, 'aria-label': 'Home', onclick: () => this.onHome() }, '⌂');
+    for (const type of ['pointerdown', 'pointerup', 'click', 'keydown'] as const) button.addEventListener(type, (event) => event.stopPropagation());
+    return button;
+  }
+
   /** The free space at the right of the phone sheet's bar, for quick switches (the app fills it). */
   readonly sheetExtra = h('span', { class: 'sheet-extra' });
   private snap: Snap = Panel.storedLayout().snap === 'full' ? 'full' : 'half';

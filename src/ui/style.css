@@ -81,7 +81,7 @@ input {
   min-height: 0;
   padding: 4px 0;
 }
-#panel.collapsed > :not(.panel-toggle):not(.sheet-handle) {
+#panel.collapsed > :not(.panel-top):not(.sheet-handle) {
   display: none;
 }
 .panel-footer {
@@ -2736,7 +2736,7 @@ body.phone #panel:not(.collapsed)[data-snap='full'] {
 body.phone #panel.dragging {
   transition: none;
 }
-body.phone #panel > .panel-toggle {
+body.phone #panel > .panel-top {
   display: none;
 }
 body.phone #panel > .sheet-handle {
@@ -2744,9 +2744,9 @@ body.phone #panel > .sheet-handle {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 4px;
   height: 56px;
-  padding: 4px 18px 0;
+  padding: 4px 8px 0 12px;
   box-sizing: border-box;
   font-size: 15px;
   font-weight: 600;
@@ -3555,6 +3555,9 @@ body.phone .sheet-extra {
   gap: 4px;
 }
 body.phone .sheet-extra .quick-layers-ctrl {
+  flex: 0 1 auto;
+  gap: 2px !important;
+  min-width: 0; /* shrinks and scrolls sideways rather than running over ☰ and ⌂ */
   position: static;
   transform: none; /* MapLibre's translate(0) would make it the settings boxes' frame (and clip them) */
   display: flex;
@@ -3573,7 +3576,7 @@ body.phone .sheet-extra .quick-layer-item {
   flex: none;
 }
 body.phone .sheet-extra .quick-layer-btn {
-  width: 40px !important;
+  width: 37px !important;
   height: 40px !important;
   border-top: 0 !important;
   border-radius: 10px !important;
@@ -3599,7 +3602,7 @@ body.phone #panel .sheet-extra .quick-layer-flyout {
   backdrop-filter: none !important;
 }
 body.phone .sheet-chip {
-  width: 40px;
+  width: 37px;
   min-height: 40px;
   padding: 0;
   font-size: 18px;
@@ -3609,4 +3612,33 @@ body.phone .sheet-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+/* ☰ and ⌂ (home) side by side at the top left; on a phone ⌂ sits beside ☰ in the sheet's bar. */
+.panel-top {
+  display: flex;
+  gap: 6px;
+  align-self: flex-start;
+  pointer-events: auto;
+}
+.panel-home {
+  font-size: 19px;
+  line-height: 1;
+}
+.sheet-home {
+  display: none;
+}
+body.phone .sheet-home {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--fg);
+  font-size: 22px;
+  cursor: pointer;
 }

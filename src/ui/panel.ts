@@ -26,7 +26,7 @@ import { MENU_THEMES, REGION, THEME_COLOURS, inSwitzerland, intersectsViewport, 
 import { groundBounds } from '../viewport';
 import { renderLegendBox } from './legends';
 import { baseIconKey, baseOptionGlyph, LAYER_ICON_SVG, layerIconEl, overlayIconKey } from './layerIcons';
-import { h, info, slider } from './dom';
+import { h, info, slider, toast } from './dom';
 import { status } from './status';
 
 /** The region-aware base modes, named as on the map's base-map button. */
@@ -359,7 +359,7 @@ export class Panel {
   private build(): void {
     const toggle = h('button', { class: 'panel-toggle', title: 'Show / hide layers', onclick: () => this.setCollapsed(!this.root.classList.contains('collapsed')) }, '☰');
     const homeTitle = 'Home: the map for the season (ski touring in winter, mountaineering in summer) over your country';
-    const home = h('button', { class: 'panel-toggle panel-home', title: homeTitle, 'aria-label': 'Home', onclick: () => this.onHome() }, '⌂');
+    const home = this.holdToHome(h('button', { class: 'panel-toggle panel-home', title: homeTitle, 'aria-label': 'Home (hold)' }, '⌂'));
     const top = h('div', { class: 'panel-top' }, toggle, home);
     // On a phone the panel is a sheet from the bottom; this bar folds and unfolds it.
     const handle = h(
@@ -879,8 +879,53 @@ export class Panel {
 
   /** The home button in the phone sheet's bar: it acts on its own, without folding or dragging the sheet. */
   private sheetHome(title: string): HTMLElement {
-    const button = h('button', { type: 'button', class: 'sheet-home', title, 'aria-label': 'Home', onclick: () => this.onHome() }, '⌂');
+    const button = this.holdToHome(h('button', { type: 'button', class: 'sheet-home', title, 'aria-label': 'Home (hold)' }, '⌂'));
     for (const type of ['pointerdown', 'pointerup', 'click', 'keydown'] as const) button.addEventListener(type, (event) => event.stopPropagation());
+    return button;
+  }
+
+  /**
+   * Home acts on a long press only (it replaces the layers): the button fills while held and goes
+   * at 0.6 s; a plain tap only says so. Enter or Space held on the keyboard counts too.
+   */
+  private holdToHome(button: HTMLButtonElement): HTMLButtonElement {
+    const HOLD = 600;
+    let timer: number | undefined;
+    let fired = false;
+    const start = () => {
+      clearTimeout(timer);
+      fired = false;
+      button.classList.add('holding');
+      timer = window.setTimeout(() => {
+        fired = true;
+        button.classList.remove('holding');
+        navigator.vibrate?.(20);
+        this.onHome();
+      }, HOLD);
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      button.classList.remove('holding');
+    };
+    button.addEventListener('pointerdown', (event) => {
+      if (event.button > 0) return;
+      start();
+    });
+    for (const type of ['pointerup', 'pointerleave', 'pointercancel'] as const) button.addEventListener(type, stop);
+    button.addEventListener('contextmenu', (event) => event.preventDefault());
+    button.addEventListener('click', () => {
+      if (!fired) toast('Hold ⌂ to go home: the map for the season over your country.', 'info');
+      fired = false;
+    });
+    button.addEventListener('keydown', (event) => {
+      if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
+        event.preventDefault();
+        start();
+      }
+    });
+    button.addEventListener('keyup', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') stop();
+    });
     return button;
   }
 

@@ -393,7 +393,7 @@ export class Planner {
           'div',
           { class: 'plan-settings' },
           h('label', { class: 'plan-snap edit', title: 'Snap legs to paths and SAC routes' }, snapBox, 'Follow paths'),
-          h('div', { class: 'plan-snap' }, 'Colour', this.colourSelect, colourPicker.button),
+          h('div', { class: 'plan-snap' }, this.colourSelect, colourPicker.button),
           h('div', { class: 'plan-snap' }, modeSelect, modePicker.button, h('label', { class: 'plan-speed-wrap' }, speedInput, 'km/h')),
           h('label', { class: 'plan-snap', title: 'Evaluate weather at arrival times' }, startTimeBox, 'Start', this.startTimeInput),
           h('label', { class: 'plan-snap recorded-only', title: 'Use device heights, not terrain' }, this.recordedHeights, 'Recorded heights'),

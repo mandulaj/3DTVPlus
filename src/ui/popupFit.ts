@@ -52,10 +52,28 @@ export function keepPopupOnScreen(popup: maplibregl.Popup): void {
   });
 }
 
-/** A pin standing on the ground at a spot (follows the 3D terrain), until `remove()` is called. */
-export function groundPin(map: maplibregl.Map, at: maplibregl.LngLatLike): maplibregl.Marker {
-  const el = document.createElement('div');
-  el.className = 'ground-pin';
-  el.innerHTML = '<i class="ground-pin-head"></i><i class="ground-pin-stem"></i><i class="ground-pin-foot"></i>';
-  return new maplibregl.Marker({ element: el, anchor: 'bottom', pitchAlignment: 'viewport', rotationAlignment: 'viewport' }).setLngLat(at).addTo(map);
+/**
+ * A pin at a spot on the 3D terrain, until `remove()`: a target ring lying flat on the ground (it tilts
+ * and turns with the map, so it shows the exact point), and a pole standing up from it whose visible
+ * length follows the map's tilt, as a real upright pole would (seen from straight above it is a dot).
+ */
+export function groundPin(map: maplibregl.Map, at: maplibregl.LngLatLike): { remove: () => void } {
+  const ring = document.createElement('div');
+  ring.className = 'ground-pin-ring';
+  ring.innerHTML = '<i></i>';
+  const pole = document.createElement('div');
+  pole.className = 'ground-pin';
+  pole.innerHTML = '<i class="ground-pin-head"></i><i class="ground-pin-stem"></i>';
+  const flat = new maplibregl.Marker({ element: ring, anchor: 'center', pitchAlignment: 'map', rotationAlignment: 'map' }).setLngLat(at).addTo(map);
+  const upright = new maplibregl.Marker({ element: pole, anchor: 'bottom', pitchAlignment: 'viewport', rotationAlignment: 'viewport' }).setLngLat(at).addTo(map);
+  const tilt = () => pole.style.setProperty('--pole', `${Math.round(6 + 46 * Math.sin((map.getPitch() * Math.PI) / 180))}px`);
+  tilt();
+  map.on('pitch', tilt);
+  return {
+    remove: () => {
+      map.off('pitch', tilt);
+      flat.remove();
+      upright.remove();
+    },
+  };
 }

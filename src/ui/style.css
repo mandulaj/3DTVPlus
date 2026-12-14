@@ -3277,7 +3277,25 @@ body.phone #sunbar .sun-toggle {
   display: none;
 }
 
-/* A pin standing on the ground where the long-press / right-click bubble belongs (popupFit.ts). */
+/* The long-press / right-click spot (popupFit.ts groundPin): a target ring lying on the ground, which
+   tilts and turns with the map, and an upright pole whose length follows the tilt (--pole). */
+.ground-pin-ring {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2.5px solid var(--accent);
+  background: radial-gradient(circle, var(--accent) 0 3px, color-mix(in srgb, var(--accent) 22%, transparent) 4px);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 10px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.ground-pin-ring > i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 70%, transparent);
+  animation: ground-pin-pulse 1.6s ease-out infinite;
+}
 .ground-pin {
   display: flex;
   flex-direction: column;
@@ -3285,35 +3303,27 @@ body.phone #sunbar .sun-toggle {
   pointer-events: none;
 }
 .ground-pin-head {
-  width: 16px;
-  height: 16px;
-  border: 3px solid #fff;
+  width: 14px;
+  height: 14px;
+  border: 2.5px solid #fff;
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 .ground-pin-stem {
-  width: 2px;
-  height: 26px;
+  width: 2.5px;
+  height: var(--pole, 30px);
   background: linear-gradient(#fff, var(--accent));
   box-shadow: 0 0 2px rgba(0, 0, 0, 0.5);
-}
-.ground-pin-foot {
-  width: 14px;
-  height: 6px;
-  margin-top: -3px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
-  animation: ground-pin-pulse 1.6s ease-out infinite;
+  transition: height 0.1s;
 }
 @keyframes ground-pin-pulse {
   to {
-    box-shadow: 0 0 0 12px transparent;
+    box-shadow: 0 0 0 14px transparent;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ground-pin-foot {
+  .ground-pin-ring > i {
     animation: none;
   }
 }

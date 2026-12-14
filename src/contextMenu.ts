@@ -28,7 +28,7 @@ export function enableContextMenu(
   estimatedSnowAt: (lng: number, lat: number) => Promise<SnowPointEstimate | null> = async () => null,
 ): { openAt: (lngLat: maplibregl.LngLatLike, summit?: { name: string; ele: number }) => void } {
   let here: { lng: number; lat: number; height: number | null; summit?: boolean } | null = null;
-  let pin: maplibregl.Marker | null = null;
+  let pin: { remove: () => void } | null = null;
   let request = 0;
   let weatherAbort: AbortController | null = null;
   let geoAbort: AbortController | null = null;

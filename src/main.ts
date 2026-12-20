@@ -76,6 +76,7 @@ import { ASPECT_LEGEND, CONTOURS_LEGEND, registerTopoProtocol, SLOPE_LEGEND } fr
 import { formatGeologyHtml, geologyAt, GeologyAgeLayer, geologyLegend } from './layers/geology';
 import { decodeFilter, encodeFilter, type SacColourMode } from './layers/routeFilter';
 import { SAC_DISCIPLINES, SacRoutes, type SacDiscipline } from './layers/sac';
+import { lockPageZoom } from './ui/zoomLock';
 
 initGlass();
 
@@ -105,6 +106,7 @@ let sharedError = '';
 }
 
 initViewportMode();
+lockPageZoom();
 const map = createMap('map');
 registerTopoProtocol();
 watchVectorSource(map);

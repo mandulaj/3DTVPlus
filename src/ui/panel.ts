@@ -367,6 +367,7 @@ export class Panel {
       { class: 'sheet-handle', role: 'button', tabindex: '0', 'aria-label': 'Layers: tap to open or fold, drag to resize' },
       h('i', { class: 'sheet-grabber', 'aria-hidden': 'true' }),
       h('span', { class: 'sheet-burger', 'aria-hidden': 'true' }, '☰'),
+      h('i', { class: 'sheet-divider', 'aria-hidden': 'true' }),
       this.sheetHome(homeTitle),
       this.sheetTitle,
       this.sheetExtra,
@@ -911,9 +912,11 @@ export class Panel {
       if (event.button > 0) return;
       start();
     });
-    for (const type of ['pointerup', 'pointerleave', 'pointercancel'] as const) button.addEventListener(type, stop);
+    // lostpointercapture: the sheet's bar took the finger over for a drag.
+    for (const type of ['pointerup', 'pointerleave', 'pointercancel', 'lostpointercapture'] as const) button.addEventListener(type, stop);
     button.addEventListener('contextmenu', (event) => event.preventDefault());
-    button.addEventListener('click', () => {
+    button.addEventListener('click', (event) => {
+      if (event.defaultPrevented) return; // the end of a drag of the sheet, not a press
       if (!fired) toast('Hold ⌂ to go home: the map for the season over your country.', 'info');
       fired = false;
     });
@@ -951,29 +954,53 @@ export class Panel {
     onViewportModeChange(publish);
     publish();
 
-    let drag: { id: number; y: number; height: number; moved: boolean } | null = null;
-    handle.addEventListener('pointerdown', (event) => {
-      if (!isPhone() || event.button > 0) return;
-      drag = { id: event.pointerId, y: event.clientY, height: this.root.offsetHeight, moved: false };
-      handle.setPointerCapture(event.pointerId);
-    });
-    handle.addEventListener('pointermove', (event) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      const dy = event.clientY - drag.y;
-      if (!drag.moved && Math.abs(dy) < 6) return;
-      drag.moved = true;
-      this.root.classList.add('dragging');
-      this.root.classList.remove('collapsed');
-      const most = window.innerHeight * 0.9;
-      this.root.style.height = `${Math.round(Math.min(most, Math.max(PEEK, drag.height - dy)))}px`;
-    });
+    // A drag may start anywhere on the bar, buttons included (they are most of it): it is only taken
+    // over as a drag once the finger has moved up or down; a plain tap on a button stays that button's.
+    // A tap on the bar itself (☰, the grabber, the free space) opens the sheet, or folds it.
+    let drag: { id: number; y: number; height: number; moved: boolean; onControl: boolean } | null = null;
+    /** The click that ends a drag begun on a button must not press it. */
+    let swallowClick = false;
+    handle.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (!isPhone() || event.button > 0) return;
+        const target = event.target as Element;
+        // Only the bar's own strip: the quick tools' settings open above it but sit inside it.
+        const bar = handle.getBoundingClientRect();
+        if (event.clientY < bar.top || event.clientY > bar.bottom || target.closest('.quick-layer-flyout')) return;
+        const onControl = target !== handle && Boolean(target.closest('button, a, input, select, label, .sheet-extra'));
+        drag = { id: event.pointerId, y: event.clientY, height: this.root.offsetHeight, moved: false, onControl };
+        swallowClick = false;
+        if (!onControl) handle.setPointerCapture(event.pointerId);
+      },
+      true,
+    );
+    handle.addEventListener(
+      'pointermove',
+      (event) => {
+        if (!drag || event.pointerId !== drag.id) return;
+        const dy = event.clientY - drag.y;
+        if (!drag.moved && Math.abs(dy) < 8) return;
+        if (!drag.moved) {
+          drag.moved = true;
+          // Taken from the button under the finger (its hold or press is cancelled).
+          if (!handle.hasPointerCapture(event.pointerId)) handle.setPointerCapture(event.pointerId);
+          swallowClick = drag.onControl;
+        }
+        this.root.classList.add('dragging');
+        this.root.classList.remove('collapsed');
+        const most = window.innerHeight * 0.9;
+        this.root.style.height = `${Math.round(Math.min(most, Math.max(PEEK, drag.height - dy)))}px`;
+      },
+      true,
+    );
     const end = (event: PointerEvent) => {
       if (!drag || event.pointerId !== drag.id) return;
-      const { moved } = drag;
+      const { moved, onControl } = drag;
       drag = null;
       this.root.classList.remove('dragging');
       if (!moved) {
-        if (event.type === 'pointerup') this.setCollapsed(!this.root.classList.contains('collapsed'));
+        if (event.type === 'pointerup' && !onControl) this.setCollapsed(!this.root.classList.contains('collapsed'));
         return;
       }
       // The nearest of the three heights.
@@ -985,8 +1012,18 @@ export class Panel {
       if (nearest !== 'peek') this.snap = nearest;
       this.setCollapsed(nearest === 'peek');
     };
-    handle.addEventListener('pointerup', end);
-    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('pointerup', end, true);
+    handle.addEventListener('pointercancel', end, true);
+    handle.addEventListener(
+      'click',
+      (event) => {
+        if (!swallowClick) return;
+        swallowClick = false;
+        event.stopPropagation();
+        event.preventDefault();
+      },
+      true,
+    );
     handle.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();

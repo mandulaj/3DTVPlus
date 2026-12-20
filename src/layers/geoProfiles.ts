@@ -263,6 +263,8 @@ export class GeoProfiles {
       body,
     );
     this.card.classList.toggle('compact', compact);
+    // Marking the ends: on a phone the card takes most of the screen.
+    this.card.classList.toggle('picking', body.classList.contains('section-place'));
     this.card.hidden = false;
     document.body.classList.add('section-open');
     sheetOpened('section');
@@ -310,48 +312,174 @@ export class GeoProfiles {
     else this.askForEnds(profile, plate);
   }
 
-  /** The plate with the request to mark where its two ends meet the ground. */
+  /**
+   * The plate with the request to mark where its two ends meet the ground. The plate zooms on its own
+   * (pinch, ctrl + wheel or the buttons; drag to pan), since the page itself does not: the zoom is only
+   * for marking and goes once the section is placed. A tap marks an end; the marks can be dragged, and
+   * nothing happens until "Place" confirms them.
+   */
   private askForEnds(profile: Profile, plate: Plate): void {
     this.curtain.hide();
     const picked: PlatePoint[] = [];
-    const steps = ['Click LEFT end', 'Click RIGHT end'];
-    const step = h('span', {}, steps[0]);
+    const verb = matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click';
+    const step = h('span', { class: 'section-place-step' });
+    const stage = h('div', { class: 'section-place-stage' });
+    plate.canvas.className = 'section-place-plate';
+    const marks = h('div', { class: 'section-place-marks' });
+    const sheet = h('div', { class: 'section-place-sheet' }, plate.canvas, marks);
+    stage.append(sheet);
+
+    // ── Zoom: the plate's width is `zoom` times the stage's; scrolling the stage pans it. ──
+    const MAX_ZOOM = 10;
+    let zoom = 1;
+    /** Sets the zoom keeping the plate point under (cx, cy) on screen under (toX, toY). */
+    const zoomAt = (next: number, cx: number, cy: number, from = { zoom, left: stage.scrollLeft, top: stage.scrollTop }, toX = cx, toY = cy) => {
+      const box = stage.getBoundingClientRect();
+      const ux = (cx - box.left + from.left) / from.zoom;
+      const uy = (cy - box.top + from.top) / from.zoom;
+      zoom = Math.min(MAX_ZOOM, Math.max(1, next));
+      sheet.style.width = `${zoom * 100}%`;
+      stage.scrollLeft = ux * zoom - (toX - box.left);
+      stage.scrollTop = uy * zoom - (toY - box.top);
+    };
+    const zoomCentre = (factor: number) => {
+      const box = stage.getBoundingClientRect();
+      zoomAt(zoom * factor, box.left + box.width / 2, box.top + box.height / 2);
+    };
+    stage.addEventListener(
+      'wheel',
+      (event) => {
+        if (!event.ctrlKey) return; // a plain wheel scrolls; ctrl + wheel (and a trackpad pinch) zooms
+        event.preventDefault();
+        zoomAt(zoom * Math.exp(-event.deltaY * 0.01), event.clientX, event.clientY);
+      },
+      { passive: false },
+    );
+
+    // ── The marks ──
+    const toPlate = (clientX: number, clientY: number): PlatePoint => {
+      const box = plate.canvas.getBoundingClientRect();
+      return {
+        x: Math.min(plate.canvas.width, Math.max(0, ((clientX - box.left) / box.width) * plate.canvas.width)),
+        y: Math.min(plate.canvas.height, Math.max(0, ((clientY - box.top) / box.height) * plate.canvas.height)),
+      };
+    };
+    const undo = h('button', { type: 'button', title: 'Take the last mark back', onclick: () => { picked.pop(); render(); } }, '↶');
+    const place = h('button', { type: 'button', class: 'primary', title: 'Stand the section up between the two marks', onclick: () => {
+      if (picked.length === 2) void this.stand(profile, plate, [picked[0], picked[1]]);
+    } }, 'Place ✓');
+    const render = () => {
+      step.textContent = [`${verb} the LEFT end of the section, where it meets the ground`, `${verb} the RIGHT end`, 'Drag a mark to adjust it, then Place'][picked.length];
+      undo.disabled = picked.length === 0;
+      place.disabled = picked.length < 2;
+      marks.replaceChildren(
+        ...picked.map((point, index) => {
+          const dot = h('i', { title: 'Drag to move', 'data-label': index ? 'R' : 'L' });
+          dot.style.left = `${(point.x / plate.canvas.width) * 100}%`;
+          dot.style.top = `${(point.y / plate.canvas.height) * 100}%`;
+          dot.addEventListener('pointerdown', (event) => {
+            event.stopPropagation();
+            dot.setPointerCapture(event.pointerId);
+            dot.classList.add('dragging');
+          });
+          dot.addEventListener('pointermove', (event) => {
+            if (!dot.hasPointerCapture(event.pointerId)) return;
+            picked[index] = toPlate(event.clientX, event.clientY);
+            dot.style.left = `${(picked[index].x / plate.canvas.width) * 100}%`;
+            dot.style.top = `${(picked[index].y / plate.canvas.height) * 100}%`;
+          });
+          const drop = () => dot.classList.remove('dragging');
+          dot.addEventListener('pointerup', drop);
+          dot.addEventListener('pointercancel', drop);
+          return dot;
+        }),
+      );
+    };
+
+    // ── Touch and mouse on the plate: one finger pans (or marks, if it did not move), two pinch. ──
+    const pointers = new Map<number, { x: number; y: number }>();
+    let pan: { x: number; y: number; left: number; top: number; moved: boolean } | null = null;
+    let pinch: { distance: number; zoom: number; left: number; top: number; mx: number; my: number } | null = null;
+    const midpoint = () => {
+      const [a, b] = [...pointers.values()];
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) || 1 };
+    };
+    stage.addEventListener('pointerdown', (event) => {
+      if (event.button > 0) return;
+      stage.setPointerCapture(event.pointerId);
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pointers.size === 1) {
+        pan = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop, moved: false };
+      } else if (pointers.size === 2) {
+        const m = midpoint();
+        pinch = { distance: m.distance, zoom, left: stage.scrollLeft, top: stage.scrollTop, mx: m.x, my: m.y };
+        if (pan) pan.moved = true; // a pinch never marks
+      }
+    });
+    stage.addEventListener('pointermove', (event) => {
+      if (!pointers.has(event.pointerId)) return;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (pinch && pointers.size >= 2) {
+        const m = midpoint();
+        zoomAt(pinch.zoom * (m.distance / pinch.distance), pinch.mx, pinch.my, { zoom: pinch.zoom, left: pinch.left, top: pinch.top }, m.x, m.y);
+      } else if (pan) {
+        const dx = event.clientX - pan.x;
+        const dy = event.clientY - pan.y;
+        if (!pan.moved && Math.hypot(dx, dy) < 8) return;
+        pan.moved = true;
+        stage.classList.add('panning');
+        stage.scrollLeft = pan.left - dx;
+        stage.scrollTop = pan.top - dy;
+      }
+    });
+    const lift = (event: PointerEvent) => {
+      if (!pointers.delete(event.pointerId)) return;
+      if (pointers.size < 2) pinch = null;
+      if (pointers.size === 1) {
+        // The finger left on the plate goes on panning from where it is.
+        const [rest] = [...pointers.values()];
+        pan = { x: rest.x, y: rest.y, left: stage.scrollLeft, top: stage.scrollTop, moved: true };
+        return;
+      }
+      const tapped = pan && !pan.moved && event.type === 'pointerup';
+      pan = null;
+      stage.classList.remove('panning');
+      if (tapped && picked.length < 2) {
+        picked.push(toPlate(event.clientX, event.clientY));
+        render();
+      }
+    };
+    stage.addEventListener('pointerup', lift);
+    stage.addEventListener('pointercancel', lift);
+
     const hint = h(
       'div',
       { class: 'section-place-hint' },
       step,
-      info('Click where the LEFT end of the section meets the ground on the plate, then where the RIGHT end does. + and − enlarge the plate for a precise click. The placement is remembered; "Set again" marks the ends anew.'),
+      info('Mark where the LEFT end of the section meets the ground on the plate, then where the RIGHT end does, and Place. Pinch (or ctrl + wheel, or + and −) to enlarge the plate for a precise mark; drag to move around it. The marks can be dragged. The placement is remembered; "Set again" marks the ends anew.'),
+      h(
+        'span',
+        { class: 'section-place-tools' },
+        undo,
+        h('button', { type: 'button', title: 'Shrink the plate', onclick: () => zoomCentre(1 / 1.6) }, '−'),
+        h('button', { type: 'button', title: 'Enlarge the plate', onclick: () => zoomCentre(1.6) }, '+'),
+        h('button', { type: 'button', title: 'Whole plate', onclick: () => zoomAt(1, 0, 0) }, '⤢'),
+        place,
+      ),
     );
-    const view = h('div', { class: 'section-place' });
-    plate.canvas.className = 'section-place-plate';
-    const marks = h('div', { class: 'section-place-marks' });
-    const sheet = h('div', { class: 'section-place-sheet' }, plate.canvas, marks);
-    // Shown as wide as the card at first; the buttons enlarge it for a precise click.
-    let zoom = 1;
-    const resize = (factor: number) => {
-      zoom = Math.min(6, Math.max(1, zoom * factor));
-      sheet.style.width = `${zoom * 100}%`;
-    };
-    const tools = h(
-      'span',
-      { class: 'section-place-tools' },
-      h('button', { type: 'button', title: 'Enlarge the plate', onclick: () => resize(1.6) }, '+'),
-      h('button', { type: 'button', title: 'Shrink the plate', onclick: () => resize(1 / 1.6) }, '−'),
-    );
-    sheet.addEventListener('click', (event) => {
-      const box = plate.canvas.getBoundingClientRect();
-      const point = { x: ((event.clientX - box.left) / box.width) * plate.canvas.width, y: ((event.clientY - box.top) / box.height) * plate.canvas.height };
-      picked.push(point);
-      const dot = h('i', {});
-      dot.style.left = `${(point.x / plate.canvas.width) * 100}%`;
-      dot.style.top = `${(point.y / plate.canvas.height) * 100}%`;
-      marks.append(dot);
-      if (picked.length < 2) step.textContent = steps[1];
-      else void this.stand(profile, plate, [picked[0], picked[1]]);
-    });
-    hint.append(tools);
-    view.append(hint, sheet);
+    const view = h('div', { class: 'section-place' }, hint, stage);
+    render();
     this.fill(profile, view, false);
+    // On a phone the plate (wide, low) starts as high as the stage, at its left end, where the first mark goes.
+    if (isPhone()) {
+      requestAnimationFrame(() => {
+        const fit = stage.clientHeight / Math.max(1, sheet.offsetHeight);
+        if (fit > 1.05) {
+          zoomAt(Math.min(4, fit), stage.getBoundingClientRect().left, stage.getBoundingClientRect().top);
+          stage.scrollLeft = 0;
+        }
+      });
+    }
   }
 
   /** Works out where the plate stands from its two marked ends and shows it in the terrain. */

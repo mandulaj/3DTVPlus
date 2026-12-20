@@ -2061,15 +2061,26 @@ body.planner-open #sunbar.active ~ #status {
 .section-card-note { padding: 14px; }
 /* Marking the section's ends on the plate. */
 .section-place { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.section-place-hint { display: flex; align-items: center; gap: 10px; padding: 6px 14px; font-weight: 600; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.section-place-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px 6px 14px; font-weight: 600; background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+.section-place-step { flex: 1 1 12em; min-width: 0; }
 .section-place-tools { margin-left: auto; display: flex; gap: 4px; }
-.section-place-tools button { width: 26px; height: 24px; padding: 0; cursor: pointer; }
-.section-place-sheet { position: relative; width: 100%; flex: none; cursor: crosshair; }
-.section-place { overflow: auto; }
-.section-place-hint { position: sticky; top: 0; left: 0; z-index: 1; background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
-.section-place-plate { display: block; width: 100%; height: auto; }
+.section-place-tools button { min-width: 32px; height: 30px; padding: 0 8px; border-radius: 6px; cursor: pointer; font-size: 15px; }
+.section-place-tools button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; font-size: 13px; }
+.section-place-tools button:disabled { opacity: 0.4; cursor: default; }
+/* The plate's own zoom and pan (geoProfiles.ts askForEnds): the browser does neither here. */
+.section-place-stage { flex: 1; min-height: 0; overflow: auto; touch-action: none; overscroll-behavior: contain; background: #fff; cursor: crosshair; }
+.section-place-stage.panning { cursor: grabbing; }
+.section-place-sheet { position: relative; width: 100%; }
+.section-place-plate { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
 .section-place-marks { position: absolute; inset: 0; pointer-events: none; }
-.section-place-marks i { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid #fff; background: #e11d48; box-shadow: 0 0 0 1px #000; }
+/* A ring with a dot at its centre, so the mark does not hide the spot it marks; its letter above. */
+.section-place-marks i { position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; box-sizing: border-box; border-radius: 50%; border: 2px solid #e11d48; background: radial-gradient(circle, #e11d48 0 2px, transparent 2.5px); box-shadow: 0 0 0 1px #fff, inset 0 0 0 1px #fff; pointer-events: auto; cursor: move; touch-action: none; }
+.section-place-marks i::before { content: attr(data-label); position: absolute; bottom: calc(100% + 2px); left: 50%; transform: translateX(-50%); padding: 0 4px; border-radius: 4px; background: #e11d48; color: #fff; font: 700 11px/16px system-ui, sans-serif; }
+.section-place-marks i::after { content: ''; position: absolute; inset: -14px; border-radius: 50%; } /* a thumb-sized grip */
+.section-place-marks i.dragging { transform: scale(1.4); }
+@media (pointer: coarse) {
+  .section-place-tools button { min-width: 40px; height: 38px; }
+}
 
 /* ── Estimated snow (3D terrain) sidebar controls ── */
 .snow-sim-extra {
@@ -2765,9 +2776,29 @@ body.phone #panel > .sheet-handle {
   border-radius: 2px;
   background: color-mix(in srgb, var(--fg) 30%, transparent);
 }
+/* ☰ is a full-size tile (the whole bar folds and unfolds, but this is what a thumb aims for). */
 .sheet-burger {
-  font-size: 20px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 52px;
+  height: 44px;
+  margin-left: -6px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  font-size: 22px;
   font-weight: 400;
+}
+#panel.collapsed .sheet-burger {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+/* Keeps ⌂ clear of ☰ so a thumb on one does not land on the other. */
+.sheet-divider {
+  flex: none;
+  width: 1px;
+  height: 26px;
+  margin: 0 8px;
+  background: var(--line);
 }
 body.phone .panel-card {
   flex: 1 1 auto;
@@ -2831,6 +2862,10 @@ body.phone .section-card {
   height: min(62dvh, calc(100dvh - var(--sheet-peek) - 70px));
 }
 body.phone .section-card.compact {
+  height: auto;
+}
+body.phone .section-card.picking {
+  top: calc(8px + env(safe-area-inset-top));
   height: auto;
 }
 body.phone .cloud-slice-card,
@@ -3648,8 +3683,8 @@ body.phone .sheet-home {
   display: grid;
   place-items: center;
   flex: none;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
   border-radius: 10px;
@@ -3679,4 +3714,10 @@ body.phone .sheet-home {
 .sheet-home.holding::after {
   height: 100%;
   transition: height 0.6s linear;
+}
+
+/* The page never zooms (ui/zoomLock.ts): no double-tap zoom, no pinch on the interface. Zero specificity,
+   so every element that sets its own touch-action (the map, the plate picker, sliders) keeps it. */
+:where(html, body, body *) {
+  touch-action: pan-x pan-y;
 }

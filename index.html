@@ -20,11 +20,19 @@
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-NW7TPSCM"></script>
+    <!-- Visitor counts: self-hosted GoatCounter (stats-map.mandula.cz), no cookies, no IP addresses stored.
+         Only on the two public copies (not in dev, as a file, or on other mirrors). Sends the path only:
+         no query, and nothing after "#". -->
     <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
+      (function () {
+        if (!/^(map\.mandula\.cz|mandulaj\.github\.io)$/.test(location.hostname)) return;
+        window.goatcounter = { path: function () { return location.pathname; } };
+        var s = document.createElement('script');
+        s.async = true;
+        s.src = 'https://stats.mandula.cz/count.js';
+        s.dataset.goatcounter = 'https://stats-map.mandula.cz/count';
+        document.head.appendChild(s);
+      })();
     </script>
   </head>
   <body>

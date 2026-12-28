@@ -14,7 +14,8 @@ export interface Plate {
 export async function renderPlate(url: string): Promise<Plate> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-  const document_ = await pdfjs.getDocument({ url }).promise;
+  const loading = pdfjs.getDocument({ url });
+  const document_ = await loading.promise;
   try {
     // The first page is a cover sheet with the section's details; the drawing follows it.
     const page = await document_.getPage(Math.min(2, document_.numPages));
@@ -24,12 +25,12 @@ export async function renderPlate(url: string): Promise<Plate> {
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(viewport.width);
     canvas.height = Math.round(viewport.height);
-    const context = canvas.getContext('2d', { willReadFrequently: true })!;
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvas, canvasContext: context, viewport }).promise;
+    // Create the context first: willReadFrequently only applies to the first getContext call,
+    // and pdf.js (v6: pass the canvas, not the context) then draws into this one.
+    canvas.getContext('2d', { willReadFrequently: true });
+    await page.render({ canvas, viewport, background: '#fff' }).promise;
     return { canvas, pxPerPoint };
   } finally {
-    void document_.destroy();
+    void loading.destroy(); // pdf.js v6: the loading task frees the document and its worker
   }
 }

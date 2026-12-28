@@ -13,15 +13,15 @@
     "deploy": "sh scripts/deploy.sh"
   },
   "dependencies": {
-    "maplibre-gl": "^6.19.0",
-    "pdfjs-dist": "^5.7.284",
+    "maplibre-gl": "^6.23.0",
+    "pdfjs-dist": "^6.5.438",
     "suncalc": "^2.1.4"
   },
   "devDependencies": {
     "happy-dom": "^21.0.4",
-    "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vite-plugin-singlefile": "^2.3.4",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }

@@ -2952,7 +2952,17 @@ export class Panel {
           if (selected?.needsKey === provider) void this.layers.setBase(selected.id).then(() => this.syncBase());
         },
       });
-      return [h('label', { class: 'row' }, h('span', {}, `${KEY_PROVIDERS[provider].name} API key`), info(`${KEY_PROVIDERS[provider].help}. Keys are stored in this browser only; they are not part of shared links.`)), field];
+      const { name, help, url } = KEY_PROVIDERS[provider];
+      return [
+        h(
+          'label',
+          { class: 'row key-row' },
+          h('span', {}, `${name} API key`),
+          info(`${help}. Keys are stored in this browser only; they are not part of shared links.`, [{ label: `Get a ${name} key`, href: url }]),
+          h('a', { class: 'key-link', href: url, target: '_blank', rel: 'noopener', title: help }, 'Get a free key ↗'),
+        ),
+        field,
+      ];
     });
     const offlineStatus = h('div', { class: 'muted' });
     const downloadBtn = h(

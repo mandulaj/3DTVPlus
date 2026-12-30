@@ -6,15 +6,15 @@ export type LayerParam =
   | { kind: 'date'; daysAgo: number }
   | { kind: 'select'; options: { value: string; label: string }[]; default: string };
 
-/** Providers whose data needs a personal API key (entered under Settings, kept in the browser). */
+/** Providers whose data needs a personal API key (entered under Settings, kept in the browser); `url`: where to get one. */
 export const KEY_PROVIDERS = {
-  mapy: { name: 'Mapy.com', help: 'Free key from developer.mapy.com' },
-  windy: { name: 'Windy webcams', help: 'Free Webcams API key from api.windy.com (webcams with preview pictures)' },
-  openaip: { name: 'OpenAIP', help: 'Free API key from openaip.net (3D airspace volumes & vertical stack)' },
-  cdse: { name: 'Copernicus CDSE', help: 'Free Sentinel Hub Instance ID from dataspace.copernicus.eu (20 m HR-WSI snow cover & SAR wet snow)' },
-  os: { name: 'Ordnance Survey', help: 'Free OS Maps API key from osdatahub.os.uk (OpenData plan): the UK Outdoor map' },
-  mml: { name: 'Maanmittauslaitos', help: 'Free API key from the MML self-service (maanmittauslaitos.fi): the Finnish topographic map' },
-  sdfi: { name: 'Dataforsyningen (SDFI)', help: 'Free token from dataforsyningen.dk: the Danish topographic map' },
+  mapy: { name: 'Mapy.com', help: 'Free key from developer.mapy.com', url: 'https://developer.mapy.com/' },
+  windy: { name: 'Windy webcams', help: 'Free Webcams API key from api.windy.com (webcams with preview pictures)', url: 'https://api.windy.com/keys' },
+  openaip: { name: 'OpenAIP', help: 'Free API key from openaip.net (3D airspace volumes & vertical stack)', url: 'https://www.openaip.net/' },
+  cdse: { name: 'Copernicus CDSE', help: 'Free Sentinel Hub Instance ID from dataspace.copernicus.eu (20 m HR-WSI snow cover & SAR wet snow)', url: 'https://shapps.dataspace.copernicus.eu/dashboard/' },
+  os: { name: 'Ordnance Survey', help: 'Free OS Maps API key from osdatahub.os.uk (OpenData plan): the UK Outdoor map', url: 'https://osdatahub.os.uk/' },
+  mml: { name: 'Maanmittauslaitos', help: 'Free API key from the MML self-service (maanmittauslaitos.fi): the Finnish topographic map', url: 'https://www.maanmittauslaitos.fi/en/rajapinnat/api-avaimen-ohje' },
+  sdfi: { name: 'Dataforsyningen (SDFI)', help: 'Free token from dataforsyningen.dk: the Danish topographic map', url: 'https://dataforsyningen.dk/' },
 } as const;
 export type KeyProvider = keyof typeof KEY_PROVIDERS;
 

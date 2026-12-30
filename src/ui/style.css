@@ -3766,3 +3766,10 @@ body.phone .sheet-home {
     box-sizing: border-box;
   }
 }
+
+/* Settings: where to get each personal API key. */
+.key-row .key-link {
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
+}

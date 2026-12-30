@@ -1,6 +1,6 @@
 // Declarative catalogue of open map layers. All endpoints are keyless and
 // CORS-enabled unless `needsProxy` is set.
-import { REGION, type BBox, type MenuTheme } from './regions';
+import { REGION, REGION_COUNTRY, type BBox, type MenuTheme } from './regions';
 
 export type LayerParam =
   | { kind: 'date'; daysAgo: number }
@@ -12,6 +12,9 @@ export const KEY_PROVIDERS = {
   windy: { name: 'Windy webcams', help: 'Free Webcams API key from api.windy.com (webcams with preview pictures)' },
   openaip: { name: 'OpenAIP', help: 'Free API key from openaip.net (3D airspace volumes & vertical stack)' },
   cdse: { name: 'Copernicus CDSE', help: 'Free Sentinel Hub Instance ID from dataspace.copernicus.eu (20 m HR-WSI snow cover & SAR wet snow)' },
+  os: { name: 'Ordnance Survey', help: 'Free OS Maps API key from osdatahub.os.uk (OpenData plan): the UK Outdoor map' },
+  mml: { name: 'Maanmittauslaitos', help: 'Free API key from the MML self-service (maanmittauslaitos.fi): the Finnish topographic map' },
+  sdfi: { name: 'Dataforsyningen (SDFI)', help: 'Free token from dataforsyningen.dk: the Danish topographic map' },
 } as const;
 export type KeyProvider = keyof typeof KEY_PROVIDERS;
 
@@ -41,6 +44,8 @@ export interface LayerDef {
   note?: string;
   /** Geographic coverage bounding box; omitted means global. */
   coverage?: BBox;
+  /** The country it is the national map of (ISO 3166 code), shown as a flag; defaults to the coverage's country. */
+  country?: string;
   /** Sidebar themes this layer belongs to. */
   themes?: MenuTheme[];
   /** Extra thematic search keywords (space-separated). */
@@ -110,33 +115,43 @@ export const CATALOG: LayerDef[] = [
   }),
   base({ id: 'gibs-truecolor', group: 'Satellite', name: 'NASA MODIS true colour (daily)', tiles: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/{param}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg', maxzoom: 9, param: { kind: 'date', daysAgo: 1 }, attribution: 'NASA EOSDIS GIBS' }),
 
-  base({ id: 'at-map', group: 'Neighbours', name: 'Austria basemap.at', tiles: basemapAt('geolandbasemap', 'normal', 'png'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>', coverage: REGION.AT }),
-  base({ id: 'at-ok50', group: 'Neighbours', name: 'Austria BEV AustrianMap (ÖK50)', tiles: 'https://maps.bev.gv.at/tiles/karte/{z}/{x}/{y}.png', maxzoom: 16, attribution: '© <a href="https://www.bev.gv.at" target="_blank">BEV</a> (CC BY 4.0)', coverage: REGION.AT }),
+  base({ id: 'at-map', group: 'National maps', name: 'Austria basemap.at', tiles: basemapAt('geolandbasemap', 'normal', 'png'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>', coverage: REGION.AT }),
+  base({ id: 'at-ok50', group: 'National maps', name: 'Austria BEV AustrianMap (ÖK50)', tiles: 'https://maps.bev.gv.at/tiles/karte/{z}/{x}/{y}.png', maxzoom: 16, attribution: '© <a href="https://www.bev.gv.at" target="_blank">BEV</a> (CC BY 4.0)', coverage: REGION.AT }),
   base({
-    id: 'at-tirol-ortho', group: 'Neighbours', name: 'Tyrol aerial 20 cm (Land Tirol)',
+    id: 'at-tirol-ortho', group: 'National maps', name: 'Tyrol aerial 20 cm (Land Tirol)',
     tiles: 'https://gis.tirol.gv.at/arcgis/services/Service_Public/orthofoto/MapServer/WMSServer?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Image_Aktuell_RGB&STYLES=&FORMAT=image/jpeg&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
     maxzoom: 19, attribution: '© <a href="https://data.tirol.gv.at" target="_blank">Land Tirol (TIRIS)</a> (CC BY 4.0)', coverage: REGION.AT_TIROL,
   }),
-  base({ id: 'at-ortho', group: 'Neighbours', name: 'Austria aerial (30 cm)', tiles: basemapAt('bmaporthofoto30cm', 'normal', 'jpeg'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>', coverage: REGION.AT }),
-  base({ id: 'fr-plan', group: 'Neighbours', name: 'France IGN Plan', tiles: ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), maxzoom: 19, attribution: '© IGN-F/Géoportail', coverage: REGION.FR }),
-  base({ id: 'fr-ortho', group: 'Neighbours', name: 'France IGN aerial', tiles: ign('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), maxzoom: 19, attribution: '© IGN-F/Géoportail', coverage: REGION.FR }),
-  base({ id: 'de-topplus', group: 'Neighbours', name: 'Germany TopPlusOpen', tiles: 'https://sgx.geodatenzentrum.de/wmts_topplus_open/tile/1.0.0/web/default/WEBMERCATOR/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.bkg.bund.de" target="_blank">BKG</a>', coverage: REGION.DE }),
+  base({ id: 'at-ortho', group: 'National maps', name: 'Austria aerial (30 cm)', tiles: basemapAt('bmaporthofoto30cm', 'normal', 'jpeg'), maxzoom: 19, attribution: '<a href="https://basemap.at" target="_blank">basemap.at</a>', coverage: REGION.AT }),
+  base({ id: 'fr-plan', group: 'National maps', name: 'France IGN Plan', tiles: ign('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2', 'image/png'), maxzoom: 19, attribution: '© IGN-F/Géoportail', coverage: REGION.FR }),
+  base({ id: 'fr-ortho', group: 'National maps', name: 'France IGN aerial', tiles: ign('ORTHOIMAGERY.ORTHOPHOTOS', 'image/jpeg'), maxzoom: 19, attribution: '© IGN-F/Géoportail', coverage: REGION.FR }),
+  base({ id: 'de-topplus', group: 'National maps', name: 'Germany TopPlusOpen', tiles: 'https://sgx.geodatenzentrum.de/wmts_topplus_open/tile/1.0.0/web/default/WEBMERCATOR/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.bkg.bund.de" target="_blank">BKG</a>', coverage: REGION.DE }),
   base({
-    id: 'de-by-dtk25', group: 'Neighbours', name: 'Bavaria DTK25 (BayernAtlas)',
+    id: 'de-by-dtk25', group: 'National maps', name: 'Bavaria DTK25 (BayernAtlas)',
     tiles: 'https://geoservices.bayern.de/od/wms/dtk/v1/dtk25?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=by_dtk25&STYLES=&FORMAT=image/png&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
     maxzoom: 17, attribution: '© <a href="https://www.ldbv.bayern.de" target="_blank">Bayerische Vermessungsverwaltung</a> (CC BY 4.0)', coverage: REGION.DE_BY,
   }),
   base({
-    id: 'it-bz-topo', group: 'Neighbours', name: 'South Tyrol BaseMap topo',
-    tiles: 'https://geoservices1.civis.bz.it/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=p_bz-BaseMap:BaseMap&STYLES=&FORMAT=image/png&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256',
+    id: 'it-bz-topo', group: 'National maps', name: 'South Tyrol BaseMap topo',
+    // The province's cached WMTS (its old GeoServer WMS layer is gone: "LayerNotDefined"). JPEG only.
+    tiles: 'https://geoservices.buergernetz.bz.it/mapproxy/ows?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=p_bz-BaseMap:Basemap-Standard&STYLE=default&TILEMATRIXSET=EPSG_3857&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
     maxzoom: 18, attribution: '© Autonome Provinz Bozen (CC0)', coverage: REGION.IT_BZ,
   }),
-  base({ id: 'it-bz-ortho', group: 'Neighbours', name: 'South Tyrol aerial 2023', tiles: 'https://geoservices.buergernetz.bz.it/mapproxy/root/wmts/p_bz-Orthoimagery:Aerial-2023-RGB/EPSG_3857/{z}/{x}/{y}.png', maxzoom: 20, attribution: '© Autonome Provinz Bozen', coverage: REGION.IT_BZ }),
-  base({ id: 'no-topo', group: 'Neighbours', name: 'Norway Kartverket topo', tiles: 'https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.kartverket.no" target="_blank">Kartverket</a>', coverage: REGION.NO }),
+  base({ id: 'it-bz-ortho', group: 'National maps', name: 'South Tyrol aerial 2023', tiles: 'https://geoservices.buergernetz.bz.it/mapproxy/root/wmts/p_bz-Orthoimagery:Aerial-2023-RGB/EPSG_3857/{z}/{x}/{y}.png', maxzoom: 20, attribution: '© Autonome Provinz Bozen', coverage: REGION.IT_BZ }),
+  base({ id: 'no-topo', group: 'National maps', name: 'Norway Kartverket topo', tiles: 'https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png', maxzoom: 18, attribution: '© <a href="https://www.kartverket.no" target="_blank">Kartverket</a>', coverage: REGION.NO }),
 
-  base({ id: 'se-topo', group: 'Worldwide topo', name: 'Sweden Lantmäteriet topo', tiles: 'https://maps.lantmateriet.se/open/topowebb-ccby/v1/wmts/1.0.0/topowebb/default/3857/{z}/{y}/{x}.png', maxzoom: 15, attribution: '© <a href="https://www.lantmateriet.se" target="_blank">Lantmäteriet</a> (CC BY 4.0)', coverage: REGION.SE }),
-  base({ id: 'us-topo', group: 'Worldwide topo', name: 'USA USGS National Map topo', tiles: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', maxzoom: 16, attribution: 'USGS National Map (Public Domain)', coverage: REGION.US }),
-  base({ id: 'jp-gsi', group: 'Worldwide topo', name: 'Japan GSI topo', tiles: 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', maxzoom: 18, attribution: '© <a href="https://maps.gsi.go.jp" target="_blank">GSI Japan</a>', coverage: REGION.JP }),
+  base({ id: 'se-topo', group: 'National maps', name: 'Sweden Lantmäteriet topo', tiles: 'https://maps.lantmateriet.se/open/topowebb-ccby/v1/wmts/1.0.0/topowebb/default/3857/{z}/{y}/{x}.png', maxzoom: 15, attribution: '© <a href="https://www.lantmateriet.se" target="_blank">Lantmäteriet</a> (CC BY 4.0)', coverage: REGION.SE }),
+  base({ id: 'us-topo', group: 'National maps', name: 'USA USGS National Map topo', tiles: 'https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}', maxzoom: 16, attribution: 'USGS National Map (Public Domain)', coverage: REGION.US }),
+  base({ id: 'jp-gsi', group: 'National maps', name: 'Japan GSI topo', tiles: 'https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', maxzoom: 18, attribution: '© <a href="https://maps.gsi.go.jp" target="_blank">GSI Japan</a>', coverage: REGION.JP }),
+  base({ id: 'fr-scan25', group: 'National maps', name: 'France IGN SCAN 25 (TOP 25)', tiles: 'https://data.geopf.fr/private/wmts?apikey=ign_scan_ws&SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&STYLE=normal&TILEMATRIXSET=PM&LAYER=GEOGRAPHICALGRIDSYSTEMS.MAPS.SCAN25TOUR&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', minzoom: 6, maxzoom: 16, attribution: '© <a href="https://www.ign.fr" target="_blank">IGN</a>', coverage: REGION.FR, note: 'Served with IGN\'s public demonstration key.' }),
+  base({ id: 'es-mtn', group: 'National maps', name: 'Spain IGN MTN topo', tiles: 'https://www.ign.es/wmts/mapa-raster?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=MTN&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', maxzoom: 18, attribution: '<a href="https://www.scne.es" target="_blank">CC BY 4.0 scne.es</a>', coverage: REGION.ES }),
+  base({ id: 'it-veneto-ctr', group: 'National maps', name: 'Veneto CTR topo (Dolomites)', tiles: 'https://idt2.regione.veneto.it/gwc/service/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=rv:ctr_col&STYLE=&TILEMATRIXSET=EPSG:900913&FORMAT=image/jpeg&TILEMATRIX=EPSG:900913:{z}&TILEROW={y}&TILECOL={x}', maxzoom: 18, attribution: '© <a href="https://idt2.regione.veneto.it" target="_blank">Regione del Veneto</a>', coverage: REGION.IT_VENETO }),
+  base({ id: 'it-lombardia-ctr', group: 'National maps', name: 'Lombardy CTR topo (Valtellina)', tiles: 'https://www.cartografia.servizirl.it/arcgis2/rest/services/BaseMap/CTR_DBT_WM/MapServer/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png&f=image', maxzoom: 18, attribution: '© <a href="https://www.geoportale.regione.lombardia.it" target="_blank">Regione Lombardia</a>', coverage: REGION.IT_LOMBARDY }),
+  base({ id: 'ca-toporama', group: 'National maps', name: 'Canada NRCan Toporama', tiles: 'https://maps.geogratis.gc.ca/wms/toporama_en?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=WMS-Toporama&STYLES=&SRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/png', maxzoom: 17, attribution: '© Natural Resources Canada (<a href="https://open.canada.ca/en/open-government-licence-canada" target="_blank">OGL-Canada</a>)', coverage: REGION.CA }),
+  base({ id: 'ca-cbmt', group: 'National maps', name: 'Canada NRCan base map (CBMT)', tiles: 'https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBMT_CBCT_GEOM_3857/MapServer/tile/{z}/{y}/{x}', maxzoom: 15, attribution: '© Natural Resources Canada (<a href="https://open.canada.ca/en/open-government-licence-canada" target="_blank">OGL-Canada</a>)', coverage: REGION.CA }),
+  base({ id: 'gb-os-outdoor', group: 'National maps', name: 'UK Ordnance Survey Outdoor', tiles: 'https://api.os.uk/maps/raster/v1/zxy/Outdoor_3857/{z}/{x}/{y}.png?key={key}', minzoom: 7, maxzoom: 16, attribution: 'Contains OS data © Crown copyright and database rights', coverage: REGION.GB, needsKey: 'os' }),
+  base({ id: 'fi-mml', group: 'National maps', name: 'Finland MML maastokartta', tiles: 'https://avoin-karttakuva.maanmittauslaitos.fi/avoin/wmts/1.0.0/maastokartta/default/WGS84_Pseudo-Mercator/{z}/{y}/{x}.png?api-key={key}', maxzoom: 16, attribution: '© <a href="https://www.maanmittauslaitos.fi" target="_blank">Maanmittauslaitos</a> (CC BY 4.0)', coverage: REGION.FI, needsKey: 'mml' }),
+  base({ id: 'dk-skaermkort', group: 'National maps', name: 'Denmark SDFI skærmkort', tiles: 'https://api.dataforsyningen.dk/topo_skaermkort_webmercator_DAF?token={key}&SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=topo_skaermkort&STYLE=default&TILEMATRIXSET=GoogleMapsCompatible&FORMAT=image/png&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}', maxzoom: 18, attribution: '© <a href="https://sdfi.dk" target="_blank">SDFI</a>', coverage: REGION.DK, needsKey: 'sdfi', note: 'Not yet tested with a token: if it stays blank, the service name may differ.' }),
 
   // ───────────── Overlays ─────────────
   overlay({ id: 'ch-hiking', group: 'Routes (CH)', name: 'Hiking trails', tiles: swiss('ch.swisstopo.swisstlm3d-wanderwege', 'png'), maxzoom: 18, attribution: SWISSTOPO, coverage: REGION.CH, themes: ['hiking', 'mountaineering'], keywords: 'hiking trail path mountain alpine switzerland wanderweg' }),
@@ -311,6 +326,11 @@ export const CATALOG: LayerDef[] = [
 
 export const DEFAULT_BASE = 'ch-map';
 export const byId = new Map(CATALOG.map((l) => [l.id, l]));
+
+/** The country a layer is the national map of (its flag in the menu), if any. */
+export function countryOf(def: LayerDef): string | undefined {
+  return def.country ?? (def.coverage ? REGION_COUNTRY.get(def.coverage) : undefined);
+}
 
 export function defaultParam(def: LayerDef): string | undefined {
   if (!def.param) return undefined;

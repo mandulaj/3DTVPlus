@@ -87,10 +87,13 @@ input {
 .panel-footer {
   display: flex;
   flex-direction: column;
-  flex: 0 1 auto;
+  /* Does not shrink: the menu above has far more content, and shrinking in proportion squeezed the
+     tracks and legends to a few pixels (off the bottom of the phone sheet). Capped, it scrolls itself. */
+  flex: 0 0 auto;
   min-height: 0;
-  max-height: 38%;
+  max-height: 45%;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .panel-footer:empty {
   display: none;
@@ -986,7 +989,7 @@ body.planner-open #sunbar {
 }
 .plan-menu {
   position: fixed;
-  z-index: 20;
+  z-index: 60; /* over the phone sheet (34) and the cards; it lives in <body>, see planner.ts */
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1182,16 +1185,16 @@ body.planner-open #panel {
   flex-shrink: 0;
 }
 /* Viewing a saved track: only the controls that make sense without editing. */
-#planner.readonly .edit {
+:is(#planner, .plan-menu).readonly .edit {
   display: none;
 }
-#planner:not(.readonly) .view {
+:is(#planner, .plan-menu):not(.readonly) .view {
   display: none;
 }
 
 /* "Save" until the route is in the track list; "Copy" once it is. */
-#planner.linked .unlinked,
-#planner:not(.linked) .linked {
+:is(#planner, .plan-menu).linked .unlinked,
+:is(#planner, .plan-menu):not(.linked) .linked {
   display: none;
 }
 
@@ -1208,7 +1211,7 @@ body.planner-open #panel {
 }
 
 /* Controls that only make sense for a recording with heights. */
-#planner:not(.has-recorded-heights) .recorded-only {
+:is(#planner, .plan-menu):not(.has-recorded-heights) .recorded-only {
   display: none;
 }
 /* Many statistics (recordings): three columns instead of two. */
@@ -1227,10 +1230,10 @@ body.planner-open #panel {
 .look-mode.on {
   background: var(--accent) !important;
 }
-#planner:not(.drawing) .drawing-only {
+:is(#planner, .plan-menu):not(.drawing) .drawing-only {
   display: none;
 }
-#planner.drawing .not-drawing {
+:is(#planner, .plan-menu).drawing .not-drawing {
   display: none;
 }
 #planner .drawing-only {
@@ -3720,4 +3723,46 @@ body.phone .sheet-home {
    so every element that sets its own touch-action (the map, the plate picker, sliders) keeps it. */
 :where(html, body, body *) {
   touch-action: pan-x pan-y;
+}
+
+/* "Other regions": layers for places outside the map view, collapsed at the end of their section (panel.ts fillElsewhere). */
+.elsewhere {
+  margin: 6px 0 2px;
+  border-top: 1px dashed var(--line);
+}
+.elsewhere > summary {
+  padding: 6px 2px 4px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.elsewhere[open] > summary {
+  color: var(--fg);
+}
+.elsewhere-body {
+  display: flex;
+  flex-direction: column;
+}
+.elsewhere-base {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.elsewhere-base:hover {
+  background: var(--line);
+}
+@media (pointer: coarse) {
+  .elsewhere > summary,
+  .elsewhere-base {
+    min-height: 40px;
+    box-sizing: border-box;
+  }
 }

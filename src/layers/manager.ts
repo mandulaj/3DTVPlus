@@ -121,7 +121,7 @@ export class LayerManager {
   async setAutoBase(mode: AutoBaseMode): Promise<void> {
     this.autoBaseMode = mode;
     const c = this.map.getCenter();
-    const resolved = resolveAutoBase(mode, c.lng, c.lat, Boolean(this.getKey('mapy')));
+    const resolved = resolveAutoBase(mode, c.lng, c.lat, (provider) => Boolean(this.getKey(provider)), this.map.getZoom());
     if (resolved === this.baseId) {
       this.onChange();
       return;
@@ -133,7 +133,7 @@ export class LayerManager {
   async refreshAutoBase(): Promise<void> {
     if (!this.autoBaseMode) return;
     const c = this.map.getCenter();
-    const resolved = resolveAutoBase(this.autoBaseMode, c.lng, c.lat, Boolean(this.getKey('mapy')));
+    const resolved = resolveAutoBase(this.autoBaseMode, c.lng, c.lat, (provider) => Boolean(this.getKey(provider)), this.map.getZoom());
     if (resolved === this.baseId) return;
     await this.applyBase(resolved, undefined);
   }

@@ -1,7 +1,7 @@
 import { glassEnabled, setGlass } from './glass';
 import type * as maplibregl from 'maplibre-gl';
 import type { AutoBaseMode } from '../layers/autoBase';
-import { CATALOG, KEY_PROVIDERS, byId, defaultParam, type KeyProvider, type LayerDef } from '../layers/catalog';
+import { CATALOG, KEY_PROVIDERS, byId, countryOf, defaultParam, type KeyProvider, type LayerDef } from '../layers/catalog';
 import { layerMeta } from '../layers/layerInfo';
 import type { LayerManager } from '../layers/manager';
 import { SAC_DISCIPLINES, type SacDiscipline, type SacRoutes } from '../layers/sac';
@@ -22,7 +22,7 @@ import { REPORT_ACTIVITIES, REPORT_SPANS, reportLegend, type ReportTheme } from 
 import { skitourLegend } from '../layers/skitour';
 import type { CustomLayers } from '../layers/customLayers';
 import { METEO_MODELS, METEO_VARS, type MeteoModel, type MeteoVar } from '../layers/meteoOverlay';
-import { MENU_THEMES, REGION, THEME_COLOURS, inSwitzerland, intersectsViewport, matchesQuery, matchesThemes, type BBox, type MenuTheme } from '../layers/regions';
+import { MENU_THEMES, REGION, THEME_COLOURS, flagOf, inSwitzerland, intersectsViewport, matchesQuery, matchesThemes, type BBox, type MenuTheme } from '../layers/regions';
 import { groundBounds } from '../viewport';
 import { renderLegendBox } from './legends';
 import { baseIconKey, baseOptionGlyph, LAYER_ICON_SVG, layerIconEl, overlayIconKey } from './layerIcons';
@@ -148,6 +148,12 @@ interface FilterItem {
 /** Ready colours for imported layers: distinct on maps and on aerial pictures. */
 const CUSTOM_COLOURS = ['#e11d48', '#ea580c', '#eab308', '#16a34a', '#0891b2', '#2563eb', '#7c3aed', '#db2777', '#111827', '#ffffff'];
 
+/** A layer's name with its country's flag before it (national maps), and 🔑 after it when it needs the user's own key. */
+function flagged(def: LayerDef, name = def.name): string {
+  const flag = flagOf(countryOf(def));
+  return `${flag ? `${flag} ` : ''}${name}${def.needsKey ? ' 🔑' : ''}`;
+}
+
 const CORE_SECTIONS = new Set(['base', 'terrain', 'weather', 'custom', 'settings']);
 const ROUTE_SUBSECTIONS = new Set(['ski', 'hiking', 'cycling', 'global']);
 const SECTION_THEMES: Partial<Record<string, MenuTheme>> = {
@@ -176,9 +182,11 @@ export class Panel {
   private lastThemesKey = '';
   /** The theme buttons pressed changed (by hand or by a preset). */
   onThemesChange: (themes: MenuTheme[]) => void = () => {};
-  private showAllRegions = false;
+  /** Where each menu item sits in its section, so it can go back there from "Other regions". */
+  private itemHomes = new WeakMap<HTMLElement, Comment>();
+  /** Each section's collapsed "Other regions" group: items for places outside the view. */
+  private elsewhereBoxes = new Map<string, { details: HTMLDetailsElement; count: HTMLElement; body: HTMLElement }>();
   private savedOpenState: Map<string, boolean> | null = null;
-  private regionStatusEl = h('span', { class: 'muted region-count' });
   private resetFilterBtn!: HTMLButtonElement;
   private noResultsEl = h('div', { class: 'muted menu-no-results', hidden: true }, 'No layers match your filter.');
   private filterTimer: number | null = null;
@@ -500,31 +508,15 @@ export class Panel {
     });
     const themeStrip = h('div', { class: 'theme-pills', role: 'group', 'aria-label': 'Filter by theme' }, ...pills);
 
-    const regionBox = h('input', {
-      type: 'checkbox',
-      checked: this.showAllRegions,
-      onchange: () => {
-        this.showAllRegions = regionBox.checked;
-        this.applyFilters();
-        this.syncBaseOptions();
-      },
-    });
     const regionRow = h(
       'div',
       { class: 'region-bar' },
-      h(
-        'label',
-        { class: 'region-toggle', title: 'Show layers outside the current map view (e.g. Norway, USA, Austria, Japan)' },
-        regionBox,
-        h('span', {}, 'All regions'),
-      ),
-      this.regionStatusEl,
       (this.resetFilterBtn = h(
         'button',
         {
           type: 'button',
           class: 'filter-reset-btn',
-          title: 'Reset search, themes and region filter',
+          title: 'Reset search and themes',
           hidden: true,
           onclick: () => {
             searchInput.value = '';
@@ -538,8 +530,6 @@ export class Panel {
               p.classList.remove('on');
               p.setAttribute('aria-pressed', 'false');
             }
-            this.showAllRegions = false;
-            regionBox.checked = false;
             this.applyFilters();
             this.syncBaseOptions();
           },
@@ -581,7 +571,7 @@ export class Panel {
     }
 
     const visibleInSection = new Map<string, number>();
-    let hiddenByRegion = 0;
+    const elsewhere = new Map<string, HTMLElement[]>();
     let totalVisible = 0;
 
     for (const item of this.filterItems) {
@@ -592,22 +582,27 @@ export class Panel {
       const active = item.isActive();
       const queryOk = !isSearching || matchesQuery(query, item.searchText, item.themes);
       const themeOk = !hasThemes || item.themes === undefined || matchesThemes(item.themes, this.activeThemes) || active;
-      const regionOk = this.showAllRegions || isSearching || intersectsViewport(item.coverage, view) || active;
-
-      if (queryOk && themeOk && !regionOk) hiddenByRegion++;
-      const show = queryOk && themeOk && regionOk && (active || (item.available?.() ?? true));
+      // Outside the view (and off): not hidden, but moved into the section's collapsed "Other regions".
+      const inView = isSearching || active || intersectsViewport(item.coverage, view);
+      const show = queryOk && themeOk && (active || (item.available?.() ?? true));
       item.el.hidden = !show;
+      this.placeItem(item.el, inView);
+      if (!inView) {
+        if (show) elsewhere.set(item.sectionId, [...(elsewhere.get(item.sectionId) ?? []), item.el]);
+        continue;
+      }
 
       if (show) {
         totalVisible++;
         visibleInSection.set(item.sectionId, (visibleInSection.get(item.sectionId) ?? 0) + 1);
       }
     }
+    this.fillElsewhere(elsewhere);
 
     // Show/hide each section based on visible items (and core status).
     for (const [id, el] of this.sections) {
       if (id === 'routes') continue; // handled after its children
-      const count = visibleInSection.get(id) ?? 0;
+      const count = (visibleInSection.get(id) ?? 0) + (elsewhere.get(id)?.length ?? 0);
       const isCore = CORE_SECTIONS.has(id);
       let showSection: boolean;
       if (isSearching) {
@@ -637,18 +632,43 @@ export class Panel {
       if (isSearching && anyRouteSubVisible) routesEl.open = true;
     }
 
-    // Update region status hint, reset button & no-results message.
-    if (this.showAllRegions) {
-      this.regionStatusEl.textContent = 'showing all';
-    } else if (hiddenByRegion > 0) {
-      this.regionStatusEl.textContent = `${hiddenByRegion} outside view`;
-    } else {
-      this.regionStatusEl.textContent = '';
-    }
-    if (this.resetFilterBtn) {
-      this.resetFilterBtn.hidden = !(isSearching || hasThemes || this.showAllRegions);
-    }
+    // Reset button & no-results message.
+    if (this.resetFilterBtn) this.resetFilterBtn.hidden = !(isSearching || hasThemes);
     this.noResultsEl.hidden = !(isSearching && totalVisible === 0);
+  }
+
+  /** Puts a menu item back in its place in its section, or takes it out (to "Other regions"). */
+  private placeItem(el: HTMLElement, inView: boolean): void {
+    let home = this.itemHomes.get(el);
+    if (!home) {
+      if (!el.parentNode) return;
+      home = document.createComment('menu item');
+      el.before(home);
+      this.itemHomes.set(el, home);
+    }
+    if (inView && home.nextSibling !== el) home.after(el);
+  }
+
+  /** Fills each section's collapsed "Other regions" group (made on first use, kept last in the section). */
+  private fillElsewhere(items: Map<string, HTMLElement[]>): void {
+    for (const [id, section] of this.sections) {
+      const list = items.get(id) ?? [];
+      let box = this.elsewhereBoxes.get(id);
+      if (!box && !list.length) continue;
+      const sectionBody = section.querySelector<HTMLElement>(':scope > .section-body');
+      if (!sectionBody) continue;
+      if (!box) {
+        const count = h('span', { class: 'muted' });
+        const body = h('div', { class: 'elsewhere-body' });
+        const details = h('details', { class: 'elsewhere' }, h('summary', { title: 'Layers for places outside the current map view' }, 'Other regions ', count), body) as HTMLDetailsElement;
+        box = { details, count, body };
+        this.elsewhereBoxes.set(id, box);
+      }
+      if (sectionBody.lastElementChild !== box.details) sectionBody.append(box.details);
+      box.body.replaceChildren(...list);
+      box.count.textContent = `(${list.length})`;
+      box.details.hidden = list.length === 0;
+    }
   }
 
   /** Hides any `.group-title` inside a section body that has no visible non-title sibling before the next `.group-title`. */
@@ -2433,6 +2453,7 @@ export class Panel {
           this.baseAutoStatus,
           h('div', { class: 'base-select-row' }, this.baseActiveIcon, select, this.baseInfoSlot),
           this.baseParamBox,
+          this.baseElsewhere,
         ),
         sectionId: 'base',
         searchText: 'base map auto aerial topo winter relief swisstopo satellite imagery mapy osm opentopo cyclosm usgs austria france germany norway sweden japan',
@@ -2454,6 +2475,14 @@ export class Panel {
   }
 
   private peaksBox!: HTMLInputElement;
+  private baseElsewhereBody = h('div', { class: 'elsewhere-body' });
+  private baseElsewhereCount = h('span', { class: 'muted' });
+  private baseElsewhere = h(
+    'details',
+    { class: 'elsewhere' },
+    h('summary', { title: 'Base maps for places outside the current map view' }, 'Other regions ', this.baseElsewhereCount),
+    this.baseElsewhereBody,
+  ) as HTMLDetailsElement;
 
   private setPeaks(on: boolean): void {
     this.terrain.peaks = on;
@@ -2495,15 +2524,28 @@ export class Panel {
       ),
       h('option', { value: '' }, `${baseOptionGlyph(null)} Relief (no base map)`),
     );
+    // Maps for the view (and the current one) in the list; the rest in "Other regions" below it.
+    const others: LayerDef[] = [];
     for (const [group, defs] of groupBy(CATALOG.filter((l) => l.role === 'base'), (l) => l.group)) {
-      const visibleDefs = defs.filter(
-        (def) => this.showAllRegions || def.id === current || intersectsViewport(def.coverage, view),
-      );
+      const visibleDefs = defs.filter((def) => {
+        const inView = def.id === current || intersectsViewport(def.coverage, view);
+        if (!inView) others.push(def);
+        return inView;
+      });
       if (!visibleDefs.length) continue;
       const optgroup = h('optgroup', { label: group });
-      for (const def of visibleDefs) optgroup.append(h('option', { value: def.id }, `${baseOptionGlyph(def.id)} ${def.name}`));
+      for (const def of visibleDefs) optgroup.append(h('option', { value: def.id }, `${baseOptionGlyph(def.id)} ${flagged(def)}`));
       fragment.append(optgroup);
     }
+    others.sort((x, y) => (countryOf(x) ?? '').localeCompare(countryOf(y) ?? '') || x.name.localeCompare(y.name));
+    this.baseElsewhereBody.replaceChildren(
+      ...others.map((def) => h('button', { type: 'button', class: 'elsewhere-base', title: `Use ${def.name} as the base map`, onclick: () => {
+        this.baseSelect.value = def.id; // not in the list until the view moves there: pickBase rebuilds it
+        this.pickBase(def.id);
+      } }, `${baseOptionGlyph(def.id)} ${flagged(def)}`)),
+    );
+    this.baseElsewhereCount.textContent = `(${others.length})`;
+    this.baseElsewhere.hidden = others.length === 0;
     this.baseSelect.replaceChildren(fragment);
     const auto = this.layers.autoBaseMode;
     this.baseSelect.value = auto ? `auto:${auto}` : current;
@@ -2556,7 +2598,7 @@ export class Panel {
     const def = this.layers.baseId ? byId.get(this.layers.baseId) : undefined;
     if (autoMode) {
       this.baseAutoStatus.hidden = false;
-      this.baseAutoStatus.textContent = `Auto → ${def?.name ?? 'Relief only'}`;
+      this.baseAutoStatus.textContent = `Auto → ${def ? flagged(def) : 'Relief only'}`;
     } else {
       this.baseAutoStatus.hidden = true;
     }
@@ -2602,7 +2644,7 @@ export class Panel {
       { class: 'row' },
       checkbox,
       layerIconEl(overlayIconKey(def.id)),
-      h('span', {}, displayName),
+      h('span', {}, flagged(def, displayName)),
       info(meta.text, meta.links),
       def.needsProxy ? h('span', { class: 'badge', title: 'Needs a proxy: on the page\'s own server or set under Settings' }, 'proxy') : null,
     );

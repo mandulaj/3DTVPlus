@@ -42,7 +42,33 @@ export const REGION = {
   JP: [122.5, 24.0, 146.0, 45.8] as BBox,
   /** New Zealand. */
   NZ: [166.0, -47.5, 179.0, -34.0] as BBox,
+  /** Spain (mainland, Balearics, Canaries). */
+  ES: [-18.2, 27.6, 4.4, 43.9] as BBox,
+  /** Veneto (Dolomites, Cortina). */
+  IT_VENETO: [10.6, 44.7, 13.1, 46.7] as BBox,
+  /** Lombardy (Bormio, Valtellina, Livigno). */
+  IT_LOMBARDY: [8.5, 44.65, 11.45, 46.65] as BBox,
+  /** Great Britain. */
+  GB: [-10.8, 49.8, 2.0, 61.0] as BBox,
+  /** Finland. */
+  FI: [19.0, 59.4, 31.6, 70.1] as BBox,
+  /** Denmark. */
+  DK: [8.0, 54.5, 15.2, 57.8] as BBox,
 } as const;
+
+/** The country a regional box belongs to (ISO 3166 code), for the flag beside national layers. Areas across borders have none. */
+export const REGION_COUNTRY = new Map<BBox, string>([
+  [REGION.CH, 'CH'], [REGION.AT, 'AT'], [REGION.AT_TIROL, 'AT'], [REGION.FR, 'FR'], [REGION.FR_ALPS_PYR, 'FR'],
+  [REGION.DE, 'DE'], [REGION.DE_BY, 'DE'], [REGION.IT_BZ, 'IT'], [REGION.IT_VENETO, 'IT'], [REGION.IT_LOMBARDY, 'IT'],
+  [REGION.NO, 'NO'], [REGION.SE, 'SE'], [REGION.US, 'US'], [REGION.CA, 'CA'], [REGION.JP, 'JP'], [REGION.NZ, 'NZ'],
+  [REGION.ES, 'ES'], [REGION.GB, 'GB'], [REGION.FI, 'FI'], [REGION.DK, 'DK'],
+]);
+
+/** A country's flag as an emoji, from its two-letter ISO code ('' for anything else). */
+export function flagOf(code: string | undefined): string {
+  if (!code || !/^[A-Z]{2}$/.test(code)) return '';
+  return String.fromCodePoint(...[...code].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+}
 
 // Rough outline of Switzerland (lng, lat), for choices that hold inside the country only, not in
 // the borderlands the CH box takes in (Swiss aerial pictures end at the border).

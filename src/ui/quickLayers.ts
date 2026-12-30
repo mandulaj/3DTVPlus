@@ -17,14 +17,14 @@ export interface QuickLayersHooks {
   onOverlayToggled: (id: string) => void;
   onOverlayOpacity: (id: string) => void;
   onSnowPatch: (patch: Partial<EstimatedSnowState>) => void;
-  /** The SLF measured snow-depth map (Switzerland): whether it is on, and switching it. */
-  slfSnowOn: () => boolean;
-  onSlfSnow: (on: boolean) => void;
+  /** Measured snow depth, from whichever source covers the view (layers/snowDepthAuto.ts). */
+  snowDepthOn: () => boolean;
+  onSnowDepth: (on: boolean) => void;
   /** The weather tool's switches, first one being what its button toggles (summit weather). */
   weatherItems: () => { label: string; on: () => boolean; set: (on: boolean) => void }[];
-  /** Avalanche bulletins: Switzerland (SLF) and Austria / Italy (EAWS). */
-  bulletinsOn: () => { ch: boolean; eaws: boolean };
-  onBulletin: (which: 'ch' | 'eaws', on: boolean) => void;
+  /** Avalanche danger: every bulletin (each draws only its own regions). */
+  avalancheOn: () => boolean;
+  onAvalanche: (on: boolean) => void;
 }
 
 export class QuickLayersControl {
@@ -36,12 +36,11 @@ export class QuickLayersControl {
   private baseModeBtns = new Map<AutoBaseMode | 'relief', HTMLButtonElement>();
 
   private slopeBtn!: HTMLButtonElement;
-  private slfSnowBox!: HTMLInputElement;
+  private snowDepthBox!: HTMLInputElement;
   private bulletinBtn!: HTMLButtonElement;
   private weatherBtn!: HTMLButtonElement;
   private weatherChecks: { item: { label: string; on: () => boolean }; box: HTMLInputElement }[] = [];
-  private bulletinChBox!: HTMLInputElement;
-  private bulletinEawsBox!: HTMLInputElement;
+  private avalancheBox!: HTMLInputElement;
   private aspectBtn!: HTMLButtonElement;
   private snowBtn!: HTMLButtonElement;
 
@@ -388,14 +387,13 @@ export class QuickLayersControl {
   }
 
   private buildBulletinTool(): void {
-    const changed = (which: 'ch' | 'eaws', box: HTMLInputElement) => {
-      this.hooks.onBulletin(which, box.checked);
+    // Two switches; which provider serves them depends on where the map is. The full menu keeps each provider's own switch.
+    this.avalancheBox = h('input', { type: 'checkbox', onchange: () => {
+      this.hooks.onAvalanche(this.avalancheBox.checked);
       this.sync();
-    };
-    this.bulletinChBox = h('input', { type: 'checkbox', onchange: () => changed('ch', this.bulletinChBox) });
-    this.bulletinEawsBox = h('input', { type: 'checkbox', onchange: () => changed('eaws', this.bulletinEawsBox) });
-    this.slfSnowBox = h('input', { type: 'checkbox', onchange: () => {
-      this.hooks.onSlfSnow(this.slfSnowBox.checked);
+    } });
+    this.snowDepthBox = h('input', { type: 'checkbox', onchange: () => {
+      this.hooks.onSnowDepth(this.snowDepthBox.checked);
       this.sync();
     } });
     const scale = h(
@@ -410,24 +408,21 @@ export class QuickLayersControl {
     );
     const { btn, wrap } = this.makeTool(
       LAYER_ICON_SVG.avalancheBulletin,
-      'Avalanche bulletin and SLF snow',
+      'Avalanche danger and snow depth',
       'Avalanche bulletin',
-      () => this.bulletinChBox.checked || this.bulletinEawsBox.checked || this.slfSnowBox.checked,
+      () => this.hooks.avalancheOn() || this.hooks.snowDepthOn(),
       () => {
-        // On: the bulletins. Off: everything this tool holds, the SLF snow map too (as a preset leaves it).
-        const b = this.hooks.bulletinsOn();
-        const anyOn = b.ch || b.eaws || this.hooks.slfSnowOn();
-        this.hooks.onBulletin('ch', !anyOn);
-        this.hooks.onBulletin('eaws', !anyOn);
-        if (anyOn && this.hooks.slfSnowOn()) this.hooks.onSlfSnow(false);
+        // On: avalanche danger. Off: everything this tool holds, snow depth too.
+        const anyOn = this.hooks.avalancheOn() || this.hooks.snowDepthOn();
+        this.hooks.onAvalanche(!anyOn);
+        if (anyOn && this.hooks.snowDepthOn()) this.hooks.onSnowDepth(false);
         this.sync();
       },
       [
-        h('div', { class: 'ql-head' }, h('strong', {}, 'Avalanche bulletin')),
+        h('div', { class: 'ql-head' }, h('strong', {}, 'Avalanche & snow')),
         scale,
-        h('label', { class: 'ql-check' }, this.bulletinChBox, h('span', {}, 'Switzerland (SLF)')),
-        h('label', { class: 'ql-check ql-check-plain' }, this.bulletinEawsBox, h('span', {}, 'Austria / Italy (EAWS)')),
-        h('label', { class: 'ql-check', title: 'Measured snow depth from SLF (Switzerland)' }, this.slfSnowBox, h('span', {}, 'SLF snow depth map (CH)')),
+        h('label', { class: 'ql-check', title: 'The avalanche bulletin for wherever the map is (SLF in Switzerland, EAWS in Austria and Italy)' }, this.avalancheBox, h('span', {}, 'Avalanche danger')),
+        h('label', { class: 'ql-check', title: 'Measured snow depth for wherever the map is (SLF, SNOWGRID, seNorge, SNODAS; satellite snow cover elsewhere). Follows the map.' }, this.snowDepthBox, h('span', {}, 'Snow depth')),
       ],
     );
     this.bulletinBtn = btn;
@@ -459,16 +454,14 @@ export class QuickLayersControl {
 
   /** Sync button states and flyout sliders from LayerManager & SnowController. */
   sync(): void {
-    if (this.slfSnowBox) this.slfSnowBox.checked = this.hooks.slfSnowOn();
+    if (this.snowDepthBox) this.snowDepthBox.checked = this.hooks.snowDepthOn();
     if (this.weatherBtn) {
       for (const { item, box } of this.weatherChecks) box.checked = item.on();
       this.setActive(this.weatherBtn, this.weatherChecks[0].box.checked);
     }
     if (this.bulletinBtn) {
-      const b = this.hooks.bulletinsOn();
-      this.bulletinChBox.checked = b.ch;
-      this.bulletinEawsBox.checked = b.eaws;
-      this.setActive(this.bulletinBtn, b.ch || b.eaws || this.slfSnowBox.checked);
+      this.avalancheBox.checked = this.hooks.avalancheOn();
+      this.setActive(this.bulletinBtn, this.avalancheBox.checked || this.snowDepthBox.checked);
     }
     // Base map button
     const autoMode = this.layers.autoBaseMode;

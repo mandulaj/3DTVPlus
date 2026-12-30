@@ -77,6 +77,8 @@ import { formatGeologyHtml, geologyAt, GeologyAgeLayer, geologyLegend } from './
 import { decodeFilter, encodeFilter, type SacColourMode } from './layers/routeFilter';
 import { SAC_DISCIPLINES, SacRoutes, type SacDiscipline } from './layers/sac';
 import { lockPageZoom } from './ui/zoomLock';
+import { SNOW_DEPTH_SOURCES, snowDepthSourcesFor, type SnowDepthSource } from './layers/snowDepthAuto';
+import { groundBounds } from './viewport';
 
 initGlass();
 
@@ -248,7 +250,7 @@ map.once('load', async () => {
   panel.onKey = (provider) => {
     if (provider === 'windy') webcams.refresh();
     if (provider === 'openaip') airspace.refresh();
-    if (provider === 'mapy') void layers.refreshAutoBase();
+    void layers.refreshAutoBase(); // a new key may make a national map available
   };
   if (hash.get('cams')) {
     panel.webcamBox.checked = true;
@@ -533,18 +535,67 @@ map.once('load', async () => {
   };
   panel.onSnowgridOpacity = (opacity) => snowgrid.setOpacity(opacity);
 
+  // "Snow depth" in the avalanche tool: the measured source(s) covering the view, following the map.
+  const snowDepth = (() => {
+    const isOn = (source: SnowDepthSource): boolean =>
+      source === 'slf' ? Boolean(slfState.snow) : source === 'snowgrid' ? snowgrid.product === 'snow_depth' : layers.overlays.has(source);
+    const turn = (source: SnowDepthSource, on: boolean): void => {
+      if (isOn(source) === on) return;
+      if (source === 'slf') {
+        slfState.snow = on ? 'hs' : '';
+        void slf.setSnowMap(slfState.snow || null, on ? slfState.snowDate || undefined : undefined, slfState.snowOpacity);
+        panel.syncSlf();
+        saveState();
+      } else if (source === 'snowgrid') {
+        void snowgrid.setProduct(on ? 'snow_depth' : '');
+      } else {
+        void layers.setOverlay(source, on).then(() => {
+          panel.syncOverlay(source);
+          syncQuickTools();
+          saveState();
+        });
+      }
+    };
+    /** While on, the sources follow the view; the ones it turned on go when they no longer cover it. */
+    let following = false;
+    const mine = new Set<SnowDepthSource>();
+    const follow = () => {
+      if (!following) return;
+      const wanted = new Set(snowDepthSourcesFor(groundBounds(map, 120)));
+      for (const source of [...mine]) {
+        if (wanted.has(source)) continue;
+        turn(source, false);
+        mine.delete(source);
+      }
+      for (const source of wanted) {
+        if (isOn(source)) continue;
+        turn(source, true);
+        mine.add(source);
+      }
+    };
+    let timer: number | undefined;
+    map.on('moveend', () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(follow, 400);
+    });
+    return {
+      anyOn: () => SNOW_DEPTH_SOURCES.some(isOn),
+      set(on: boolean): void {
+        following = on;
+        mine.clear();
+        if (on) follow();
+        else for (const source of SNOW_DEPTH_SOURCES) turn(source, false);
+      },
+    };
+  })();
+
   const quickLayers = new QuickLayersControl(map, layers, snow, {
     onBaseMode: (mode) => panel.pickBaseMode(mode),
     onOverlayToggled: (id) => panel.syncOverlay(id),
     onOverlayOpacity: (id) => panel.syncOverlay(id),
     onSnowPatch: (patch) => snow.setState(patch),
-    slfSnowOn: () => Boolean(slfState.snow),
-    onSlfSnow: (on) => {
-      slfState.snow = on ? 'hs' : '';
-      void slf.setSnowMap(slfState.snow || null, on ? slfState.snowDate || undefined : undefined, slfState.snowOpacity);
-      panel.syncSlf();
-      saveState();
-    },
+    snowDepthOn: () => snowDepth.anyOn(),
+    onSnowDepth: (on) => snowDepth.set(on),
     weatherItems: () => {
       // The panel's checkboxes: flipping one lets the panel's own handler do the work.
       const box = (label: string, el: HTMLInputElement) => ({
@@ -563,14 +614,15 @@ map.once('load', async () => {
         { label: 'Skitour.fr outings (FR)', on: () => panel.skitourOn(), set: (on: boolean) => panel.setSkitour(on) },
       ];
     },
-    bulletinsOn: () => ({ ch: slfState.bulletin, eaws: panel.eawsBox.checked }),
-    onBulletin: (which, on) => {
-      if (which === 'ch') {
+    avalancheOn: () => slfState.bulletin || panel.eawsBox.checked,
+    onAvalanche: (on) => {
+      if (slfState.bulletin !== on) {
         slfState.bulletin = on;
         void slf.setBulletin(on, slfState.bulletinOpacity);
         panel.syncSlf();
         saveState();
-      } else if (panel.eawsBox.checked !== on) {
+      }
+      if (panel.eawsBox.checked !== on) {
         panel.eawsBox.checked = on;
         panel.onEaws(on);
       }

@@ -347,7 +347,7 @@ export class Planner {
       },
       'always',
     );
-    // Less used actions sit in a "⋯" menu; it is a child of the planner so the edit/view rules apply.
+    // Less used actions sit in a "⋯" menu (put in <body> when opened; it copies the planner's state classes).
     const menu = h('div', { class: 'plan-menu', hidden: true });
     const menuBtn = h('button', { type: 'button', class: 'always plan-menu-btn', title: 'More actions', 'aria-expanded': 'false' }, '⋯');
     const closeMenu = (this.closeMenu = (): boolean => {
@@ -360,6 +360,10 @@ export class Planner {
       event.stopPropagation();
       if (closeMenu()) return;
       const r = menuBtn.getBoundingClientRect();
+      // The menu lives in <body>: inside the planner its blur (glass) would make the planner the frame of
+      // `position: fixed` and put it off-screen. It takes the planner's state for its show/hide rules.
+      if (menu.parentElement !== document.body) document.body.append(menu);
+      menu.className = ['plan-menu', ...['readonly', 'linked', 'drawing', 'has-recorded-heights'].filter((c) => this.root.classList.contains(c))].join(' ');
       menu.hidden = false;
       menuBtn.setAttribute('aria-expanded', 'true');
       // Fixed so the scrolling bar does not clip it; opens above the button when there is no room below.
@@ -411,7 +415,6 @@ export class Planner {
         menuBtn,
         button('✕', 'Close the planner', () => this.close(), 'always plan-close'),
       ),
-      menu,
       this.hazards,
       this.readoutRow,
       h('div', { class: 'plan-body' }, this.stats, this.chart, this.wholeBtn),
@@ -469,6 +472,7 @@ export class Planner {
     registerSheet('planner', {
       close: () => this.close(),
       cover: (covered) => {
+        this.closeMenu();
         this.root.classList.toggle('covered', covered);
         document.body.classList.toggle('planner-covered', covered);
       },

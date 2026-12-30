@@ -20,7 +20,8 @@ describe('resolveAutoBase region-aware base map selection', () => {
   it('picks dedicated national topos, preferring Mapy.com in Czechia and global fallback when enabled', () => {
     expect(resolveAutoBase('topo', 7.75, 46.02, true)).toBe('ch-map'); // Zermatt (CH)
     expect(resolveAutoBase('topo', 11.39, 47.27, true)).toBe('at-ok50'); // Innsbruck (AT)
-    expect(resolveAutoBase('topo', 6.87, 45.92, true)).toBe('fr-plan'); // Chamonix (FR)
+    expect(resolveAutoBase('topo', 6.87, 45.92, true)).toBe('fr-scan25'); // Chamonix (FR)
+    expect(resolveAutoBase('topo', 6.87, 45.92, true, 5)).toBe('fr-plan'); // France zoomed out (no SCAN 25 tiles)
     expect(resolveAutoBase('topo', 11.35, 46.5, true)).toBe('it-bz-topo'); // South Tyrol
     expect(resolveAutoBase('topo', 11.09, 47.49, true)).toBe('de-by-dtk25'); // Garmisch (Bavaria)
     expect(resolveAutoBase('topo', 15.61, 50.73, true)).toBe('mapy-outdoor'); // Krkonoše (CZ, Mapy on)
@@ -31,6 +32,28 @@ describe('resolveAutoBase region-aware base map selection', () => {
     expect(resolveAutoBase('topo', 141.35, 43.06, false)).toBe('jp-gsi'); // Sapporo (JP)
     expect(resolveAutoBase('topo', 7.32, 45.73, true)).toBe('mapy-outdoor'); // Aosta / Italy (Mapy on)
     expect(resolveAutoBase('topo', 7.32, 45.73, false)).toBe('opentopo'); // Aosta / Italy (Mapy off)
+  });
+
+  it('picks the newer national maps, keyed ones only with a key', () => {
+    const none = () => false;
+    const all = () => true;
+    expect(resolveAutoBase('topo', 12.13, 46.54, none)).toBe('it-veneto-ctr'); // Cortina (Veneto)
+    expect(resolveAutoBase('topo', 10.37, 46.47, none)).toBe('it-lombardia-ctr'); // Bormio (Lombardy)
+    expect(resolveAutoBase('topo', 11.12, 46.07, none)).toBe('opentopo'); // Trento (between the two)
+    expect(resolveAutoBase('topo', 0.0, 42.65, none)).toBe('es-mtn'); // Pyrenees (ES side)
+    expect(resolveAutoBase('topo', -8.0, 40.0, none)).toBe('opentopo'); // Portugal
+    expect(resolveAutoBase('topo', -5.0, 56.8, none)).toBe('opentopo'); // Ben Nevis, no OS key
+    expect(resolveAutoBase('topo', -5.0, 56.8, all)).toBe('gb-os-outdoor'); // Ben Nevis, OS key
+    expect(resolveAutoBase('topo', -6.26, 53.35, all)).toBe('mapy-outdoor'); // Dublin: not OS
+    expect(resolveAutoBase('topo', 24.8, 68.0, none)).toBe('opentopo'); // Lapland (FI), no MML key
+    expect(resolveAutoBase('topo', 24.8, 68.0, all)).toBe('fi-mml'); // Lapland (FI), MML key
+    expect(resolveAutoBase('topo', 18.6, 68.35, none)).toBe('se-topo'); // Abisko (SE), not Norway
+    expect(resolveAutoBase('topo', 18.95, 69.65, none)).toBe('no-topo'); // Tromsø (NO)
+    expect(resolveAutoBase('topo', -115.57, 51.18, none)).toBe('ca-toporama'); // Banff (CA)
+    expect(resolveAutoBase('topo', -123.1, 49.28, none)).toBe('ca-toporama'); // Vancouver (CA)
+    expect(resolveAutoBase('topo', -121.76, 46.85, none)).toBe('us-topo'); // Mount Rainier (US)
+    expect(resolveAutoBase('topo', -71.3, 44.27, none)).toBe('us-topo'); // Mount Washington (US)
+    expect(resolveAutoBase('topo', -73.6, 45.5, none)).toBe('ca-toporama'); // Montréal (CA)
   });
 
   it('picks swisstopo winter in CH and Mapy winter elsewhere when enabled, with topo fallback', () => {
